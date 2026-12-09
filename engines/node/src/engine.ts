@@ -186,6 +186,15 @@ export class Engine {
     return instance;
   }
 
+  /** Every instance with its starting channel, for the health dashboard. */
+  healthRows(): ReturnType<Store['healthRows']> {
+    return this.store.healthRows();
+  }
+
+  now(): number {
+    return this.clock();
+  }
+
   history(journeyId: string, id: string): StoredEntry[] {
     this.get(journeyId, id);
     return this.store.history(id);

@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { InstanceRow as InstanceRowForHealth } from './health.ts';
 import type { HistoryEntry, Instance, Json, JsonObject } from './types.ts';
 
 // The same tables in every engine; see engines/README.md.
@@ -111,6 +112,22 @@ export class Store {
       .prepare('SELECT id FROM instances WHERE timer_due IS NOT NULL AND timer_due <= ? ORDER BY timer_due')
       .all(now) as { id: string }[];
     return rows.map((r) => r.id);
+  }
+
+  /** Every instance with the channel that started it, for the health dashboard. */
+  healthRows(): InstanceRowForHealth[] {
+    const rows = this.db
+      .prepare(`SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel
+                FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1`)
+      .all() as { journey: string; final: number; outcome: string | null; created_at: string; updated_at: string; channel: string | null }[];
+    return rows.map((r) => ({
+      journey: r.journey,
+      final: r.final === 1,
+      outcome: r.outcome,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      channel: r.channel ?? 'unknown',
+    }));
   }
 
   close(): void {

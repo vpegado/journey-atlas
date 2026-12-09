@@ -31,6 +31,7 @@ defmodule JourneyAtlas.Store do
   def update(instance, expected_etag, entry), do: GenServer.call(__MODULE__, {:update, instance, expected_etag, entry})
   def history(id), do: GenServer.call(__MODULE__, {:history, id})
   def due_timers(now), do: GenServer.call(__MODULE__, {:due_timers, now})
+  def health_rows, do: GenServer.call(__MODULE__, :health_rows)
 
   @impl true
   def init(path) do
@@ -134,6 +135,28 @@ defmodule JourneyAtlas.Store do
           do: %{"seq" => seq, "event" => event, "from" => from, "to" => to, "channel" => channel, "at" => at}
 
     {:reply, entries, db}
+  end
+
+  def handle_call(:health_rows, _from, db) do
+    rows =
+      query(
+        db,
+        "SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel " <>
+          "FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1",
+        []
+      )
+
+    {:reply,
+     for [journey, final, outcome, created_at, updated_at, channel] <- rows do
+       %{
+         journey: journey,
+         final: final == 1,
+         outcome: outcome,
+         created_at: created_at,
+         updated_at: updated_at,
+         channel: channel || "unknown"
+       }
+     end, db}
   end
 
   def handle_call({:due_timers, now}, _from, db) do

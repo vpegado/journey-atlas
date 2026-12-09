@@ -159,6 +159,8 @@ final class JourneyCompiler {
             }
         }
 
+        Map<String, Health.Threshold> health = Health.check(raw.get("health"), err::add);
+
         if (!errors.isEmpty()) return new Result(null, errors);
         Journey journey = new Journey(
                 id,
@@ -172,6 +174,7 @@ final class JourneyCompiler {
                 states,
                 anyEvents,
                 timers,
+                health,
                 raw);
         return new Result(journey, errors);
     }

@@ -16,6 +16,8 @@ record Journey(
         Map<String, State> states,
         Map<String, Transition> anyEvents,
         List<Timer> timers,
+        /** The health thresholds, by dimension; null when the journey has no health block. */
+        Map<String, Health.Threshold> health,
         Map<String, Object> raw) {
 
     record Transition(String target, String guard, String invoke, String onError) {}

@@ -1,0 +1,287 @@
+// The health dashboard: rates each journey against its health thresholds. See "Health dashboard"
+// in engines/README.md, which every engine follows to the number.
+import { existsSync, readFileSync } from 'node:fs';
+import type { Journey, Json } from './types.ts';
+import { isPlainObject } from './util.ts';
+
+export type Dimension = 'effectiveness' | 'efficiency' | 'satisfaction' | 'coverage' | 'inclusion';
+export const DIMENSIONS: Dimension[] = ['effectiveness', 'efficiency', 'satisfaction', 'coverage', 'inclusion'];
+type Better = 'higher' | 'lower';
+type Rating = 'green' | 'amber' | 'red';
+type Status = Rating | 'no data' | 'too few';
+
+export const METRICS: Record<string, { dimension: Dimension; better: Better }> = {
+  success_rate: { dimension: 'effectiveness', better: 'higher' },
+  median_minutes_to_final: { dimension: 'efficiency', better: 'lower' },
+  task_csat: { dimension: 'satisfaction', better: 'higher' },
+  transitions_tested: { dimension: 'coverage', better: 'higher' },
+  max_completion_gap_between_groups: { dimension: 'inclusion', better: 'lower' },
+};
+
+export interface Threshold {
+  metric: string;
+  green: number;
+  amber: number;
+}
+export type Health = Record<Dimension, Threshold>;
+
+/** Validates a journey's health block; null when it has none. */
+export function checkHealth(health: Json | undefined, err: (msg: string) => void): Health | null {
+  if (health === undefined) return null;
+  if (!isPlainObject(health)) {
+    err('health: must be an object');
+    return null;
+  }
+  const out: Partial<Health> = {};
+  for (const [dimension, t] of Object.entries(health)) {
+    const at = `health.${dimension}`;
+    if (!(DIMENSIONS as string[]).includes(dimension)) {
+      err(`${at}: not a health dimension; use ${DIMENSIONS.join(', ')}`);
+      continue;
+    }
+    const metricName = isPlainObject(t) ? t.metric : undefined;
+    const metric = typeof metricName === 'string' ? METRICS[metricName] : undefined;
+    if (!isPlainObject(t) || !metric) {
+      err(`${at}.metric: "${String(metricName)}" is not in the metric catalogue`);
+      continue;
+    }
+    if (metric.dimension !== dimension) {
+      err(`${at}.metric: ${String(metricName)} measures ${metric.dimension}, not ${dimension}`);
+      continue;
+    }
+    if (typeof t.green !== 'number' || typeof t.amber !== 'number') {
+      err(`${at}: green and amber must be numbers`);
+      continue;
+    }
+    if (metric.better === 'higher' ? t.green < t.amber : t.green > t.amber) {
+      err(`${at}: ${metric.better} is better for ${String(metricName)}, so green must be ${metric.better === 'higher' ? 'at least' : 'at most'} amber`);
+      continue;
+    }
+    out[dimension as Dimension] = { metric: metricName as string, green: t.green, amber: t.amber };
+  }
+  for (const d of DIMENSIONS) if (!(d in health)) err(`health: no threshold for ${d}`);
+  return out as Health;
+}
+
+export interface Edge {
+  from: string | null;
+  event: string;
+  to: string;
+}
+
+const compareEdges = (a: Edge, b: Edge) => {
+  const cmp = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+  return cmp(a.from ?? '', b.from ?? '') || cmp(a.event, b.event) || cmp(a.to, b.to);
+};
+const edgeKey = (e: { from: string | null; event: string; to: string }) => JSON.stringify([e.from, e.event, e.to]);
+
+/** Every transition the journey can make, as analytics records it, sorted. */
+export function transitions(journey: Journey): Edge[] {
+  const restsIn = (name: string, seen: Set<string> = new Set()): string[] => {
+    const always = journey.states[name]?.always;
+    if (!always) return [name];
+    if (seen.has(name)) return [];
+    seen.add(name);
+    return always.flatMap((t) => restsIn(t.target, seen));
+  };
+  const edges = new Map<string, Edge>();
+  const add = (from: string | null, event: string, target: string | null) => {
+    if (target === null) return;
+    for (const to of restsIn(target)) edges.set(edgeKey({ from, event, to }), { from, event, to });
+  };
+  add(null, 'start', journey.initial);
+  for (const s of Object.values(journey.states)) {
+    if (s.final || s.always) continue;
+    for (const [event, t] of Object.entries(s.on)) {
+      add(s.name, event, t.target);
+      add(s.name, event, t.onError);
+    }
+    for (const [event, t] of Object.entries(journey.anyEvents)) {
+      if (event in s.on) continue;
+      add(s.name, event, t.target);
+      add(s.name, event, t.onError);
+    }
+    for (const t of journey.timers) if (!(t.event in s.on)) add(s.name, t.event, t.target);
+  }
+  return [...edges.values()].sort(compareEdges);
+}
+
+/** Valid analytics events from the coverage files: journey, version and transition. */
+export function readCoverage(files: string[]): { journey: string; version: number; key: string }[] {
+  const out: { journey: string; version: number; key: string }[] = [];
+  for (const file of files) {
+    if (!existsSync(file)) continue;
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line) as Record<string, Json>;
+        if (typeof e.journey !== 'string' || typeof e.journeyVersion !== 'number' || typeof e.event !== 'string' || typeof e.to !== 'string') continue;
+        if (e.from !== null && typeof e.from !== 'string') continue;
+        out.push({ journey: e.journey, version: e.journeyVersion, key: edgeKey({ from: e.from, event: e.event, to: e.to }) });
+      } catch {
+        // Not an event: skipped.
+      }
+    }
+  }
+  return out;
+}
+
+/** One instance as the dashboard needs it. */
+export interface InstanceRow {
+  journey: string;
+  final: boolean;
+  outcome: string | null;
+  createdAt: string;
+  updatedAt: string;
+  channel: string;
+}
+
+export interface Options {
+  now: number;
+  days: number;
+  minSample: number;
+}
+
+const rate = (value: number, better: Better, t: Threshold): Rating =>
+  better === 'higher' ? (value >= t.green ? 'green' : value >= t.amber ? 'amber' : 'red') : value <= t.green ? 'green' : value <= t.amber ? 'amber' : 'red';
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+export function healthReport(journeys: Journey[], rows: InstanceRow[], coverage: ReturnType<typeof readCoverage>, opts: Options) {
+  const until = opts.now;
+  const since = until - opts.days * 86_400_000;
+  const inPeriod = rows.filter((r) => {
+    const at = Date.parse(r.createdAt);
+    return at >= since && at <= until;
+  });
+  const ORDER: Rating[] = ['green', 'amber', 'red'];
+
+  const report = [...journeys]
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((journey) => {
+      const own = inPeriod.filter((r) => r.journey === journey.id);
+      const finished = own.filter((r) => r.final);
+      const succeeded = finished.filter((r) => r.outcome === 'success');
+      const minutes = succeeded.map((r) => (Date.parse(r.updatedAt) - Date.parse(r.createdAt)) / 60_000);
+
+      const all = transitions(journey);
+      const seen = new Set(coverage.filter((c) => c.journey === journey.id && c.version === journey.version).map((c) => c.key));
+      const tested = all.filter((e) => seen.has(edgeKey(e)));
+      const covered = seen.size > 0;
+
+      const measured: Record<Dimension, { value: number | null; counts: Record<string, number>; sampled: boolean }> = {
+        effectiveness: {
+          value: finished.length ? succeeded.length / finished.length : null,
+          counts: { started: own.length, finished: finished.length, succeeded: succeeded.length },
+          sampled: true,
+        },
+        efficiency: { value: median(minutes), counts: { succeeded: minutes.length }, sampled: true },
+        satisfaction: { value: null, counts: {}, sampled: false },
+        coverage: { value: covered ? tested.length / all.length : null, counts: { tested: tested.length, total: all.length }, sampled: false },
+        inclusion: { value: null, counts: {}, sampled: false },
+      };
+
+      const dimensions = DIMENSIONS.map((dimension) => {
+        const t = journey.health?.[dimension] ?? null;
+        const better = t ? METRICS[t.metric]!.better : null;
+        const { value, counts, sampled } = measured[dimension];
+        let status: Status = 'no data';
+        if (t && better && value !== null) status = sampled && finished.length < opts.minSample ? 'too few' : rate(value, better, t);
+        return { dimension, metric: t?.metric ?? null, better, green: t?.green ?? null, amber: t?.amber ?? null, value, status, counts };
+      });
+      const ratings = dimensions.map((d) => d.status).filter((s): s is Rating => (ORDER as string[]).includes(s));
+
+      const channels = new Map<string, { channel: string; started: number; finished: number; succeeded: number }>();
+      for (const r of own) {
+        const c = channels.get(r.channel) ?? { channel: r.channel, started: 0, finished: 0, succeeded: 0 };
+        c.started++;
+        if (r.final) c.finished++;
+        if (r.final && r.outcome === 'success') c.succeeded++;
+        channels.set(r.channel, c);
+      }
+
+      return {
+        id: journey.id,
+        name: journey.name,
+        version: journey.version,
+        tier: journey.tier,
+        overall: ratings.length ? ORDER[Math.max(...ratings.map((r) => ORDER.indexOf(r)))]! : ('no data' as const),
+        rated: ratings.length,
+        dimensions,
+        untested: covered ? all.filter((e) => !seen.has(edgeKey(e))) : [],
+        channels: [...channels.values()].sort((a, b) => b.started - a.started || (a.channel < b.channel ? -1 : a.channel > b.channel ? 1 : 0)),
+      };
+    });
+
+  return {
+    since: new Date(since).toISOString(),
+    until: new Date(until).toISOString(),
+    days: opts.days,
+    minSample: opts.minSample,
+    coverageEvents: coverage.length,
+    journeys: report,
+  };
+}
+
+export type HealthReport = ReturnType<typeof healthReport>;
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const num = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
+
+/** The dashboard as a plain HTML page: one table, a row per journey and dimension. */
+export function healthHtml(r: HealthReport): string {
+  const rows = r.journeys
+    .map((j) => {
+      const head = `<tr class="journey"><th scope="rowgroup" colspan="6">${esc(j.id)} ${esc(j.name)} <small>v${j.version}${j.tier ? ` · ${esc(j.tier)}` : ''}</small></th><td class="${j.overall.replace(' ', '-')}">${j.overall} <small>(${j.rated} of 5 rated)</small></td></tr>`;
+      const dims = j.dimensions
+        .map((d) => {
+          const op = d.better === 'higher' ? '≥' : '≤';
+          const threshold = d.green === null || d.amber === null ? '' : `green ${op} ${num(d.green)}, amber ${op} ${num(d.amber)}`;
+          const counts = Object.entries(d.counts).map(([k, v]) => `${k} ${v}`).join(', ');
+          return `<tr><td></td><td>${d.dimension}</td><td><code>${esc(d.metric ?? '')}</code></td><td class="num">${d.value === null ? '–' : num(d.value)}</td><td>${threshold}</td><td>${counts}</td><td class="${d.status.replace(' ', '-')}">${d.status}</td></tr>`;
+        })
+        .join('\n');
+      const untested = j.untested.length
+        ? `<tr><td></td><td colspan="6">Untested: ${j.untested.map((e) => `<code>${esc(e.from ?? '(start)')} —${esc(e.event)}→ ${esc(e.to)}</code>`).join(', ')}</td></tr>`
+        : '';
+      const channels = j.channels.length
+        ? `<tr><td></td><td colspan="6">By channel: ${j.channels.map((c) => `${esc(c.channel)} ${c.started} started, ${c.finished} finished, ${c.succeeded} succeeded`).join('; ')}</td></tr>`
+        : '';
+      return `<tbody>\n${head}\n${dims}\n${untested}${channels}\n</tbody>`;
+    })
+    .join('\n');
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Journey health</title>
+<style>
+body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem; color: #1a1d23; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 0.35rem 0.6rem; border-bottom: 1px solid #d3d8df; vertical-align: top; }
+thead th { border-bottom: 2px solid #7b8494; }
+tr.journey th, tr.journey td { padding-top: 1.2rem; font-size: 1.05rem; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+small, .no-data, .too-few { color: #525a68; }
+.green { color: #11663a; font-weight: 600; }
+.amber { color: #8a5300; font-weight: 600; }
+.red { color: #b3261e; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Journey health</h1>
+<p>${r.since.slice(0, 10)} to ${r.until.slice(0, 10)} (${r.days} days). Effectiveness and efficiency need ${r.minSample} finished instances. Coverage from ${r.coverageEvents} test events.</p>
+<table>
+<thead><tr><th scope="col">Journey</th><th scope="col">Dimension</th><th scope="col">Metric</th><th scope="col" class="num">Value</th><th scope="col">Thresholds</th><th scope="col">Counts</th><th scope="col">Status</th></tr></thead>
+${rows}
+</table>
+</body>
+</html>
+`;
+}

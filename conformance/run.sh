@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Starts one engine on a throwaway database and runs the conformance suite against it.
 # Usage: conformance/run.sh node|elixir|java
-# With ANALYTICS_OUT=<file>, the run's analytics events are appended there, so the health check
-# can measure which transitions the suite covers.
+# With ANALYTICS_OUT=<file>, the run's analytics events are appended there, so the health
+# dashboard can measure which transitions the suite covers; see conformance/coverage.sh.
 set -euo pipefail
 
 engine="${1:?usage: conformance/run.sh node|elixir|java}"
@@ -45,6 +45,7 @@ export COPY_FILES="copy/catalog.json:conformance/copy.json"
 export DATABASE="$work/atlas.db"
 export ANALYTICS_LOG="$work/analytics.ndjson"
 export TIMER_POLL_MS=200
+export COVERAGE_FILES="conformance/coverage-fixture.ndjson"
 
 start_engine() {
   (cd "$dir" && exec "${cmd[@]}") >> "$work/engine.log" 2>&1 &

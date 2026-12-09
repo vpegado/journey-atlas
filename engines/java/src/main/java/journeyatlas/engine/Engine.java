@@ -26,7 +26,7 @@ final class Engine {
 
     final Map<String, Journey> journeys;
     final Config config;
-    private final Store store;
+    final Store store;
     private final Schemas schemas;
     private final Copy copy;
     private final Map<String, Journey> pinned = new ConcurrentHashMap<>();

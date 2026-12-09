@@ -472,3 +472,94 @@ test('one analytics event per transition', { skip: !process.env.ANALYTICS_FILE &
   );
   for (const e of events) assert.ok(!Number.isNaN(Date.parse(e.at)), e.at);
 });
+
+// The health dashboard, on J-901, which only this test uses. Coverage comes from
+// conformance/coverage-fixture.ndjson: start, finish and detour on version 1.
+test('the health dashboard rates journeys from their instances and the test coverage', async () => {
+  const run = async (channel, event) => {
+    const s = await start('J-901', undefined, { 'Journey-Channel': channel });
+    if (event) expectState(await fire(s.body, event, {}, { 'Journey-Channel': channel }), 200, event === 'finish' ? 'done' : 'quit');
+  };
+  await run('web', 'finish');
+  await run('web', 'finish');
+  await run('web');
+  await run('ios', 'finish');
+  await run('ios', 'quit');
+
+  const res = await call('GET', '/health?min=1', { headers: { Accept: 'application/json' } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /^application\/json/);
+  assert.equal(res.body.days, 28);
+  assert.equal(res.body.minSample, 1);
+  assert.equal(res.body.coverageEvents, 4);
+  assert.equal(Date.parse(res.body.until) - Date.parse(res.body.since), 28 * 86_400_000);
+  const ids = res.body.journeys.map((j) => j.id);
+  assert.deepEqual(ids, [...ids].sort());
+
+  const j = res.body.journeys.find((x) => x.id === 'J-901');
+  assert.deepEqual(
+    { id: j.id, name: j.name, version: j.version, tier: j.tier, overall: j.overall, rated: j.rated },
+    { id: 'J-901', name: 'Health fixture', version: 1, tier: 'supporting', overall: 'red', rated: 3 },
+  );
+  const [effectiveness, efficiency, satisfaction, coverage, inclusion] = j.dimensions;
+  assert.deepEqual(effectiveness, {
+    dimension: 'effectiveness', metric: 'success_rate', better: 'higher', green: 0.8, amber: 0.5,
+    value: 0.75, status: 'amber', counts: { started: 5, finished: 4, succeeded: 3 },
+  });
+  assert.equal(efficiency.metric, 'median_minutes_to_final');
+  assert.equal(efficiency.better, 'lower');
+  assert.ok(efficiency.value >= 0 && efficiency.value < 1, `minutes: ${efficiency.value}`);
+  assert.equal(efficiency.status, 'green');
+  assert.deepEqual(efficiency.counts, { succeeded: 3 });
+  assert.deepEqual(satisfaction, {
+    dimension: 'satisfaction', metric: 'task_csat', better: 'higher', green: 4.2, amber: 3.8, value: null, status: 'no data', counts: {},
+  });
+  assert.deepEqual(coverage, {
+    dimension: 'coverage', metric: 'transitions_tested', better: 'higher', green: 1, amber: 0.8,
+    value: 0.6, status: 'red', counts: { tested: 3, total: 5 },
+  });
+  assert.equal(inclusion.status, 'no data');
+  assert.deepEqual(j.untested, [
+    { from: 'a', event: 'quit', to: 'quit' },
+    { from: 'b', event: 'back', to: 'a' },
+  ]);
+  assert.deepEqual(j.channels, [
+    { channel: 'web', started: 3, finished: 2, succeeded: 2 },
+    { channel: 'ios', started: 2, finished: 2, succeeded: 1 },
+  ]);
+
+  // Below the sample size, effectiveness and efficiency are not rated.
+  const few = await call('GET', '/health', { headers: { Accept: 'application/json' } });
+  const j2 = few.body.journeys.find((x) => x.id === 'J-901');
+  assert.equal(few.body.minSample, 20);
+  assert.deepEqual(j2.dimensions.map((d) => d.status), ['too few', 'too few', 'no data', 'red', 'no data']);
+  assert.equal(j2.rated, 1);
+
+  // J-014 has no coverage events here, and J-900 no health block.
+  const j014 = few.body.journeys.find((x) => x.id === 'J-014');
+  assert.equal(j014.dimensions[3].value, null);
+  assert.deepEqual(j014.untested, []);
+  const j900 = few.body.journeys.find((x) => x.id === 'J-900');
+  assert.deepEqual(j900.dimensions.map((d) => [d.metric, d.status]), Array(5).fill([null, 'no data']));
+  assert.equal(j900.overall, 'no data');
+});
+
+test('the health dashboard is an HTML table for browsers', async () => {
+  const res = await fetch(`${BASE}/health?days=7`, { headers: { Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /^text\/html/);
+  const html = await res.text();
+  assert.match(html, /^<!doctype html>/i);
+  assert.match(html, /<table/);
+  for (const id of ['J-014', 'J-015', 'J-901']) assert.ok(html.includes(id), id);
+  assert.ok(html.includes('transitions_tested'));
+  const plain = await fetch(`${BASE}/health`);
+  assert.match(plain.headers.get('content-type'), /^text\/html/);
+});
+
+test('the health dashboard checks its parameters', async () => {
+  for (const q of ['days=0', 'days=x', 'min=0', 'min=1.5']) {
+    expectProblem(await call('GET', `/health?${q}`, { headers: { Accept: 'application/json' } }), 400, 'bad-request');
+  }
+  expectProblem(await call('POST', '/health', { headers: { Accept: 'application/json' } }), 405, 'method-not-allowed');
+});

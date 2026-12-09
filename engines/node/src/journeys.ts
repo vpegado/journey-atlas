@@ -5,6 +5,7 @@ import type { AnyStateMachine } from 'xstate';
 import type { Copy } from './copy.ts';
 import type { Found, Schemas } from './schemas.ts';
 import type { Json, JsonObject, Journey, Registry, State, Timer, Transition, ViewNode } from './types.ts';
+import { checkHealth } from './health.ts';
 import { isPlainObject, parseDuration } from './util.ts';
 
 const STRICT_TIERS = new Set(['golden', 'core']);
@@ -162,6 +163,8 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     }
   }
 
+  const health = checkHealth(raw.health, err);
+
   if (errors.length) return { errors };
   const base = {
     id,
@@ -175,6 +178,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     states,
     anyEvents,
     timers,
+    health,
     raw,
   };
   return { journey: { ...base, machine: buildMachine(base, registry) }, errors: [] };

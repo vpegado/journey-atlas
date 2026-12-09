@@ -30,6 +30,7 @@ class JourneyController {
             List.of("application/vnd.journey-atlas+json", "application/json", "application/*", "*/*");
     private static final int MAX_BODY = 1024 * 1024;
     private static final List<Pattern> KNOWN = List.of(
+            Pattern.compile("^/health$"),
             Pattern.compile("^/journeys$"),
             Pattern.compile("^/journeys/[^/]+$"),
             Pattern.compile("^/journeys/[^/]+/instances$"),
@@ -52,6 +53,26 @@ class JourneyController {
                         "links", Map.of("self", Map.of("href", "/journeys/" + j.id()))))
                 .toList();
         sendJson(res, 200, Map.of("journeys", list));
+    }
+
+    /** The health dashboard: HTML for browsers, JSON when asked for. It does its own negotiation. */
+    @GetMapping("/health")
+    void health(HttpServletRequest req, HttpServletResponse res) throws Exception {
+        String daysText = req.getParameter("days") == null ? "28" : req.getParameter("days");
+        String minText = req.getParameter("min") == null ? "20" : req.getParameter("min");
+        Number days = daysText.matches("\\d+") ? (Number) Long.parseLong(daysText)
+                : daysText.matches("\\d*\\.\\d+") ? (Number) Double.parseDouble(daysText) : null;
+        Integer min = minText.matches("\\d+") ? Integer.parseInt(minText) : null;
+        if (days == null || days.doubleValue() <= 0 || min == null || min < 1) {
+            throw new Problem(400, "bad-request", "Bad request", "days must be above 0, and min a whole number of at least 1");
+        }
+        Map<String, Object> report = Health.report(List.copyOf(engine.journeys.values()), engine.store.healthRows(),
+                Health.readCoverage(engine.config.coverageFiles()), System.currentTimeMillis(), days, min);
+        String accept = req.getHeader("Accept") == null ? "" : req.getHeader("Accept").toLowerCase();
+        boolean json = accept.contains("application/json") && !accept.contains("text/html");
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("Vary", "Accept");
+        write(res, 200, json ? "application/json" : "text/html; charset=utf-8", json ? Json.write(report) : Health.html(report));
     }
 
     @GetMapping("/journeys/{id}")

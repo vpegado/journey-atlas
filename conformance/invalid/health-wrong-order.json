@@ -1,0 +1,79 @@
+{
+  "id": "X-100",
+  "name": "Validation fixture",
+  "version": 1,
+  "tier": "supporting",
+  "locales": [
+    "en",
+    "sv"
+  ],
+  "context": {},
+  "machine": {
+    "initial": "a",
+    "guards": {},
+    "states": {
+      "a": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "go"
+              }
+            }
+          }
+        },
+        "on": {
+          "go": {
+            "target": "b"
+          },
+          "stop": "c"
+        }
+      },
+      "b": {
+        "type": "final",
+        "outcome": "success"
+      },
+      "c": {
+        "type": "final",
+        "outcome": "abandoned"
+      }
+    }
+  },
+  "$expect": "lower is better for median_minutes_to_final, so green must be at most amber",
+  "health": {
+    "effectiveness": {
+      "metric": "success_rate",
+      "green": 0.8,
+      "amber": 0.5
+    },
+    "efficiency": {
+      "metric": "median_minutes_to_final",
+      "green": 10,
+      "amber": 5
+    },
+    "satisfaction": {
+      "metric": "task_csat",
+      "green": 4.2,
+      "amber": 3.8
+    },
+    "coverage": {
+      "metric": "transitions_tested",
+      "green": 1,
+      "amber": 0.8
+    },
+    "inclusion": {
+      "metric": "max_completion_gap_between_groups",
+      "green": 0.05,
+      "amber": 0.1
+    }
+  }
+}

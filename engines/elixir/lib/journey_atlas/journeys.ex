@@ -153,6 +153,9 @@ defmodule JourneyAtlas.Journeys do
     errors = reachability_errors(id, machine["initial"], states, any_events, timers) ++ errors
     errors = Enum.reverse(loop_errors(id, states)) ++ errors
 
+    {health, health_errors} = JourneyAtlas.Health.check(raw["health"])
+    errors = Enum.reverse(Enum.map(health_errors, &"#{id}: #{&1}")) ++ errors
+
     errors =
       Enum.reduce(used_keys, errors, fn {key, at}, errors ->
         cond do
@@ -184,6 +187,7 @@ defmodule JourneyAtlas.Journeys do
          states: states,
          any_events: any_events,
          timers: timers,
+         health: health,
          raw: raw
        }}
     else

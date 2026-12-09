@@ -1,0 +1,5 @@
+{"name": "x", "journey": "J-901", "journeyVersion": 1, "instance": "t1", "event": "start", "from": null, "to": "a", "outcome": null, "channel": "unknown", "at": "2026-12-01T10:00:00.000Z"}
+{"name": "x", "journey": "J-901", "journeyVersion": 1, "instance": "t1", "event": "finish", "from": "a", "to": "done", "outcome": null, "channel": "unknown", "at": "2026-12-01T10:00:00.000Z"}
+{"name": "x", "journey": "J-901", "journeyVersion": 1, "instance": "t1", "event": "detour", "from": "a", "to": "b", "outcome": null, "channel": "unknown", "at": "2026-12-01T10:00:00.000Z"}
+not an event
+{"name": "x", "journey": "J-901", "journeyVersion": 0, "instance": "t1", "event": "back", "from": "b", "to": "a", "outcome": null, "channel": "unknown", "at": "2026-12-01T10:00:00.000Z"}

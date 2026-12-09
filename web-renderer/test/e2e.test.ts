@@ -44,7 +44,7 @@ before(async () => {
 after(() => {
   server?.close();
   engine?.kill();
-  // With ANALYTICS_OUT set, the run's analytics feed the health check's coverage.
+  // With ANALYTICS_OUT set, the run's analytics feed the health dashboard's coverage; see conformance/coverage.sh.
   const analytics = join(work, 'analytics.ndjson');
   if (process.env.ANALYTICS_OUT && existsSync(analytics)) appendFileSync(process.env.ANALYTICS_OUT, readFileSync(analytics));
   rmSync(work, { recursive: true, force: true });

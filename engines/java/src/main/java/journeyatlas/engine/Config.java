@@ -15,7 +15,8 @@ record Config(
         Path database,
         String analyticsLog,
         long timerPollMs,
-        String defaultLocale) {
+        String defaultLocale,
+        List<Path> coverageFiles) {
 
     static Config load(Map<String, String> env) {
         Path root = findRoot();
@@ -28,7 +29,8 @@ record Config(
                 root.resolve(env.getOrDefault("DATABASE", "engines/java/data/atlas.db")),
                 analytics.equals("-") ? "-" : root.resolve(analytics).toString(),
                 Long.parseLong(env.getOrDefault("TIMER_POLL_MS", "1000")),
-                env.getOrDefault("DEFAULT_LOCALE", "en"));
+                env.getOrDefault("DEFAULT_LOCALE", "en"),
+                list(root, env.getOrDefault("COVERAGE_FILES", "conformance/coverage.ndjson")));
     }
 
     private static List<Path> list(Path root, String value) {

@@ -1,5 +1,6 @@
 // Types shared across the engine. Journey files and request bodies are untyped JSON until validated.
 import type { AnyStateMachine } from 'xstate';
+import type { Health } from './health.ts';
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
@@ -59,6 +60,8 @@ export interface Journey {
   states: Record<string, State>;
   anyEvents: Record<string, Transition>;
   timers: Timer[];
+  /** The health thresholds, by dimension; null when the journey has no health block. */
+  health: Health | null;
   raw: JsonObject;
   machine: AnyStateMachine;
 }

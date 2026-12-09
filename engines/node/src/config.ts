@@ -12,6 +12,7 @@ export interface Config {
   analyticsLog: string;
   timerPollMs: number;
   defaultLocale: string;
+  coverageFiles: string[];
 }
 
 const fromRoot = (p: string) => (isAbsolute(p) ? p : resolve(ROOT, p));
@@ -27,5 +28,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     analyticsLog: env.ANALYTICS_LOG === '-' ? '-' : fromRoot(env.ANALYTICS_LOG ?? 'engines/node/data/analytics.ndjson'),
     timerPollMs: Number(env.TIMER_POLL_MS ?? 1000),
     defaultLocale: env.DEFAULT_LOCALE ?? 'en',
+    coverageFiles: list(env.COVERAGE_FILES ?? 'conformance/coverage.ndjson'),
   };
 }

@@ -3,6 +3,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { negotiateLocale } from './copy.ts';
 import { etagOf, PreconditionFailed, Problem } from './engine.ts';
 import type { Engine } from './engine.ts';
+import { healthHtml, healthReport, readCoverage } from './health.ts';
 import type { Instance, Json } from './types.ts';
 
 export const MEDIA_TYPE = 'application/vnd.journey-atlas+json; version=1';
@@ -51,7 +52,7 @@ function sendProblem(res: ServerResponse, problem: Problem): void {
 
 const channelOf = (req: IncomingMessage) => (req.headers['journey-channel'] as string | undefined) || 'unknown';
 
-export function createApp(engine: Engine, { defaultLocale }: { defaultLocale: string }): Server {
+export function createApp(engine: Engine, { defaultLocale, coverageFiles = [] }: { defaultLocale: string; coverageFiles?: string[] }): Server {
   const instanceResponse = (req: IncomingMessage, res: ServerResponse, instance: Instance, status: number, extra: Record<string, string> = {}) => {
     const journey = engine.definitionFor(instance);
     const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
@@ -111,6 +112,27 @@ export function createApp(engine: Engine, { defaultLocale }: { defaultLocale: st
     }
   };
 
+  // The health dashboard: HTML for browsers, JSON when asked for. See "Health dashboard" in engines/README.md.
+  const health = (req: IncomingMessage, res: ServerResponse, url: URL) => {
+    if (req.method !== 'GET') throw new Problem(405, 'method-not-allowed', 'Method not allowed', `${req.method} is not allowed here`);
+    const days = Number(url.searchParams.get('days') ?? '28');
+    const min = Number(url.searchParams.get('min') ?? '20');
+    if (!(days > 0) || !Number.isInteger(min) || min < 1) {
+      throw new Problem(400, 'bad-request', 'Bad request', 'days must be above 0, and min a whole number of at least 1');
+    }
+    const report = healthReport([...engine.journeys.values()], engine.healthRows(), readCoverage(coverageFiles), { now: engine.now(), days, minSample: min });
+    const accept = (req.headers.accept ?? '').toLowerCase();
+    const json = accept.includes('application/json') && !accept.includes('text/html');
+    const body = json ? JSON.stringify(report) : healthHtml(report);
+    res.writeHead(200, {
+      'Content-Type': json ? 'application/json' : 'text/html; charset=utf-8',
+      'Content-Length': Buffer.byteLength(body),
+      'Cache-Control': 'no-store',
+      Vary: 'Accept',
+    });
+    res.end(body);
+  };
+
   const routes: [string, RegExp, Handler][] = [
     ['GET', /^\/journeys$/, listJourneys],
     ['GET', /^\/journeys\/([^/]+)$/, getJourney],
@@ -123,6 +145,7 @@ export function createApp(engine: Engine, { defaultLocale }: { defaultLocale: st
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.pathname === '/health') return health(req, res, url);
       if (!acceptable(req.headers.accept)) {
         throw new Problem(406, 'not-acceptable', 'Not acceptable', `This server serves ${MEDIA_TYPE}`);
       }

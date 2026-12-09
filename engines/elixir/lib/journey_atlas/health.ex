@@ -1,0 +1,331 @@
+defmodule JourneyAtlas.Health do
+  @moduledoc """
+  The health dashboard: rates each journey against its health thresholds. See "Health dashboard"
+  in engines/README.md, which every engine follows to the number.
+  """
+
+  @dimensions ~w(effectiveness efficiency satisfaction coverage inclusion)
+  @metrics %{
+    "success_rate" => {"effectiveness", "higher"},
+    "median_minutes_to_final" => {"efficiency", "lower"},
+    "task_csat" => {"satisfaction", "higher"},
+    "transitions_tested" => {"coverage", "higher"},
+    "max_completion_gap_between_groups" => {"inclusion", "lower"}
+  }
+  @ratings ["green", "amber", "red"]
+
+  @doc "Validates a journey's health block. Returns {thresholds or nil, error messages}."
+  def check(nil), do: {nil, []}
+  def check(health) when not is_map(health), do: {nil, ["health: must be an object"]}
+
+  def check(health) do
+    {out, errors} =
+      Enum.reduce(Enum.sort(health), {%{}, []}, fn {dimension, t}, {out, errors} ->
+        at = "health.#{dimension}"
+        metric_name = if is_map(t), do: t["metric"]
+        metric = is_binary(metric_name) && @metrics[metric_name]
+
+        cond do
+          dimension not in @dimensions ->
+            {out, ["#{at}: not a health dimension; use #{Enum.join(@dimensions, ", ")}" | errors]}
+
+          !metric ->
+            {out, ["#{at}.metric: \"#{metric_name}\" is not in the metric catalogue" | errors]}
+
+          elem(metric, 0) != dimension ->
+            {out, ["#{at}.metric: #{metric_name} measures #{elem(metric, 0)}, not #{dimension}" | errors]}
+
+          not is_number(t["green"]) or not is_number(t["amber"]) ->
+            {out, ["#{at}: green and amber must be numbers" | errors]}
+
+          (elem(metric, 1) == "higher" and t["green"] < t["amber"]) or (elem(metric, 1) == "lower" and t["green"] > t["amber"]) ->
+            better = elem(metric, 1)
+            bound = if better == "higher", do: "at least", else: "at most"
+            {out, ["#{at}: #{better} is better for #{metric_name}, so green must be #{bound} amber" | errors]}
+
+          true ->
+            {Map.put(out, dimension, %{metric: metric_name, green: t["green"], amber: t["amber"]}), errors}
+        end
+      end)
+
+    missing = for d <- @dimensions, not Map.has_key?(health, d), do: "health: no threshold for #{d}"
+    {out, Enum.reverse(errors) ++ missing}
+  end
+
+  @doc "Every transition the journey can make, as analytics records it: sorted {from, event, to}."
+  def transitions(journey) do
+    start = for to <- rests_in(journey, journey.initial, MapSet.new()), do: {nil, "start", to}
+
+    own =
+      for {name, s} <- journey.states, not s.final, s.always == nil,
+          {event, target} <- state_targets(journey, s),
+          target != nil,
+          to <- rests_in(journey, target, MapSet.new()),
+          do: {name, event, to}
+
+    (start ++ own) |> Enum.uniq() |> Enum.sort_by(fn {from, event, to} -> {from || "", event, to} end)
+  end
+
+  defp state_targets(journey, s) do
+    on = Enum.flat_map(s.on, fn {event, t} -> [{event, t.target}, {event, t.on_error}] end)
+
+    any =
+      for {event, t} <- journey.any_events, not Map.has_key?(s.on, event), target <- [t.target, t.on_error], do: {event, target}
+
+    timers = for t <- journey.timers, not Map.has_key?(s.on, t.event), do: {t.event, t.target}
+    on ++ any ++ timers
+  end
+
+  defp rests_in(journey, name, seen) do
+    case journey.states[name] && journey.states[name].always do
+      nil ->
+        [name]
+
+      always ->
+        if MapSet.member?(seen, name),
+          do: [],
+          else: Enum.flat_map(always, &rests_in(journey, &1.target, MapSet.put(seen, name)))
+    end
+  end
+
+  @doc "Valid analytics events from the coverage files, as {journey, version, {from, event, to}}."
+  def read_coverage(files) do
+    for file <- files,
+        File.exists?(file),
+        line <- file |> File.read!() |> String.split("\n"),
+        String.trim(line) != "",
+        event = decode(line),
+        event != nil,
+        do: event
+  end
+
+  defp decode(line) do
+    case JSON.decode(line) do
+      {:ok, %{"journey" => j, "journeyVersion" => v, "event" => e, "to" => to} = ev}
+      when is_binary(j) and is_integer(v) and is_binary(e) and is_binary(to) ->
+        from = ev["from"]
+        if is_nil(from) or is_binary(from), do: {j, v, {from, e, to}}
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc "The report, as the JSON the contract describes."
+  def report(journeys, rows, coverage, now, days, min_sample) do
+    since = now - round(days * 86_400_000)
+
+    in_period =
+      Enum.filter(rows, fn r ->
+        at = parse_ms(r.created_at)
+        at >= since and at <= now
+      end)
+
+    report =
+      journeys
+      |> Enum.sort_by(& &1.id)
+      |> Enum.map(&journey_report(&1, in_period, coverage, min_sample))
+
+    %{
+      "since" => iso(since),
+      "until" => iso(now),
+      "days" => days,
+      "minSample" => min_sample,
+      "coverageEvents" => length(coverage),
+      "journeys" => report
+    }
+  end
+
+  defp journey_report(journey, rows, coverage, min_sample) do
+    own = Enum.filter(rows, &(&1.journey == journey.id))
+    finished = Enum.filter(own, & &1.final)
+    succeeded = Enum.filter(finished, &(&1.outcome == "success"))
+    minutes = Enum.map(succeeded, &((parse_ms(&1.updated_at) - parse_ms(&1.created_at)) / 60_000))
+
+    all = transitions(journey)
+    seen = for {j, v, edge} <- coverage, j == journey.id, v == journey.version, into: MapSet.new(), do: edge
+    covered = MapSet.size(seen) > 0
+    tested = Enum.count(all, &MapSet.member?(seen, &1))
+
+    measured = %{
+      "effectiveness" =>
+        {if(finished != [], do: length(succeeded) / length(finished)),
+         %{"started" => length(own), "finished" => length(finished), "succeeded" => length(succeeded)}, true},
+      "efficiency" => {median(minutes), %{"succeeded" => length(minutes)}, true},
+      "satisfaction" => {nil, %{}, false},
+      "coverage" => {if(covered, do: tested / length(all)), %{"tested" => tested, "total" => length(all)}, false},
+      "inclusion" => {nil, %{}, false}
+    }
+
+    dimensions =
+      for dimension <- @dimensions do
+        t = journey.health && journey.health[dimension]
+        better = t && elem(@metrics[t.metric], 1)
+        {value, counts, sampled} = measured[dimension]
+
+        status =
+          cond do
+            t == nil or value == nil -> "no data"
+            sampled and length(finished) < min_sample -> "too few"
+            true -> rate(value, better, t)
+          end
+
+        %{
+          "dimension" => dimension,
+          "metric" => t && t.metric,
+          "better" => better,
+          "green" => t && t.green,
+          "amber" => t && t.amber,
+          "value" => value,
+          "status" => status,
+          "counts" => counts
+        }
+      end
+
+    ratings = dimensions |> Enum.map(& &1["status"]) |> Enum.filter(&(&1 in @ratings))
+    overall = if ratings == [], do: "no data", else: Enum.max_by(ratings, &Enum.find_index(@ratings, fn r -> r == &1 end))
+
+    untested =
+      if covered,
+        do: for({from, event, to} <- all, not MapSet.member?(seen, {from, event, to}), do: %{"from" => from, "event" => event, "to" => to}),
+        else: []
+
+    channels =
+      own
+      |> Enum.group_by(& &1.channel)
+      |> Enum.map(fn {channel, rs} ->
+        done = Enum.filter(rs, & &1.final)
+
+        %{
+          "channel" => channel,
+          "started" => length(rs),
+          "finished" => length(done),
+          "succeeded" => Enum.count(done, &(&1.outcome == "success"))
+        }
+      end)
+      |> Enum.sort_by(&{-&1["started"], &1["channel"]})
+
+    %{
+      "id" => journey.id,
+      "name" => journey.name,
+      "version" => journey.version,
+      "tier" => journey.tier,
+      "overall" => overall,
+      "rated" => length(ratings),
+      "dimensions" => dimensions,
+      "untested" => untested,
+      "channels" => channels
+    }
+  end
+
+  defp rate(value, "higher", t),
+    do: if(value >= t.green, do: "green", else: if(value >= t.amber, do: "amber", else: "red"))
+
+  defp rate(value, "lower", t),
+    do: if(value <= t.green, do: "green", else: if(value <= t.amber, do: "amber", else: "red"))
+
+  defp median([]), do: nil
+
+  defp median(values) do
+    sorted = Enum.sort(values)
+    n = length(sorted)
+    mid = div(n, 2)
+    if rem(n, 2) == 1, do: Enum.at(sorted, mid), else: (Enum.at(sorted, mid - 1) + Enum.at(sorted, mid)) / 2
+  end
+
+  defp parse_ms(iso) do
+    {:ok, dt, _} = DateTime.from_iso8601(iso)
+    DateTime.to_unix(dt, :millisecond)
+  end
+
+  defp iso(ms), do: ms |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()
+
+  # The dashboard as a plain HTML page: one table, a row per journey and dimension.
+  def html(r) do
+    rows = Enum.map_join(r["journeys"], "\n", &journey_rows/1)
+
+    """
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Journey health</title>
+    <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem; color: #1a1d23; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { text-align: left; padding: 0.35rem 0.6rem; border-bottom: 1px solid #d3d8df; vertical-align: top; }
+    thead th { border-bottom: 2px solid #7b8494; }
+    tr.journey th, tr.journey td { padding-top: 1.2rem; font-size: 1.05rem; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    small, .no-data, .too-few { color: #525a68; }
+    .green { color: #11663a; font-weight: 600; }
+    .amber { color: #8a5300; font-weight: 600; }
+    .red { color: #b3261e; font-weight: 600; }
+    </style>
+    </head>
+    <body>
+    <h1>Journey health</h1>
+    <p>#{String.slice(r["since"], 0, 10)} to #{String.slice(r["until"], 0, 10)} (#{num(r["days"])} days). Effectiveness and efficiency need #{r["minSample"]} finished instances. Coverage from #{r["coverageEvents"]} test events.</p>
+    <table>
+    <thead><tr><th scope="col">Journey</th><th scope="col">Dimension</th><th scope="col">Metric</th><th scope="col" class="num">Value</th><th scope="col">Thresholds</th><th scope="col">Counts</th><th scope="col">Status</th></tr></thead>
+    #{rows}
+    </table>
+    </body>
+    </html>
+    """
+  end
+
+  defp journey_rows(j) do
+    tier = if j["tier"], do: " · #{esc(j["tier"])}", else: ""
+
+    head =
+      ~s(<tr class="journey"><th scope="rowgroup" colspan="6">#{esc(j["id"])} #{esc(j["name"])} <small>v#{j["version"]}#{tier}</small></th>) <>
+        ~s(<td class="#{css(j["overall"])}">#{j["overall"]} <small>\(#{j["rated"]} of 5 rated\)</small></td></tr>)
+
+    dims =
+      Enum.map_join(j["dimensions"], "\n", fn d ->
+        op = if d["better"] == "higher", do: "≥", else: "≤"
+        threshold = if d["green"] == nil, do: "", else: "green #{op} #{num(d["green"])}, amber #{op} #{num(d["amber"])}"
+        counts = d["counts"] |> Enum.sort() |> Enum.map_join(", ", fn {k, v} -> "#{k} #{v}" end)
+        value = if d["value"] == nil, do: "–", else: num(d["value"])
+
+        ~s(<tr><td></td><td>#{d["dimension"]}</td><td><code>#{esc(d["metric"] || "")}</code></td><td class="num">#{value}</td><td>#{threshold}</td><td>#{counts}</td><td class="#{css(d["status"])}">#{d["status"]}</td></tr>)
+      end)
+
+    untested =
+      if j["untested"] == [],
+        do: "",
+        else:
+          ~s(<tr><td></td><td colspan="6">Untested: ) <>
+            Enum.map_join(j["untested"], ", ", fn e -> "<code>#{esc(e["from"] || "(start)")} —#{esc(e["event"])}→ #{esc(e["to"])}</code>" end) <>
+            "</td></tr>"
+
+    channels =
+      if j["channels"] == [],
+        do: "",
+        else:
+          ~s(<tr><td></td><td colspan="6">By channel: ) <>
+            Enum.map_join(j["channels"], "; ", fn c ->
+              "#{esc(c["channel"])} #{c["started"]} started, #{c["finished"]} finished, #{c["succeeded"]} succeeded"
+            end) <> "</td></tr>"
+
+    "<tbody>\n#{head}\n#{dims}\n#{untested}#{channels}\n</tbody>"
+  end
+
+  defp css(status), do: String.replace(status, " ", "-")
+
+  defp num(n) when is_integer(n), do: Integer.to_string(n)
+  defp num(n) when is_float(n) and n == trunc(n), do: Integer.to_string(trunc(n))
+  defp num(n), do: :erlang.float_to_binary(n * 1.0, decimals: 2)
+
+  defp esc(s),
+    do:
+      s
+      |> to_string()
+      |> String.replace("&", "&amp;")
+      |> String.replace("<", "&lt;")
+      |> String.replace(">", "&gt;")
+      |> String.replace("\"", "&quot;")
+      |> String.replace("'", "&#39;")
+end

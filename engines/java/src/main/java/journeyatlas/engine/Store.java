@@ -166,6 +166,22 @@ final class Store implements AutoCloseable {
         return entries;
     }
 
+    /** Every instance with the channel that started it, for the health dashboard. */
+    synchronized List<Health.Row> healthRows() throws SQLException {
+        List<Health.Row> out = new ArrayList<>();
+        try (PreparedStatement ps = db.prepareStatement("""
+                SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel
+                FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1""");
+                ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                String channel = rs.getString("channel");
+                out.add(new Health.Row(rs.getString("journey"), rs.getInt("final") == 1, rs.getString("outcome"),
+                        rs.getString("created_at"), rs.getString("updated_at"), channel == null ? "unknown" : channel));
+            }
+        }
+        return out;
+    }
+
     synchronized List<String> dueTimers(long now) throws SQLException {
         List<String> ids = new ArrayList<>();
         try (PreparedStatement ps = db.prepareStatement(

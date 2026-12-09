@@ -61,6 +61,38 @@ defmodule JourneyAtlas.Router do
     respond(conn, fn -> send_instance(conn, 200, Engine.get!(id, iid)) end)
   end
 
+  get "/health" do
+    respond(conn, fn ->
+      conn = fetch_query_params(conn)
+      days = parse_days(conn.query_params["days"] || "28")
+      min = parse_min(conn.query_params["min"] || "20")
+
+      if days == nil or min == nil,
+        do: raise(Problem.new(400, "bad-request", "Bad request", "days must be above 0, and min a whole number of at least 1"))
+
+      rt = Engine.runtime()
+
+      report =
+        JourneyAtlas.Health.report(
+          Map.values(rt.journeys),
+          JourneyAtlas.Store.health_rows(),
+          JourneyAtlas.Health.read_coverage(rt.config.coverage_files),
+          System.system_time(:millisecond),
+          days,
+          min
+        )
+
+      accept = conn |> get_req_header("accept") |> Enum.join(",") |> String.downcase()
+      json = String.contains?(accept, "application/json") and not String.contains?(accept, "text/html")
+
+      conn
+      |> put_resp_header("content-type", if(json, do: "application/json", else: "text/html; charset=utf-8"))
+      |> put_resp_header("cache-control", "no-store")
+      |> put_resp_header("vary", "Accept")
+      |> send_resp(200, if(json, do: JSON.encode!(report), else: JourneyAtlas.Health.html(report)))
+    end)
+  end
+
   get "/journeys/:id/instances/:iid/history" do
     respond(conn, fn -> send_json(conn, 200, %{"entries" => Engine.history(id, iid)}) end)
   end
@@ -79,6 +111,7 @@ defmodule JourneyAtlas.Router do
   end
 
   @known [
+    ~r{^/health$},
     ~r{^/journeys$},
     ~r{^/journeys/[^/]+$},
     ~r{^/journeys/[^/]+/instances$},
@@ -92,6 +125,9 @@ defmodule JourneyAtlas.Router do
       do: send_problem(conn, Problem.new(405, "method-not-allowed", "Method not allowed", "#{conn.method} is not allowed here")),
       else: send_problem(conn, Problem.new(404, "not-found", "Not found", "No resource at #{conn.request_path}"))
   end
+
+  # The health dashboard serves HTML as well as JSON, so it does its own negotiation.
+  defp check_accept(%{request_path: "/health"} = conn, _opts), do: conn
 
   defp check_accept(conn, _opts) do
     case get_req_header(conn, "accept") do
@@ -124,6 +160,20 @@ defmodule JourneyAtlas.Router do
     e ->
       Logger.error(Exception.format(:error, e, __STACKTRACE__))
       send_problem(conn, Problem.new(500, "internal", "Internal error", "The engine failed; see its log"))
+  end
+
+  defp parse_days(text) do
+    case Float.parse(text) do
+      {n, ""} when n > 0 -> if n == trunc(n), do: trunc(n), else: n
+      _ -> nil
+    end
+  end
+
+  defp parse_min(text) do
+    case Integer.parse(text) do
+      {n, ""} when n >= 1 -> n
+      _ -> nil
+    end
   end
 
   defp read_json(conn) do

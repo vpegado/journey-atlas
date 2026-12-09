@@ -28,6 +28,7 @@ All three read the same environment variables. Paths are relative to the reposit
 | `ANALYTICS_LOG` | `engines/<engine>/data/analytics.ndjson` | Analytics events, one JSON object per line; `-` for stdout |
 | `TIMER_POLL_MS` | `1000` | How often the timer sweeper looks for due deadlines |
 | `DEFAULT_LOCALE` | `en` | Product default locale, used when no requested language is supported |
+| `COVERAGE_FILES` | `conformance/coverage.ndjson` | Colon-separated analytics logs from test runs, for the health dashboard's coverage. Missing files are skipped |
 
 ## Contract
 
@@ -45,6 +46,7 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - A button's `action` is not a transition of its state.
 - A copy key is missing from the catalog, or, for `golden` and `core` journeys, is missing in any of the journey's locales.
 - An `anyState` timer's `after` is not an ISO 8601 duration made of weeks, days, hours, minutes and seconds.
+- A `health` block, when present, names a dimension other than the five below, a metric that is not in the catalogue or that measures another dimension, has thresholds that are not numbers or are in the wrong order for the metric's direction, or leaves out a dimension.
 
 Every journey version an engine loads is also stored in the database. An instance runs on the version it started on for its whole life, even after the file moves to a newer version.
 
@@ -116,8 +118,46 @@ Headers: `ETag: "v<n>"` where `n` starts at 1 and grows by one per transition, `
 | `GET /journeys/{id}/instances/{iid}` | Representation |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Applies an event, as above |
 | `GET /journeys/{id}/instances/{iid}/history` | `{ "entries": [ { "seq", "event", "from", "to", "channel", "at" } ] }`, starting with `start` |
+| `GET /health` | The health dashboard: an HTML table, or JSON for `Accept: application/json`. See below |
 
 Errors are `application/problem+json`: `{ "type": "https://atlas.example.com/problems/<slug>", "title", "status", "detail" }`, plus `errors` for `invalid-input` and `guard` for `guard-failed`. The slugs are `not-found`, `method-not-allowed`, `not-acceptable`, `bad-request`, `invalid-context`, `journey-finished`, `event-not-allowed`, `invalid-input`, `guard-failed` and `invoke-failed`.
+
+### Health dashboard
+
+`GET /health` rates every loaded journey against the thresholds in its `health` block, as [Measurement](../docs/design/Operating%20model.md#measurement) in the Operating model describes: five dimensions, each green, amber or red, and an overall rating that is the worst of the dimensions that could be rated.
+
+It answers JSON (`application/json`) when `Accept` names `application/json` and not `text/html`, and an HTML page with one table otherwise, so a browser gets the page. Query parameters: `days`, the period in days up to now (default 28, above 0), and `min`, the finished instances needed to rate effectiveness and efficiency (default 20, a whole number of at least 1). Anything else is `400 bad-request`.
+
+The metric catalogue:
+
+| Dimension | Metric | Better | Value |
+| --- | --- | --- | --- |
+| `effectiveness` | `success_rate` | higher | Of the journey's instances created in the period that are in a final state, the share with outcome `success`. Counts: `started`, `finished`, `succeeded` |
+| `efficiency` | `median_minutes_to_final` | lower | The median of `updated_at − created_at` in minutes, over the instances created in the period with outcome `success`. Counts: `succeeded` |
+| `satisfaction` | `task_csat` | higher | Not collected: always `null` |
+| `coverage` | `transitions_tested` | higher | The share of the journey's transitions that appear in `COVERAGE_FILES` for its current version. Counts: `tested`, `total` |
+| `inclusion` | `max_completion_gap_between_groups` | lower | Not collected: always `null` |
+
+- **Instances** count from the database, across all versions of the journey. Each is grouped by the channel of its `start` history entry.
+- **Transitions** are what analytics records: `(from, event, to)`, where `to` is the state the instance rests in. They are the start, `(null, "start", initial)`, and for every state that is neither final nor a decision state, every event of its `on`, of `anyState` and every timer, to its `target` and its `onError`. A decision state stands for every state its `always` entries can lead to, followed through further decisions.
+- **Rating.** A value at or better than `green` is green, at or better than `amber` is amber, and otherwise red. A dimension is `"no data"` when its value is `null` or the journey has no `health` block, and `"too few"` when it is effectiveness or efficiency and fewer than `min` instances finished.
+
+```json
+{ "since": "2026-11-11T12:00:00.000Z", "until": "2026-12-09T12:00:00.000Z", "days": 28, "minSample": 20, "coverageEvents": 121,
+  "journeys": [ { "id": "J-014", "name": "First invoice sent", "version": 10, "tier": "golden", "overall": "red", "rated": 1,
+    "dimensions": [
+      { "dimension": "effectiveness", "metric": "success_rate", "better": "higher", "green": 0.7, "amber": 0.5,
+        "value": 1, "status": "too few", "counts": { "started": 6, "finished": 1, "succeeded": 1 } },
+      { "dimension": "coverage", "metric": "transitions_tested", "better": "higher", "green": 1, "amber": 0.8,
+        "value": 0.6666666666666666, "status": "red", "counts": { "tested": 8, "total": 12 } }
+    ],
+    "untested": [ { "from": "add-client", "event": "timeout", "to": "abandoned" } ],
+    "channels": [ { "channel": "web", "started": 6, "finished": 1, "succeeded": 1 } ] } ] }
+```
+
+Journeys are sorted by id and dimensions are in the order of the table. `untested` is sorted by `from` (the start first), `event` and `to`, and is empty when coverage has no data. `channels` is sorted by `started`, most first, then by name.
+
+`conformance/coverage.sh` writes `conformance/coverage.ndjson` from the conformance suite on the Node engine and the web renderer's end-to-end test. Both append their analytics to the file named in `ANALYTICS_OUT`.
 
 ### Analytics
 

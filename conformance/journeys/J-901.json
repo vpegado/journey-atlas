@@ -1,0 +1,81 @@
+{
+  "id": "J-901",
+  "name": "Health fixture",
+  "version": 1,
+  "tier": "supporting",
+  "locales": [
+    "en"
+  ],
+  "context": {},
+  "health": {
+    "effectiveness": {
+      "metric": "success_rate",
+      "green": 0.8,
+      "amber": 0.5
+    },
+    "efficiency": {
+      "metric": "median_minutes_to_final",
+      "green": 5,
+      "amber": 10
+    },
+    "satisfaction": {
+      "metric": "task_csat",
+      "green": 4.2,
+      "amber": 3.8
+    },
+    "coverage": {
+      "metric": "transitions_tested",
+      "green": 1,
+      "amber": 0.8
+    },
+    "inclusion": {
+      "metric": "max_completion_gap_between_groups",
+      "green": 0.05,
+      "amber": 0.1
+    }
+  },
+  "machine": {
+    "initial": "a",
+    "guards": {},
+    "states": {
+      "a": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "finish"
+              }
+            }
+          }
+        },
+        "on": {
+          "finish": "done",
+          "quit": "quit",
+          "detour": "b"
+        }
+      },
+      "b": {
+        "on": {
+          "back": "a"
+        }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success"
+      },
+      "quit": {
+        "type": "final",
+        "outcome": "abandoned"
+      }
+    }
+  }
+}

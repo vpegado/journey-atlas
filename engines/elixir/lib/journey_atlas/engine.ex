@@ -389,12 +389,7 @@ defmodule JourneyAtlas.Engine do
       "at" => entry.at
     }
 
-    line = JSON.encode!(event) <> "\n"
-
-    case runtime().config.analytics_log do
-      "-" -> IO.write(line)
-      path -> File.write!(path, line, [:append])
-    end
+    JourneyAtlas.Analytics.write(JSON.encode!(event) <> "\n")
   end
 
   defp now, do: System.system_time(:millisecond)

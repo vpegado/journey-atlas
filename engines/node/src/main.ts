@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync, openSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.ts';
@@ -32,7 +32,9 @@ export function loadJourneys(config: Config): { schemas: Schemas; copy: Copy; jo
 function analyticsSink(target: string): (event: AnalyticsEvent) => void {
   if (target === '-') return (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
   mkdirSync(dirname(target), { recursive: true });
-  return (event) => appendFileSync(target, `${JSON.stringify(event)}\n`);
+  // Opened once; each event is still one unbuffered write, so a crash loses none that were sent.
+  const fd = openSync(target, 'a');
+  return (event) => writeSync(fd, `${JSON.stringify(event)}\n`);
 }
 
 function main(): void {

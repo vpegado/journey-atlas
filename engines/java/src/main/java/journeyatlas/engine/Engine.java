@@ -1,10 +1,11 @@
 package journeyatlas.engine;
 
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -26,6 +27,9 @@ final class Engine {
 
     final Map<String, Journey> journeys;
     final Config config;
+    // The analytics log, opened on first use and kept open. Each event is one unbuffered write,
+    // so the log is complete as soon as a request has been answered.
+    private FileOutputStream analytics;
     final Store store;
     private final Schemas schemas;
     private final Copy copy;
@@ -327,11 +331,18 @@ final class Engine {
             return;
         }
         try {
-            Path path = Path.of(config.analyticsLog());
-            Files.createDirectories(path.toAbsolutePath().getParent());
-            Files.writeString(path, line, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            analyticsLog().write(line.getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    private synchronized FileOutputStream analyticsLog() throws IOException {
+        if (analytics == null) {
+            Path path = Path.of(config.analyticsLog());
+            Files.createDirectories(path.toAbsolutePath().getParent());
+            analytics = new FileOutputStream(path.toFile(), true);
+        }
+        return analytics;
     }
 }

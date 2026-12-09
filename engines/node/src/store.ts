@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { InstanceRow as InstanceRowForHealth } from './health.ts';
@@ -43,6 +43,8 @@ export interface StoredEntry extends HistoryEntry {
 
 export class Store {
   private readonly db: DatabaseSync;
+  // Compiled statements, by SQL text, so each is prepared once.
+  private readonly statements = new Map<string, StatementSync>();
 
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -54,16 +56,16 @@ export class Store {
   // Stores a journey version the first time it is seen. A changed file under the same version
   // replaces the stored copy, but the change should have bumped the version.
   saveDefinition(journey: string, version: number, body: string): boolean {
-    const existing = this.db.prepare('SELECT body FROM definitions WHERE journey = ? AND version = ?').get(journey, version) as
+    const existing = this.prepare('SELECT body FROM definitions WHERE journey = ? AND version = ?').get(journey, version) as
       | { body: string }
       | undefined;
     if (existing && existing.body === body) return false;
-    this.db.prepare('INSERT OR REPLACE INTO definitions (journey, version, body) VALUES (?, ?, ?)').run(journey, version, body);
+    this.prepare('INSERT OR REPLACE INTO definitions (journey, version, body) VALUES (?, ?, ?)').run(journey, version, body);
     return Boolean(existing);
   }
 
   definition(journey: string, version: number): Json | null {
-    const row = this.db.prepare('SELECT body FROM definitions WHERE journey = ? AND version = ?').get(journey, version) as
+    const row = this.prepare('SELECT body FROM definitions WHERE journey = ? AND version = ?').get(journey, version) as
       | { body: string }
       | undefined;
     return row ? (JSON.parse(row.body) as Json) : null;
@@ -71,53 +73,48 @@ export class Store {
 
   insert(instance: Instance, entry: HistoryEntry): void {
     this.transaction(() => {
-      this.db
-        .prepare(`INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
+      this.prepare(`INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(instance.id, instance.journey, instance.version, instance.state, JSON.stringify(instance.context), instance.etag,
           instance.final ? 1 : 0, instance.outcome, instance.timerEvent, instance.timerDue, instance.createdAt, instance.updatedAt);
-      this.addHistory(instance.id, entry);
+      this.addHistory(instance.id, instance.etag, entry);
       return true;
     });
   }
 
   get(id: string): Instance | null {
-    const row = this.db.prepare('SELECT * FROM instances WHERE id = ?').get(id) as InstanceRow | undefined;
+    const row = this.prepare('SELECT * FROM instances WHERE id = ?').get(id) as InstanceRow | undefined;
     return row ? fromRow(row) : null;
   }
 
   // Saves a transition if the instance is still at `expectedEtag`. Returns false on a conflict.
   update(instance: Instance, expectedEtag: number, entry: HistoryEntry): boolean {
     return this.transaction(() => {
-      const res = this.db
-        .prepare(`UPDATE instances SET state = ?, context = ?, etag = ?, final = ?, outcome = ?, timer_event = ?, timer_due = ?, updated_at = ?
+      const res = this.prepare(`UPDATE instances SET state = ?, context = ?, etag = ?, final = ?, outcome = ?, timer_event = ?, timer_due = ?, updated_at = ?
                   WHERE id = ? AND etag = ?`)
         .run(instance.state, JSON.stringify(instance.context), instance.etag, instance.final ? 1 : 0, instance.outcome,
           instance.timerEvent, instance.timerDue, instance.updatedAt, instance.id, expectedEtag);
       if (res.changes !== 1) return false;
-      this.addHistory(instance.id, entry);
+      this.addHistory(instance.id, instance.etag, entry);
       return true;
     });
   }
 
   history(id: string): StoredEntry[] {
-    const rows = this.db
-      .prepare('SELECT seq, event, from_state, to_state, channel, at FROM history WHERE instance = ? ORDER BY seq')
+    const rows = this.prepare('SELECT seq, event, from_state, to_state, channel, at FROM history WHERE instance = ? ORDER BY seq')
       .all(id) as { seq: number; event: string; from_state: string | null; to_state: string; channel: string; at: string }[];
     return rows.map((r) => ({ seq: r.seq, event: r.event, from: r.from_state, to: r.to_state, channel: r.channel, at: r.at }));
   }
 
   dueTimers(now: number): string[] {
-    const rows = this.db
-      .prepare('SELECT id FROM instances WHERE timer_due IS NOT NULL AND timer_due <= ? ORDER BY timer_due')
+    const rows = this.prepare('SELECT id FROM instances WHERE timer_due IS NOT NULL AND timer_due <= ? ORDER BY timer_due')
       .all(now) as { id: string }[];
     return rows.map((r) => r.id);
   }
 
   /** Every instance with the channel that started it, for the health dashboard. */
   healthRows(): InstanceRowForHealth[] {
-    const rows = this.db
-      .prepare(`SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel
+    const rows = this.prepare(`SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel
                 FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1`)
       .all() as { journey: string; final: number; outcome: string | null; created_at: string; updated_at: string; channel: string | null }[];
     return rows.map((r) => ({
@@ -134,11 +131,20 @@ export class Store {
     this.db.close();
   }
 
-  private addHistory(id: string, h: HistoryEntry): void {
-    const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM history WHERE instance = ?').get(id) as { n: number };
-    this.db
-      .prepare('INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(id, n + 1, h.event, h.from, h.to, h.channel, h.at);
+  // An entry's seq is the etag its transition produced: every instance starts at etag 1 with one
+  // entry, and every saved transition adds one entry and one to the etag.
+  private addHistory(id: string, seq: number, h: HistoryEntry): void {
+    this.prepare('INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      id, seq, h.event, h.from, h.to, h.channel, h.at);
+  }
+
+  private prepare(sql: string): StatementSync {
+    let statement = this.statements.get(sql);
+    if (!statement) {
+      statement = this.db.prepare(sql);
+      this.statements.set(sql, statement);
+    }
+    return statement;
   }
 
   // Runs work in a transaction; it commits when work returns true and rolls back otherwise.

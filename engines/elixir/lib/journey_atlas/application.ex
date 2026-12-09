@@ -17,10 +17,9 @@ defmodule JourneyAtlas.Application do
           System.halt(1)
       end
 
-    if config.analytics_log != "-", do: File.mkdir_p!(Path.dirname(config.analytics_log))
-
     # The store starts first, so journeys are installed before the API takes requests.
     rest = [
+      {JourneyAtlas.Analytics, config.analytics_log},
       {Registry, keys: :unique, name: JourneyAtlas.InstanceRegistry},
       {DynamicSupervisor, name: JourneyAtlas.InstanceSupervisor, strategy: :one_for_one},
       {JourneyAtlas.Timers, config.timer_poll_ms},

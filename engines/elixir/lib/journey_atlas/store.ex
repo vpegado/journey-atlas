@@ -73,7 +73,7 @@ defmodule JourneyAtlas.Store do
          i.timer_event, i.timer_due, i.created_at, i.updated_at]
       )
 
-      add_history(db, i.id, entry)
+      add_history(db, i.id, i.etag, entry)
     end)
 
     {:reply, :ok, db}
@@ -117,7 +117,7 @@ defmodule JourneyAtlas.Store do
         )
 
         if Sqlite3.changes(db) == {:ok, 1} do
-          add_history(db, i.id, entry)
+          add_history(db, i.id, i.etag, entry)
           true
         else
           :rollback
@@ -164,13 +164,13 @@ defmodule JourneyAtlas.Store do
     {:reply, Enum.map(rows, &hd/1), db}
   end
 
-  defp add_history(db, id, e) do
-    [[n]] = query(db, "SELECT COUNT(*) FROM history WHERE instance = ?1", [id])
-
+  # An entry's seq is the etag its transition produced: every instance starts at etag 1 with one
+  # entry, and every saved transition adds one entry and one to the etag.
+  defp add_history(db, id, seq, e) do
     run(
       db,
       "INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-      [id, n + 1, e.event, e.from, e.to, e.channel, e.at]
+      [id, seq, e.event, e.from, e.to, e.channel, e.at]
     )
   end
 
@@ -195,26 +195,33 @@ defmodule JourneyAtlas.Store do
   end
 
   defp query(db, sql, args) do
-    {:ok, stmt} = Sqlite3.prepare(db, sql)
-
-    try do
-      :ok = Sqlite3.bind(stmt, args)
-      {:ok, rows} = Sqlite3.fetch_all(db, stmt)
-      rows
-    after
-      Sqlite3.release(db, stmt)
-    end
+    stmt = prepared(db, sql, args)
+    {:ok, rows} = Sqlite3.fetch_all(db, stmt)
+    rows
   end
 
   defp run(db, sql, args) do
-    {:ok, stmt} = Sqlite3.prepare(db, sql)
+    stmt = prepared(db, sql, args)
+    :done = Sqlite3.step(db, stmt)
+  end
 
-    try do
-      :ok = Sqlite3.bind(stmt, args)
-      :done = Sqlite3.step(db, stmt)
-    after
-      Sqlite3.release(db, stmt)
-    end
+  # Statements are compiled once and kept, by SQL text, in this process's dictionary: only the
+  # store's process uses the connection. A kept statement is reset before it is bound again.
+  defp prepared(db, sql, args) do
+    stmt =
+      case Process.get({:stmt, sql}) do
+        nil ->
+          {:ok, stmt} = Sqlite3.prepare(db, sql)
+          Process.put({:stmt, sql}, stmt)
+          stmt
+
+        stmt ->
+          :ok = Sqlite3.reset(stmt)
+          stmt
+      end
+
+    :ok = Sqlite3.bind(stmt, args)
+    stmt
   end
 
   defp bool(true), do: 1

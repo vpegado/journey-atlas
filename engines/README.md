@@ -117,7 +117,7 @@ Headers: `ETag: "v<n>"` where `n` starts at 1 and grows by one per transition, `
 | `POST /journeys/{id}/instances` | Starts an instance. Optional body: initial context, whose top-level keys must be declared in the journey's `context`. `201`, `Location`, representation |
 | `GET /journeys/{id}/instances/{iid}` | Representation |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Applies an event, as above |
-| `GET /journeys/{id}/instances/{iid}/history` | `{ "entries": [ { "seq", "event", "from", "to", "channel", "at" } ] }`, starting with `start` |
+| `GET /journeys/{id}/instances/{iid}/history` | `{ "entries": [ { "seq", "event", "from", "to", "channel", "at" } ] }`, starting with `start`. An entry's `seq` is the version its transition produced, so `start` is 1 |
 | `GET /health` | The health dashboard: an HTML table, or JSON for `Accept: application/json`. See below |
 
 Errors are `application/problem+json`: `{ "type": "https://atlas.example.com/problems/<slug>", "title", "status", "detail" }`, plus `errors` for `invalid-input` and `guard` for `guard-failed`. The slugs are `not-found`, `method-not-allowed`, `not-acceptable`, `bad-request`, `invalid-context`, `journey-finished`, `event-not-allowed`, `invalid-input`, `guard-failed` and `invoke-failed`.

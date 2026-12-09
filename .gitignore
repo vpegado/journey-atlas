@@ -6,3 +6,4 @@ engines/java/target/
 
 # Test analytics for the health dashboard, from conformance/coverage.sh
 conformance/coverage.ndjson
+bench/results/

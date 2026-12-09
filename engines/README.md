@@ -10,7 +10,7 @@ Three independent implementations of the journey runtime described in [Architect
 
 Journey state lives in a plain database, as Architecture.md describes for version one. Timers are durable: each instance stores its next deadline, and a sweeper fires due timers, including after a restart. Restate, Temporal or Oban can replace the store and the sweeper later without changing the API.
 
-Toolchains are pinned in the repository's [`mise.toml`](../mise.toml). Run `mise install` once, then see each engine's README. To check an engine against the contract, run `conformance/run.sh node`, `elixir` or `java`.
+Toolchains are pinned in the repository's [`mise.toml`](../mise.toml). Run `mise install` once, then see each engine's README. To check an engine against the contract, run `conformance/run.sh node`, `elixir` or `java`. To compare their speed and memory, run `node bench/bench.mjs`; see the [benchmark](../bench/README.md).
 
 [`journeys/J-014.json`](../journeys/J-014.json) is the annotated journey from [Reference](../docs/design/Reference.md), with two additions that make it runnable. A `MoneyField` on Create invoice sets `invoice.amount`, which the `invoiceIsComplete` guard and the sent message need but nothing in the original set. The sent message also names its arguments' context paths.
 

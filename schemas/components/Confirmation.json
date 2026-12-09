@@ -1,8 +1,14 @@
 {
   "component": "Confirmation",
   "version": "1.0.0",
+  "description": "The end of a journey that succeeded, with an optional next step.",
   "props": {
-    "message": { "type": "text", "required": true },
-    "action": { "component": "Button" }
+    "message": {
+      "type": "text",
+      "required": true
+    },
+    "action": {
+      "component": "Button"
+    }
   }
 }

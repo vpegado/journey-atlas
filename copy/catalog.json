@@ -3,12 +3,16 @@
   "common.next": { "en": "Next", "sv": "Nästa" },
   "common.edit": { "en": "Edit", "sv": "Redigera" },
   "common.retry": { "en": "Try again", "sv": "Försök igen" },
+  "common.remove": { "en": "Remove", "sv": "Ta bort" },
 
   "j014.add-client.title": { "en": "Who is the invoice for?", "sv": "Vem är fakturan till?" },
   "j014.client.name": { "en": "Client name", "sv": "Kundens namn" },
   "j014.client.email": { "en": "Client email", "sv": "Kundens e-post" },
   "j014.create-invoice.title": { "en": "What are you charging for?", "sv": "Vad fakturerar du för?" },
   "j014.invoice.lines": { "en": "Invoice lines", "sv": "Fakturarader" },
+  "j014.invoice.line-description": { "en": "Description", "sv": "Beskrivning" },
+  "j014.invoice.line-amount": { "en": "Amount", "sv": "Belopp" },
+  "j014.invoice.add-line": { "en": "Add line", "sv": "Lägg till rad" },
   "j014.invoice.amount": { "en": "Total amount", "sv": "Totalt belopp" },
   "j014.invoice.due": { "en": "Due date", "sv": "Förfallodag" },
   "j014.send-failed.message": {

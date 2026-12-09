@@ -1,11 +1,28 @@
 {
   "component": "ReviewAndConfirm",
   "version": "2.1.0",
+  "description": "A step where the user checks a summary before committing, with a way back to edit.",
   "props": {
-    "title": { "type": "text", "required": true },
-    "description": { "type": "text" },
-    "primaryAction": { "component": "Button", "required": true },
-    "secondaryAction": { "component": "Button" }
+    "title": {
+      "type": "text",
+      "required": true
+    },
+    "description": {
+      "type": "text"
+    },
+    "primaryAction": {
+      "component": "Button",
+      "required": true
+    },
+    "secondaryAction": {
+      "component": "Button"
+    }
   },
-  "children": { "allowed": ["SummaryList", "Notice"], "min": 1 }
+  "children": {
+    "allowed": [
+      "SummaryList",
+      "Notice"
+    ],
+    "min": 1
+  }
 }

@@ -1,9 +1,23 @@
 {
   "component": "Button",
   "version": "1.4.0",
+  "description": "Triggers one journey action. Its label says what happens, such as Send invoice.",
   "props": {
-    "label": { "type": "text", "required": true },
-    "action": { "type": "action", "required": true },
-    "variant": { "type": "string", "enum": ["primary", "secondary", "danger"] }
+    "label": {
+      "type": "text",
+      "required": true
+    },
+    "action": {
+      "type": "action",
+      "required": true
+    },
+    "variant": {
+      "type": "string",
+      "enum": [
+        "primary",
+        "secondary",
+        "danger"
+      ]
+    }
   }
 }

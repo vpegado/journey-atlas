@@ -1,0 +1,93 @@
+// How each component schema becomes web elements. A server-side web renderer follows this map,
+// and the tests check it against the schemas and the elements, so the three cannot drift apart.
+
+/** How one schema prop appears on the web. */
+export type PropMapping =
+  /** An attribute on the element. */
+  | { attribute: string }
+  /** The element's text content, for the prop that is its main copy. */
+  | { content: true }
+  /** A nested component placed in a named slot. */
+  | { slot: string }
+  /** Data the renderer turns into child elements; see `note`. */
+  | { renderer: string };
+
+export interface ComponentMapping {
+  tag: string;
+  props: Record<string, PropMapping>;
+  /** Whether the schema's children go in the element's default slot. */
+  children?: boolean;
+}
+
+export const WEB_MAPPING: Record<string, ComponentMapping> = {
+  Button: {
+    tag: 'ds-button',
+    props: { label: { content: true }, action: { attribute: 'action' }, variant: { attribute: 'variant' } },
+  },
+  Form: {
+    tag: 'ds-form',
+    props: { title: { attribute: 'heading' }, description: { attribute: 'description' }, submit: { slot: 'submit' } },
+    children: true,
+  },
+  TextField: {
+    tag: 'ds-text-field',
+    props: {
+      bind: { attribute: 'name' },
+      label: { attribute: 'label' },
+      hint: { attribute: 'hint' },
+      required: { attribute: 'required' },
+      inputType: { attribute: 'input-type' },
+    },
+  },
+  MoneyField: {
+    tag: 'ds-money-field',
+    props: {
+      bind: { attribute: 'name' },
+      label: { attribute: 'label' },
+      required: { attribute: 'required' },
+      currency: { attribute: 'currency' },
+    },
+  },
+  DateField: {
+    tag: 'ds-date-field',
+    props: { bind: { attribute: 'name' }, label: { attribute: 'label' }, required: { attribute: 'required' } },
+  },
+  LineItems: {
+    tag: 'ds-line-items',
+    props: {
+      bind: { attribute: 'name' },
+      label: { attribute: 'label' },
+      required: { attribute: 'required' },
+      currency: { attribute: 'currency' },
+      descriptionLabel: { attribute: 'description-label' },
+      amountLabel: { attribute: 'amount-label' },
+      addLabel: { attribute: 'add-label' },
+      removeLabel: { attribute: 'remove-label' },
+    },
+  },
+  ReviewAndConfirm: {
+    tag: 'ds-review-and-confirm',
+    props: {
+      title: { attribute: 'heading' },
+      description: { attribute: 'description' },
+      primaryAction: { slot: 'primary-action' },
+      secondaryAction: { slot: 'secondary-action' },
+    },
+    children: true,
+  },
+  SummaryList: {
+    tag: 'ds-summary-list',
+    props: {
+      bind: { renderer: 'The context object whose fields the items show.' },
+      items: { renderer: 'One ds-summary-item per entry, valued from the bound object.' },
+    },
+  },
+  Notice: {
+    tag: 'ds-notice',
+    props: { tone: { attribute: 'tone' }, message: { content: true }, action: { slot: 'action' } },
+  },
+  Confirmation: {
+    tag: 'ds-confirmation',
+    props: { message: { content: true }, action: { slot: 'action' } },
+  },
+};

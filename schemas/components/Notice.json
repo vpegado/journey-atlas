@@ -1,9 +1,24 @@
 {
   "component": "Notice",
   "version": "1.3.0",
+  "description": "A message with a tone, inline or as a whole step, with an optional action.",
   "props": {
-    "tone": { "type": "string", "enum": ["info", "success", "warning", "critical"], "required": true },
-    "message": { "type": "text", "required": true },
-    "action": { "component": "Button" }
+    "tone": {
+      "type": "string",
+      "enum": [
+        "info",
+        "success",
+        "warning",
+        "critical"
+      ],
+      "required": true
+    },
+    "message": {
+      "type": "text",
+      "required": true
+    },
+    "action": {
+      "component": "Button"
+    }
   }
 }

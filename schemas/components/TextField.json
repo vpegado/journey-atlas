@@ -1,12 +1,33 @@
 {
   "component": "TextField",
   "version": "2.3.0",
-  "input": { "type": "string" },
+  "description": "A single line of text, such as a name or an email address.",
+  "input": {
+    "type": "string"
+  },
   "props": {
-    "bind": { "type": "string", "required": true },
-    "label": { "type": "text", "required": true },
-    "hint": { "type": "text" },
-    "required": { "type": "boolean" },
-    "inputType": { "type": "string", "enum": ["text", "email", "tel", "url"] }
+    "bind": {
+      "type": "string",
+      "required": true
+    },
+    "label": {
+      "type": "text",
+      "required": true
+    },
+    "hint": {
+      "type": "text"
+    },
+    "required": {
+      "type": "boolean"
+    },
+    "inputType": {
+      "type": "string",
+      "enum": [
+        "text",
+        "email",
+        "tel",
+        "url"
+      ]
+    }
   }
 }

@@ -2,7 +2,7 @@
   "$schema": "https://atlas.example.com/schemas/journey/1.json",
   "id": "J-014",
   "name": "First invoice sent",
-  "version": 7,
+  "version": 8,
   "tier": "golden",
   "lifecycle": "operate",
   "persona": "freelancer",
@@ -61,7 +61,18 @@
             "submit": { "component": "Button", "props": { "label": { "key": "common.next" }, "action": "next" } }
           },
           "children": [
-            { "component": "LineItems@1", "props": { "bind": "invoice.lines", "label": { "key": "j014.invoice.lines" } } },
+            {
+              "component": "LineItems@1",
+              "props": {
+                "bind": "invoice.lines",
+                "label": { "key": "j014.invoice.lines" },
+                "currency": "SEK",
+                "descriptionLabel": { "key": "j014.invoice.line-description" },
+                "amountLabel": { "key": "j014.invoice.line-amount" },
+                "addLabel": { "key": "j014.invoice.add-line" },
+                "removeLabel": { "key": "common.remove" }
+              }
+            },
             { "component": "MoneyField@1", "props": { "bind": "invoice.amount", "label": { "key": "j014.invoice.amount" }, "currency": "SEK" } },
             { "component": "DateField@2", "props": { "bind": "invoice.dueDate", "label": { "key": "j014.invoice.due" } } }
           ]
@@ -122,6 +133,7 @@
   },
 
   "history": [
+    { "version": 8, "date": "2026-12-09", "author": "design-system", "reason": "Localized the line item labels through LineItems 1.2" },
     { "version": 7, "date": "2026-11-20", "author": "designer-invoicing", "reason": "Added send-failed state and retry after support tickets" },
     { "version": 6, "date": "2026-10-02", "author": "pm-invoicing", "reason": "Added email channel" }
   ]

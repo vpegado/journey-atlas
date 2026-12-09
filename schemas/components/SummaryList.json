@@ -1,8 +1,15 @@
 {
   "component": "SummaryList",
   "version": "1.2.0",
+  "description": "Label and value pairs read from the journey context.",
   "props": {
-    "bind": { "type": "string" },
-    "items": { "type": "array", "items": "string", "required": true }
+    "bind": {
+      "type": "string"
+    },
+    "items": {
+      "type": "array",
+      "items": "string",
+      "required": true
+    }
   }
 }

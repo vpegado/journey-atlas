@@ -1,0 +1,32 @@
+{
+  "name": "@journey-atlas/design-system-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Journey Atlas design system for the web: tokens and one Lit custom element per component schema",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./tokens.css": "./dist/tokens.css"
+  },
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "gallery": "node scripts/build.ts --serve",
+    "docs": "node scripts/docs.ts",
+    "typecheck": "tsc -p .",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "lit": "^3.3.3"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.4",
+    "@types/node": "^24.19.4",
+    "ajv": "^8.20.0",
+    "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
+    "typescript": "^7.0.2"
+  }
+}

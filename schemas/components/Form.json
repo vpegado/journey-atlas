@@ -1,10 +1,28 @@
 {
   "component": "Form",
   "version": "3.2.0",
+  "description": "A step that collects input: a heading, fields, and the button that completes the step.",
   "props": {
-    "title": { "type": "text", "required": true },
-    "description": { "type": "text" },
-    "submit": { "component": "Button", "required": true }
+    "title": {
+      "type": "text",
+      "required": true
+    },
+    "description": {
+      "type": "text"
+    },
+    "submit": {
+      "component": "Button",
+      "required": true
+    }
   },
-  "children": { "allowed": ["TextField", "MoneyField", "DateField", "LineItems", "Notice"], "min": 1 }
+  "children": {
+    "allowed": [
+      "TextField",
+      "MoneyField",
+      "DateField",
+      "LineItems",
+      "Notice"
+    ],
+    "min": 1
+  }
 }

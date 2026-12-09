@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://atlas.example.com/schemas/component/1.json",
+  "title": "Component schema",
+  "description": "Describes one design system component: the props a step specification may give it, their types, and the children it can hold. Every file in schemas/components follows this format.",
+  "type": "object",
+  "required": [
+    "component",
+    "version",
+    "description",
+    "props"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "component": {
+      "description": "The component's name, used in step specifications as \"Name\" or \"Name@major\".",
+      "type": "string",
+      "pattern": "^[A-Z][A-Za-z0-9]*$"
+    },
+    "version": {
+      "description": "Semantic version. A new optional prop is a minor version; removing or renaming a prop, or changing allowed children, is a major version.",
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "input": {
+      "description": "Present when the component collects a value. Its bind prop names the context path the value is written to.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "string",
+            "number",
+            "date",
+            "array"
+          ]
+        }
+      }
+    },
+    "props": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][A-Za-z0-9]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/prop"
+      }
+    },
+    "children": {
+      "description": "Present when the component holds child components in its body.",
+      "type": "object",
+      "required": [
+        "allowed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "allowed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "input": true
+        },
+        "required": [
+          "input"
+        ]
+      },
+      "then": {
+        "properties": {
+          "props": {
+            "type": "object",
+            "required": [
+              "bind"
+            ],
+            "properties": {
+              "bind": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "string"
+                  },
+                  "required": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "type",
+                  "required"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Za-z0-9]*$"
+    },
+    "prop": {
+      "oneOf": [
+        {
+          "description": "A value prop.",
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "description": "text: a copy key, resolved per locale. string, boolean, number: data. array: a list. action: the name of a transition of the step's state.",
+              "enum": [
+                "text",
+                "string",
+                "boolean",
+                "number",
+                "array",
+                "action"
+              ]
+            },
+            "required": {
+              "type": "boolean"
+            },
+            "enum": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "items": {
+              "enum": [
+                "string"
+              ]
+            },
+            "description": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "description": "A nested component of one kind, such as a Button.",
+          "type": "object",
+          "required": [
+            "component"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "component": {
+              "$ref": "#/$defs/name"
+            },
+            "required": {
+              "type": "boolean"
+            },
+            "description": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

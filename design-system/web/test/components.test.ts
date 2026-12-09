@@ -1,0 +1,207 @@
+import './setup.ts';
+import { afterEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { ActionDetail, DsForm, DsLineItems, DsMoneyField, DsNotice, DsTextField } from '../src/index.ts';
+import { parseAmount } from '../src/index.ts';
+import { cleanup, mount } from './setup.ts';
+
+afterEach(cleanup);
+
+const shadow = (el: Element) => el.shadowRoot!;
+
+/** Types into an input inside a component, as a user would. */
+async function type(field: Element, text: string, index = 0): Promise<void> {
+  const input = shadow(field).querySelectorAll('input')[index]!;
+  input.value = text;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await (field as unknown as { updateComplete: Promise<unknown> }).updateComplete;
+}
+
+function actions(): CustomEvent<ActionDetail>[] {
+  const seen: CustomEvent<ActionDetail>[] = [];
+  document.addEventListener('ds-action', (e) => seen.push(e));
+  return seen;
+}
+
+test('a button fires ds-action with its action', async () => {
+  const seen = actions();
+  const button = await mount('<ds-button action="send" variant="primary">Send invoice</ds-button>');
+  shadow(button).querySelector('button')!.click();
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.detail.action, 'send');
+  assert.equal(button.getAttribute('variant'), 'primary');
+});
+
+test('a disabled button fires nothing', async () => {
+  const seen = actions();
+  const button = await mount('<ds-button action="send" disabled>Send</ds-button>');
+  shadow(button).querySelector('button')!.click();
+  assert.equal(seen.length, 0);
+});
+
+const FORM = `
+  <ds-form heading="Who is the invoice for?">
+    <ds-text-field name="client.name" label="Client name" required></ds-text-field>
+    <ds-text-field name="client.email" label="Client email" input-type="email"></ds-text-field>
+    <ds-button slot="submit" action="save" variant="primary">Save</ds-button>
+  </ds-form>`;
+
+test('a form renders its heading, fields and submit slot', async () => {
+  const form = await mount<DsForm>(FORM);
+  assert.equal(shadow(form).querySelector('h1')!.textContent, 'Who is the invoice for?');
+  const name = form.querySelector('ds-text-field')!;
+  const input = shadow(name).querySelector('input')!;
+  assert.equal(shadow(name).querySelector('label')!.getAttribute('for'), input.id);
+  assert.ok(input.required);
+  assert.equal(shadow(form.querySelectorAll('ds-text-field')[1]!).querySelector('input')!.type, 'email');
+});
+
+test('a form stops its submit action while a required field is empty', async () => {
+  const seen = actions();
+  const form = await mount<DsForm>(FORM);
+  shadow(form.querySelector('ds-button')!).querySelector('button')!.click();
+  assert.equal(seen.length, 0);
+  const name = form.querySelector('ds-text-field')!;
+  await name.updateComplete;
+  assert.ok(name.hasAttribute('data-invalid'));
+  assert.ok(shadow(name).querySelector('.error'));
+  assert.equal(shadow(name).querySelector('input')!.getAttribute('aria-invalid'), 'true');
+});
+
+test('a form adds typed values to the submit action', async () => {
+  const seen = actions();
+  const form = await mount<DsForm>(FORM);
+  const [name, email] = form.querySelectorAll('ds-text-field');
+  await type(name!, 'Acme AB');
+  await type(email!, 'billing@acme.example');
+  shadow(form.querySelector('ds-button')!).querySelector('button')!.click();
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0]!.detail, { action: 'save', values: { 'client.name': 'Acme AB', 'client.email': 'billing@acme.example' } });
+  assert.ok(!name!.hasAttribute('data-invalid'));
+});
+
+test('a form leaves out empty optional fields', async () => {
+  const seen = actions();
+  const form = await mount<DsForm>(FORM);
+  await type(form.querySelector('ds-text-field')!, 'Acme AB');
+  shadow(form.querySelector('ds-button')!).querySelector('button')!.click();
+  assert.deepEqual(seen[0]!.detail.values, { 'client.name': 'Acme AB' });
+});
+
+test('a server error shows on its field', async () => {
+  const field = await mount<DsTextField>('<ds-text-field name="client.email" label="Email" error="Not a valid email"></ds-text-field>');
+  assert.equal(shadow(field).querySelector('.error')!.textContent, 'Not a valid email');
+  assert.equal(shadow(field).querySelector('input')!.getAttribute('aria-describedby'), shadow(field).querySelector('.error')!.id);
+});
+
+test('amounts parse with spaces and either decimal mark', () => {
+  assert.equal(parseAmount('12 500'), 12500);
+  assert.equal(parseAmount('12500.5'), 12500.5);
+  assert.equal(parseAmount('12 500,50'), 12500.5);
+  assert.equal(parseAmount('-3'), -3);
+  for (const bad of ['', 'abc', '1.234', '12,5,0', '1e3']) assert.equal(parseAmount(bad), null, bad);
+});
+
+test('a money field gives a number and shows its currency', async () => {
+  const field = await mount<DsMoneyField>('<ds-money-field name="invoice.amount" label="Total" currency="SEK"></ds-money-field>');
+  assert.equal(shadow(field).querySelector('.currency')!.textContent, 'SEK');
+  await type(field, '12 500');
+  assert.equal(field.value, 12500);
+  await type(field, 'twelve');
+  assert.equal(field.value, null);
+  field.value = 99.5;
+  await field.updateComplete;
+  assert.equal(shadow(field).querySelector('input')!.value, '99.5');
+});
+
+test('a date field gives an ISO date', async () => {
+  const field = await mount<HTMLElementTagNameMap['ds-date-field']>('<ds-date-field name="invoice.dueDate" label="Due"></ds-date-field>');
+  assert.equal(shadow(field).querySelector('input')!.type, 'date');
+  assert.equal(field.value, null);
+  await type(field, '2026-12-31');
+  assert.equal(field.value, '2026-12-31');
+});
+
+test('line items: add, edit, remove, and the typed value', async () => {
+  const items = await mount<DsLineItems>(
+    '<ds-line-items name="invoice.lines" label="Lines" currency="SEK" add-label="Lägg till rad" remove-label="Ta bort"></ds-line-items>',
+  );
+  assert.equal(items.value, null);
+  assert.equal(shadow(items).querySelectorAll('li').length, 1);
+  assert.match(shadow(items).querySelector('.add')!.textContent!, /Lägg till rad/);
+  await type(items, 'Design work', 0);
+  await type(items, '12 500', 1);
+  assert.deepEqual(items.value, [{ description: 'Design work', amount: 12500 }]);
+
+  await items.addRow();
+  assert.equal(shadow(items).querySelectorAll('li').length, 2);
+  // A half-filled row is invalid until both fields are set.
+  await type(items, 'Hosting', 2);
+  assert.equal(items.checkValidity(), false);
+  await type(items, '300', 3);
+  assert.equal(items.checkValidity(), true);
+  assert.deepEqual(items.value, [
+    { description: 'Design work', amount: 12500 },
+    { description: 'Hosting', amount: 300 },
+  ]);
+
+  const remove = shadow(items).querySelectorAll<HTMLButtonElement>('button.remove');
+  assert.equal(remove[0]!.getAttribute('aria-label'), 'Ta bort 1');
+  remove[0]!.click();
+  await items.updateComplete;
+  assert.deepEqual(items.value, [{ description: 'Hosting', amount: 300 }]);
+  assert.equal(shadow(items).querySelectorAll('button.remove').length, 0);
+});
+
+test('required line items need a complete first line', async () => {
+  const items = await mount<DsLineItems>('<ds-line-items name="invoice.lines" label="Lines" required></ds-line-items>');
+  assert.equal(items.checkValidity(), false);
+  items.value = [{ description: 'Design', amount: 100 }];
+  await items.updateComplete;
+  assert.equal(items.checkValidity(), true);
+});
+
+test('review and confirm puts its actions in named slots', async () => {
+  const review = await mount(`
+    <ds-review-and-confirm heading="Check your invoice">
+      <ds-summary-list>
+        <ds-summary-item label="Client">Acme AB</ds-summary-item>
+        <ds-summary-item label="Amount">12 500 kr</ds-summary-item>
+      </ds-summary-list>
+      <ds-button slot="primary-action" action="send" variant="primary">Send invoice</ds-button>
+      <ds-button slot="secondary-action" action="edit">Edit</ds-button>
+    </ds-review-and-confirm>`);
+  assert.equal(shadow(review).querySelector('h1')!.textContent, 'Check your invoice');
+  const list = review.querySelector('ds-summary-list')!;
+  assert.equal(list.getAttribute('role'), 'list');
+  const item = review.querySelector('ds-summary-item')!;
+  assert.equal(item.getAttribute('role'), 'listitem');
+  assert.equal(shadow(item).querySelector('.label')!.textContent, 'Client');
+  const slots = [...shadow(review).querySelectorAll('.actions slot')].map((s) => s.getAttribute('name'));
+  assert.deepEqual(slots, ['secondary-action', 'primary-action']);
+});
+
+test('notices announce by tone', async () => {
+  const critical = await mount<DsNotice>('<ds-notice tone="critical">We could not send the invoice.</ds-notice>');
+  assert.equal(shadow(critical).querySelector('.message')!.getAttribute('role'), 'alert');
+  cleanup();
+  const info = await mount<DsNotice>('<ds-notice>Saved</ds-notice>');
+  assert.equal(info.tone, 'info');
+  assert.equal(shadow(info).querySelector('.message')!.getAttribute('role'), 'status');
+});
+
+test('step headings take focus for screen readers', async () => {
+  for (const markup of [
+    '<ds-form heading="Step"></ds-form>',
+    '<ds-review-and-confirm heading="Step"></ds-review-and-confirm>',
+    '<ds-notice tone="critical">Failed</ds-notice>',
+    '<ds-confirmation>Invoice sent</ds-confirmation>',
+  ]) {
+    const step = await mount<HTMLElement & { focusHeading(): void }>(markup);
+    step.focusHeading();
+    const heading = shadow(step).querySelector('[data-heading]')!;
+    assert.equal(heading.getAttribute('tabindex'), '-1');
+    assert.equal(shadow(step).activeElement, heading, markup);
+    cleanup();
+  }
+});

@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Journey Atlas design system</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <style>
+      body {
+        margin: 0;
+        font-family: var(--ds-font-family-sans);
+        line-height: var(--ds-font-line-height-normal);
+        background: var(--ds-color-background);
+        color: var(--ds-color-text);
+      }
+      header,
+      main {
+        max-width: 72rem;
+        margin: 0 auto;
+        padding: var(--ds-space-5);
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--ds-space-4);
+        align-items: end;
+        justify-content: space-between;
+        border-bottom: var(--ds-border-width) solid var(--ds-color-border);
+      }
+      header h1 {
+        margin: 0;
+        font-size: var(--ds-font-size-xl);
+      }
+      header p,
+      .muted {
+        color: var(--ds-color-text-muted);
+      }
+      header p {
+        margin: var(--ds-space-1) 0 0;
+      }
+      fieldset {
+        border: 0;
+        padding: 0;
+        margin: 0;
+        display: flex;
+        gap: var(--ds-space-3);
+      }
+      legend {
+        font-weight: var(--ds-font-weight-medium);
+        margin-bottom: var(--ds-space-1);
+      }
+      main > section {
+        margin-block: var(--ds-space-7);
+      }
+      main > section > h2 {
+        font-size: var(--ds-font-size-lg);
+        margin: 0 0 var(--ds-space-1);
+      }
+      main > section > p {
+        margin: 0 0 var(--ds-space-4);
+        color: var(--ds-color-text-muted);
+        max-width: 48rem;
+      }
+      code {
+        font-family: var(--ds-font-family-mono);
+        font-size: var(--ds-font-size-sm);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+        gap: var(--ds-space-4);
+      }
+      .card {
+        background: var(--ds-color-background);
+        color: var(--ds-color-text);
+        border: var(--ds-border-width) solid var(--ds-color-border);
+        border-radius: var(--ds-radius-lg);
+        padding: var(--ds-space-5);
+        min-width: 0;
+      }
+      .card > h3 {
+        margin: 0 0 var(--ds-space-3);
+        font-size: var(--ds-font-size-sm);
+        font-weight: var(--ds-font-weight-medium);
+        color: var(--ds-color-text-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--ds-space-3);
+        align-items: center;
+      }
+      .swatch-panel {
+        background: var(--ds-color-background);
+        color: var(--ds-color-text);
+        border: var(--ds-border-width) solid var(--ds-color-border);
+        border-radius: var(--ds-radius-lg);
+        padding: var(--ds-space-4);
+      }
+      .swatch-panel h3 {
+        margin: 0 0 var(--ds-space-3);
+        text-transform: capitalize;
+      }
+      .swatch,
+      .token {
+        display: grid;
+        grid-template-columns: 2rem minmax(0, 1fr) auto;
+        gap: var(--ds-space-3);
+        align-items: center;
+        padding: var(--ds-space-1) 0;
+      }
+      .token {
+        grid-template-columns: minmax(0, 16rem) minmax(0, 1fr) auto;
+      }
+      .chip {
+        width: 2rem;
+        height: 2rem;
+        border-radius: var(--ds-radius-sm);
+        border: var(--ds-border-width) solid var(--ds-color-border);
+      }
+      .bar {
+        display: inline-block;
+        height: 0.75rem;
+        background: var(--ds-color-accent);
+        border-radius: 2px;
+      }
+      .steps {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
+        gap: var(--ds-space-4);
+      }
+      aside {
+        position: sticky;
+        bottom: 0;
+        background: var(--ds-color-surface);
+        border-top: var(--ds-border-width) solid var(--ds-color-border);
+        padding: var(--ds-space-3) var(--ds-space-5);
+      }
+      aside h2 {
+        font-size: var(--ds-font-size-sm);
+        margin: 0;
+      }
+      #log {
+        margin: var(--ds-space-1) 0 0;
+        padding-left: var(--ds-space-5);
+        max-height: 6.5rem;
+        overflow: auto;
+        font-family: var(--ds-font-family-mono);
+        font-size: var(--ds-font-size-sm);
+      }
+      #log:empty::before {
+        content: 'Press a button to see the ds-action event it fires.';
+        color: var(--ds-color-text-muted);
+        font-family: var(--ds-font-family-sans);
+      }
+    </style>
+    <script type="module" src="gallery.js"></script>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Journey Atlas design system</h1>
+        <p>Tokens and the web incarnation of every component schema. Each element renders one component from a step specification.</p>
+      </div>
+      <fieldset>
+        <legend>Theme</legend>
+        <label><input type="radio" name="theme" value="system" checked /> System</label>
+        <label><input type="radio" name="theme" value="light" /> Light</label>
+        <label><input type="radio" name="theme" value="dark" /> Dark</label>
+      </fieldset>
+    </header>
+
+    <main>
+      <section>
+        <h2>J-014 First invoice sent</h2>
+        <p>The journey's steps as a web renderer would draw them from the step specifications, in English. Buttons fire the actions the state machine expects; the log at the bottom shows them.</p>
+        <div class="steps">
+          <div class="card">
+            <h3>add-client</h3>
+            <ds-form heading="Who is the invoice for?">
+              <ds-text-field name="client.name" label="Client name" required></ds-text-field>
+              <ds-text-field name="client.email" label="Client email" input-type="email"></ds-text-field>
+              <ds-button slot="submit" action="save" variant="primary">Save</ds-button>
+            </ds-form>
+          </div>
+          <div class="card">
+            <h3>create-invoice</h3>
+            <ds-form heading="What are you charging for?">
+              <ds-line-items id="j014-lines" name="invoice.lines" label="Invoice lines" currency="SEK"></ds-line-items>
+              <ds-money-field name="invoice.amount" label="Total amount" currency="SEK"></ds-money-field>
+              <ds-date-field name="invoice.dueDate" label="Due date"></ds-date-field>
+              <ds-button slot="submit" action="next" variant="primary">Next</ds-button>
+            </ds-form>
+          </div>
+          <div class="card">
+            <h3>confirm-details</h3>
+            <ds-review-and-confirm heading="Check your invoice">
+              <ds-summary-list>
+                <ds-summary-item label="Client">Acme AB</ds-summary-item>
+                <ds-summary-item label="Amount">12 500 kr</ds-summary-item>
+                <ds-summary-item label="Due date">31 December 2026</ds-summary-item>
+              </ds-summary-list>
+              <ds-button slot="primary-action" action="send" variant="primary">Send invoice</ds-button>
+              <ds-button slot="secondary-action" action="edit">Edit</ds-button>
+            </ds-review-and-confirm>
+          </div>
+          <div class="card">
+            <h3>send-failed</h3>
+            <ds-notice tone="critical">
+              We could not send the invoice. Your draft is saved.
+              <ds-button slot="action" action="retry">Try again</ds-button>
+            </ds-notice>
+          </div>
+          <div class="card">
+            <h3>invoice-sent</h3>
+            <ds-confirmation>12500 invoice sent to Acme AB</ds-confirmation>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Components</h2>
+        <p>One element per component schema. Attributes, slots and content follow the mapping in <code>src/mapping.ts</code>.</p>
+        <div class="grid">
+          <div class="card">
+            <h3>Button</h3>
+            <div class="row">
+              <ds-button action="primary" variant="primary">Primary</ds-button>
+              <ds-button action="secondary">Secondary</ds-button>
+              <ds-button action="danger" variant="danger">Danger</ds-button>
+              <ds-button action="disabled" disabled>Disabled</ds-button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>TextField</h3>
+            <ds-text-field name="example.name" label="Name" hint="As it appears on the invoice" required></ds-text-field>
+            <ds-text-field name="example.email" label="Email" input-type="email" error="Enter an email address like name@example.com"></ds-text-field>
+          </div>
+          <div class="card">
+            <h3>MoneyField and DateField</h3>
+            <ds-money-field name="example.amount" label="Amount" currency="EUR" required></ds-money-field>
+            <ds-date-field name="example.date" label="Date" min="2026-01-01"></ds-date-field>
+          </div>
+          <div class="card">
+            <h3>LineItems</h3>
+            <ds-line-items name="example.lines" label="Lines" currency="EUR" required></ds-line-items>
+          </div>
+          <div class="card">
+            <h3>Notice</h3>
+            <ds-notice tone="info">Invoices are sent from your business email.</ds-notice>
+            <ds-notice tone="success">Draft saved.</ds-notice>
+            <ds-notice tone="warning">The due date is in less than a week.</ds-notice>
+            <ds-notice tone="critical">The client's email bounced.</ds-notice>
+          </div>
+          <div class="card">
+            <h3>SummaryList</h3>
+            <ds-summary-list>
+              <ds-summary-item label="Client">Acme AB</ds-summary-item>
+              <ds-summary-item label="Email">billing@acme.example</ds-summary-item>
+              <ds-summary-item label="Lines">2</ds-summary-item>
+            </ds-summary-list>
+          </div>
+          <div class="card">
+            <h3>Form, required field check</h3>
+            <ds-form heading="Try submitting empty" description="The form stops the action and points to the first problem.">
+              <ds-text-field name="example.required" label="Required field" required></ds-text-field>
+              <ds-button slot="submit" action="submit" variant="primary">Submit</ds-button>
+            </ds-form>
+          </div>
+          <div class="card" data-theme="dark">
+            <h3>Dark theme, scoped</h3>
+            <ds-notice tone="success">
+              Any element can set data-theme.
+              <ds-button slot="action" action="scoped" variant="primary">Continue</ds-button>
+            </ds-notice>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Color tokens</h2>
+        <p>Both themes meet WCAG AA for every pairing the components use; the tests check it.</p>
+        <div class="grid" id="swatches"></div>
+      </section>
+
+      <section>
+        <h2>Type, space and shape</h2>
+        <div class="card" id="scale"></div>
+      </section>
+    </main>
+
+    <aside aria-live="polite">
+      <h2>ds-action events</h2>
+      <ol id="log" reversed></ol>
+    </aside>
+  </body>
+</html>

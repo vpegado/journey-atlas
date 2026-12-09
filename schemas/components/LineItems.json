@@ -1,10 +1,39 @@
 {
   "component": "LineItems",
-  "version": "1.1.0",
-  "input": { "type": "array" },
+  "version": "1.2.0",
+  "description": "A list of lines, each a description and an amount, such as the lines of an invoice.",
+  "input": {
+    "type": "array"
+  },
   "props": {
-    "bind": { "type": "string", "required": true },
-    "label": { "type": "text" },
-    "required": { "type": "boolean" }
+    "bind": {
+      "type": "string",
+      "required": true
+    },
+    "label": {
+      "type": "text"
+    },
+    "required": {
+      "type": "boolean"
+    },
+    "currency": {
+      "type": "string"
+    },
+    "descriptionLabel": {
+      "type": "text",
+      "description": "Label of each line's description field."
+    },
+    "amountLabel": {
+      "type": "text",
+      "description": "Label of each line's amount field."
+    },
+    "addLabel": {
+      "type": "text",
+      "description": "Label of the button that adds a line."
+    },
+    "removeLabel": {
+      "type": "text",
+      "description": "Label of the button that removes a line."
+    }
   }
 }

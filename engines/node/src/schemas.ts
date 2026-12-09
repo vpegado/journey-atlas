@@ -1,29 +1,55 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isPlainObject } from './util.js';
+import type { Input, Json } from './types.ts';
+import { isPlainObject } from './util.ts';
 
-export function parseComponentRef(ref) {
-  const [name, major] = ref.split('@');
+export interface PropSpec {
+  type?: string;
+  component?: string;
+  required?: boolean;
+  enum?: string[];
+  items?: string;
+}
+
+export interface ComponentSchema {
+  component: string;
+  version: string;
+  major: number;
+  input?: { type: string };
+  props?: Record<string, PropSpec>;
+  children?: { allowed?: string[]; min?: number; max?: number };
+}
+
+/** What validation collects from a view besides errors. */
+export interface Found {
+  copyKeys: { key: string; at: string }[];
+  actions: { action: string; at: string }[];
+  inputs: Input[];
+}
+
+export function parseComponentRef(ref: string): { name: string; major: number | null } {
+  const [name = '', major] = ref.split('@');
   return { name, major: major === undefined ? null : Number(major) };
 }
 
 export class Schemas {
-  constructor(dir) {
-    this.byName = new Map();
+  readonly byName = new Map<string, ComponentSchema>();
+
+  constructor(dir: string) {
     for (const file of readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) {
-      const schema = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+      const schema = JSON.parse(readFileSync(join(dir, file), 'utf8')) as ComponentSchema;
       schema.major = Number(schema.version.split('.')[0]);
       this.byName.set(schema.component, schema);
     }
   }
 
   // Looks up by reference, such as "Form@3" or "Button".
-  get(ref) {
+  get(ref: string): ComponentSchema | undefined {
     return this.byName.get(parseComponentRef(ref).name);
   }
 
   // Validates a view tree. Collects copy keys, button actions and input fields into `found`.
-  validate(node, path, errors, found) {
+  validate(node: Json | undefined, path: string, errors: string[], found: Found): void {
     if (!isPlainObject(node) || typeof node.component !== 'string') {
       errors.push(`${path}: must be a component with a "component" name`);
       return;
@@ -79,7 +105,7 @@ export class Schemas {
     });
   }
 
-  validateProp(value, spec, at, errors, found) {
+  private validateProp(value: Json, spec: PropSpec, at: string, errors: string[], found: Found): void {
     if (spec.component) {
       if (isPlainObject(value) && typeof value.component === 'string' && parseComponentRef(value.component).name !== spec.component) {
         errors.push(`${at}: must be a ${spec.component}`);

@@ -1,38 +1,41 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { loadConfig } from './config.js';
-import { Copy, loadCatalog } from './copy.js';
-import { Engine } from './engine.js';
-import { createApp } from './http.js';
-import { compileJourney, readJourneyFiles } from './journeys.js';
-import * as registry from './registry.js';
-import { Schemas } from './schemas.js';
-import { Store } from './store.js';
+import { fileURLToPath } from 'node:url';
+import { loadConfig } from './config.ts';
+import type { Config } from './config.ts';
+import { Copy, loadCatalog } from './copy.ts';
+import { Engine } from './engine.ts';
+import { createApp } from './http.ts';
+import { compileJourney, readJourneyFiles } from './journeys.ts';
+import * as registry from './registry.ts';
+import { Schemas } from './schemas.ts';
+import { Store } from './store.ts';
+import type { AnalyticsEvent, Journey } from './types.ts';
 
-export function loadJourneys(config) {
+export function loadJourneys(config: Config): { schemas: Schemas; copy: Copy; journeys: Map<string, Journey>; errors: string[] } {
   const schemas = new Schemas(config.schemaDir);
   const catalog = loadCatalog(config.copyFiles);
   const copy = new Copy(catalog, config.defaultLocale);
   const errors = [...catalog.errors];
-  const journeys = new Map();
+  const journeys = new Map<string, Journey>();
   for (const { file, raw } of readJourneyFiles(config.journeyDirs)) {
-    const { journey, errors: errs } = compileJourney(raw, { schemas, copy, registry });
-    errors.push(...errs.map((e) => `${file}: ${e}`));
-    if (journey) {
-      if (journeys.has(journey.id)) errors.push(`${file}: journey ${journey.id} is defined twice`);
-      journeys.set(journey.id, journey);
+    const result = compileJourney(raw, { schemas, copy, registry });
+    errors.push(...result.errors.map((e) => `${file}: ${e}`));
+    if (result.journey) {
+      if (journeys.has(result.journey.id)) errors.push(`${file}: journey ${result.journey.id} is defined twice`);
+      journeys.set(result.journey.id, result.journey);
     }
   }
   return { schemas, copy, journeys, errors };
 }
 
-function analyticsSink(target) {
+function analyticsSink(target: string): (event: AnalyticsEvent) => void {
   if (target === '-') return (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
   mkdirSync(dirname(target), { recursive: true });
   return (event) => appendFileSync(target, `${JSON.stringify(event)}\n`);
 }
 
-async function main() {
+function main(): void {
   const config = loadConfig();
   const { schemas, copy, journeys, errors } = loadJourneys(config);
   if (errors.length) {
@@ -78,4 +81,4 @@ async function main() {
   process.on('SIGTERM', stop);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) main();

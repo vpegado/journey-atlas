@@ -3,10 +3,21 @@ import { isAbsolute, resolve } from 'node:path';
 
 export const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 
-const fromRoot = (p) => (isAbsolute(p) ? p : resolve(ROOT, p));
-const list = (v) => v.split(':').filter(Boolean).map(fromRoot);
+export interface Config {
+  port: number;
+  journeyDirs: string[];
+  copyFiles: string[];
+  schemaDir: string;
+  database: string;
+  analyticsLog: string;
+  timerPollMs: number;
+  defaultLocale: string;
+}
 
-export function loadConfig(env = process.env) {
+const fromRoot = (p: string) => (isAbsolute(p) ? p : resolve(ROOT, p));
+const list = (v: string) => v.split(':').filter(Boolean).map(fromRoot);
+
+export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   return {
     port: Number(env.PORT ?? 4001),
     journeyDirs: list(env.JOURNEY_DIRS ?? 'journeys'),

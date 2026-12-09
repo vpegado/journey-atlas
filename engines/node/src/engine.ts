@@ -1,15 +1,29 @@
 import { randomBytes } from 'node:crypto';
 import { transition } from 'xstate';
-import { compileJourney } from './journeys.js';
-import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.js';
+import type { Copy } from './copy.ts';
+import { compileJourney } from './journeys.ts';
+import type { Schemas } from './schemas.ts';
+import type { StoredEntry, Store } from './store.ts';
+import type { AnalyticsEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, ViewNode } from './types.ts';
+import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
 
 export class Problem extends Error {
-  constructor(status, slug, title, detail, extra = {}) {
+  readonly status: number;
+  readonly slug: string;
+  readonly title: string;
+  readonly detail: string | undefined;
+  readonly extra: JsonObject;
+
+  constructor(status: number, slug: string, title: string, detail?: string, extra: JsonObject = {}) {
     super(detail ?? title);
-    Object.assign(this, { status, slug, title, detail, extra });
+    this.status = status;
+    this.slug = slug;
+    this.title = title;
+    this.detail = detail;
+    this.extra = extra;
   }
 
-  toJSON() {
+  toJSON(): JsonObject {
     return {
       type: `https://atlas.example.com/problems/${this.slug}`,
       title: this.title,
@@ -22,79 +36,121 @@ export class Problem extends Error {
 
 // Thrown when If-Match does not match: the HTTP layer answers 412 with the current representation.
 export class PreconditionFailed extends Error {
-  constructor(instance) {
+  readonly instance: Instance;
+
+  constructor(instance: Instance) {
     super('precondition failed');
     this.instance = instance;
   }
 }
 
+export interface Representation {
+  journey: string;
+  version: number;
+  instance: string;
+  state: string;
+  outcome?: string | null;
+  view: ViewNode | null;
+  context: JsonObject;
+  actions: Record<string, { method: 'POST'; href: string }>;
+  links: Record<'self' | 'journey' | 'history', { href: string }>;
+}
+
+export interface EngineDeps {
+  journeys: Map<string, Journey>;
+  store: Store;
+  schemas: Schemas;
+  copy: Copy;
+  registry: Registry;
+  analytics: (event: AnalyticsEvent) => void;
+  clock?: () => number;
+}
+
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-function checkInput(type, value) {
+function checkInput(type: string, value: Json): string | null {
   switch (type) {
-    case 'string': return typeof value === 'string' ? null : 'must be a string';
-    case 'number': return typeof value === 'number' && Number.isFinite(value) ? null : 'must be a number';
-    case 'array': return Array.isArray(value) ? null : 'must be an array';
+    case 'string':
+      return typeof value === 'string' ? null : 'must be a string';
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value) ? null : 'must be a number';
+    case 'array':
+      return Array.isArray(value) ? null : 'must be an array';
     case 'date': {
+      // Date.parse rolls 2026-02-30 over to March, so the round trip must give the same day back.
       const ok = typeof value === 'string' && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
         new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
       return ok ? null : 'must be a date (YYYY-MM-DD)';
     }
-    default: return `has unknown input type "${type}"`;
+    default:
+      return `has unknown input type "${type}"`;
   }
 }
 
 export class Engine {
-  constructor({ journeys, store, schemas, copy, registry, analytics, clock = () => Date.now() }) {
-    Object.assign(this, { journeys, store, schemas, copy, registry, analytics, clock });
-    this.pinned = new Map(); // "id@version" -> compiled journey, for instances on older versions
-    this.locks = new Map(); // instance id -> tail of its promise chain
+  readonly journeys: Map<string, Journey>;
+  private readonly store: Store;
+  private readonly schemas: Schemas;
+  private readonly copy: Copy;
+  private readonly registry: Registry;
+  private readonly analytics: (event: AnalyticsEvent) => void;
+  private readonly clock: () => number;
+  private readonly pinned = new Map<string, Journey>(); // "id@version" -> journey, for instances on older versions
+  private readonly locks = new Map<string, Promise<unknown>>(); // instance id -> tail of its queue
+
+  constructor({ journeys, store, schemas, copy, registry, analytics, clock = () => Date.now() }: EngineDeps) {
+    this.journeys = journeys;
+    this.store = store;
+    this.schemas = schemas;
+    this.copy = copy;
+    this.registry = registry;
+    this.analytics = analytics;
+    this.clock = clock;
   }
 
-  journey(id) {
+  journey(id: string): Journey {
     const j = this.journeys.get(id);
     if (!j) throw new Problem(404, 'not-found', 'Journey not found', `No journey "${id}"`);
     return j;
   }
 
   // The definition an instance runs on: the loaded file if the version matches, else the stored copy.
-  definitionFor(instance) {
+  definitionFor(instance: Instance): Journey {
     const current = this.journeys.get(instance.journey);
     if (current && current.version === instance.version) return current;
     const key = `${instance.journey}@${instance.version}`;
-    if (!this.pinned.has(key)) {
+    let journey = this.pinned.get(key);
+    if (!journey) {
       const raw = this.store.definition(instance.journey, instance.version);
       if (!raw) throw new Error(`definition ${key} is missing from the database`);
-      const { journey, errors } = compileJourney(raw, { schemas: this.schemas, copy: this.copy, registry: this.registry });
-      if (!journey) throw new Error(`stored definition ${key} no longer validates: ${errors.join('; ')}`);
+      const result = compileJourney(raw, { schemas: this.schemas, copy: this.copy, registry: this.registry });
+      if (!result.journey) throw new Error(`stored definition ${key} no longer validates: ${result.errors.join('; ')}`);
+      journey = result.journey;
       this.pinned.set(key, journey);
     }
-    return this.pinned.get(key);
+    return journey;
   }
 
-  // Runs fn while holding the instance's lock, so events on one instance apply one at a time.
-  async withLock(id, fn) {
+  // Runs fn after every earlier call for the same instance, so events on one instance apply one at a time.
+  private async withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
     const previous = this.locks.get(id) ?? Promise.resolve();
-    let release;
-    const mine = new Promise((r) => (release = r));
-    const tail = previous.then(() => mine);
+    const run = previous.then(fn, fn);
+    const tail = run.catch(() => undefined);
     this.locks.set(id, tail);
-    await previous;
     try {
-      return await fn();
+      return await run;
     } finally {
-      release();
       if (this.locks.get(id) === tail) this.locks.delete(id);
     }
   }
 
-  timerFor(journey, stateName, now) {
-    if (journey.states[stateName].final || journey.timers.length === 0) return { timerEvent: null, timerDue: null };
+  private timerFor(journey: Journey, stateName: string, now: number): Pick<Instance, 'timerEvent' | 'timerDue'> {
+    if (journey.states[stateName]!.final || journey.timers.length === 0) return { timerEvent: null, timerDue: null };
     const next = journey.timers.reduce((a, b) => (b.after < a.after ? b : a));
     return { timerEvent: next.event, timerDue: now + next.after };
   }
 
-  start(journeyId, initialContext, channel) {
+  start(journeyId: string, initialContext: Json | undefined, channel: string): Instance {
     const journey = this.journey(journeyId);
     const context = initialContext ?? {};
     if (!isPlainObject(context)) throw new Problem(400, 'bad-request', 'Bad request', 'The initial context must be a JSON object');
@@ -104,56 +160,57 @@ export class Engine {
     }
     const now = this.clock();
     const at = new Date(now).toISOString();
-    const instance = {
+    const initial = journey.states[journey.initial]!;
+    const instance: Instance = {
       id: randomBytes(8).toString('hex'),
       journey: journey.id,
       version: journey.version,
       state: journey.initial,
       context,
       etag: 1,
-      final: journey.states[journey.initial].final,
-      outcome: journey.states[journey.initial].outcome,
+      final: initial.final,
+      outcome: initial.outcome,
       ...this.timerFor(journey, journey.initial, now),
       createdAt: at,
       updatedAt: at,
     };
-    this.store.insert(instance, { event: 'start', from: null, to: instance.state, channel, at });
-    this.emit(journey, instance, { event: 'start', from: null, to: instance.state, channel, at });
+    const entry: HistoryEntry = { event: 'start', from: null, to: instance.state, channel, at };
+    this.store.insert(instance, entry);
+    this.emit(journey, instance, entry);
     return instance;
   }
 
-  get(journeyId, id) {
+  get(journeyId: string, id: string): Instance {
     const instance = this.store.get(id);
     if (!instance || instance.journey !== journeyId) throw new Problem(404, 'not-found', 'Instance not found', `No instance "${id}" of ${journeyId}`);
     return instance;
   }
 
-  history(journeyId, id) {
+  history(journeyId: string, id: string): StoredEntry[] {
     this.get(journeyId, id);
     return this.store.history(id);
   }
 
-  async fire(journeyId, id, event, body, { ifMatch, channel }) {
+  async fire(journeyId: string, id: string, event: string, body: Json, opts: { ifMatch?: string; channel: string }): Promise<Instance> {
     this.journey(journeyId);
     return this.withLock(id, async () => {
       const instance = this.get(journeyId, id);
       const journey = this.definitionFor(instance);
       if (instance.final) throw new Problem(409, 'journey-finished', 'Journey finished', `The instance ended in "${instance.state}"`);
-      if (ifMatch && !etagMatches(ifMatch, instance.etag)) throw new PreconditionFailed(instance);
+      if (opts.ifMatch && !etagMatches(opts.ifMatch, instance.etag)) throw new PreconditionFailed(instance);
 
-      const state = journey.states[instance.state];
+      const state = journey.states[instance.state]!;
       const tr = state.on[event] ?? journey.anyEvents[event];
       if (!tr) throw new Problem(409, 'event-not-allowed', 'Event not allowed', `"${event}" is not allowed in "${instance.state}"`);
 
       // Inputs: only the current step's fields, of the right type, required ones non-empty.
       if (!isPlainObject(body)) throw new Problem(400, 'bad-request', 'Bad request', 'The event body must be a JSON object');
       const inputs = new Map(state.inputs.map((i) => [i.bind, i]));
-      const errors = [];
+      const errors: { field: string; message: string }[] = [];
       const candidate = structuredClone(instance.context);
       for (const [field, value] of Object.entries(body)) {
         const input = inputs.get(field);
-        if (!input) { errors.push({ field, message: 'is not a field of this step' }); continue; }
-        const problem = checkInput(input.type, value);
+        const problem = input ? checkInput(input.type, value) : 'is not a field of this step';
         if (problem) errors.push({ field, message: problem });
         else setPath(candidate, field, value);
       }
@@ -173,23 +230,23 @@ export class Engine {
       let firedEvent = event;
       if (tr.invoke) {
         try {
-          const result = await this.registry.services[tr.invoke](structuredClone(candidate));
-          if (result !== undefined) context = deepMerge(candidate, result);
+          const result = await this.registry.services[tr.invoke]!(structuredClone(candidate));
+          if (result !== undefined) context = deepMerge(candidate, result) as JsonObject;
         } catch (e) {
-          if (!tr.onError) throw new Problem(502, 'invoke-failed', 'Side effect failed', `${tr.invoke}: ${e.message}`);
+          if (!tr.onError) throw new Problem(502, 'invoke-failed', 'Side effect failed', `${tr.invoke}: ${(e as Error).message}`);
           firedEvent = `${event}:error`;
         }
       }
       const [next] = transition(journey.machine, snapshot, { type: firedEvent });
-      return this.commit(journey, instance, event, next.value, context, channel);
+      return this.commit(journey, instance, event, next.value as string, context, opts.channel);
     });
   }
 
-  commit(journey, instance, event, target, context, channel) {
+  private commit(journey: Journey, instance: Instance, event: string, target: string, context: JsonObject, channel: string): Instance {
     const now = this.clock();
     const at = new Date(now).toISOString();
-    const targetState = journey.states[target];
-    const updated = {
+    const targetState = journey.states[target]!;
+    const updated: Instance = {
       ...instance,
       state: target,
       context,
@@ -199,14 +256,14 @@ export class Engine {
       ...this.timerFor(journey, target, now),
       updatedAt: at,
     };
-    const entry = { event, from: instance.state, to: target, channel, at };
-    if (!this.store.update(updated, instance.etag, entry)) throw new PreconditionFailed(this.store.get(instance.id));
+    const entry: HistoryEntry = { event, from: instance.state, to: target, channel, at };
+    if (!this.store.update(updated, instance.etag, entry)) throw new PreconditionFailed(this.store.get(instance.id)!);
     this.emit(journey, updated, entry);
     return updated;
   }
 
   // Fires every due timer. Called by the sweeper; safe to call at any time.
-  async sweep() {
+  async sweep(): Promise<void> {
     const now = this.clock();
     for (const id of this.store.dueTimers(now)) {
       await this.withLock(id, async () => {
@@ -214,14 +271,16 @@ export class Engine {
         if (!instance || instance.final || instance.timerDue === null || instance.timerDue > now) return;
         const journey = this.definitionFor(instance);
         const timer = journey.timers.find((t) => t.event === instance.timerEvent);
+        if (!timer) return;
         const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
         const [next] = transition(journey.machine, snapshot, { type: timer.event });
-        this.commit(journey, instance, timer.event, next.value, instance.context, 'system');
+        this.commit(journey, instance, timer.event, next.value as string, instance.context, 'system');
       });
     }
   }
 
-  emit(journey, instance, entry) {
+  private emit(journey: Journey, instance: Instance, entry: HistoryEntry): void {
+    const to = journey.states[entry.to]!;
     this.analytics({
       name: `${journey.id}.${entry.from ?? entry.to}.${entry.event}`,
       journey: journey.id,
@@ -230,17 +289,17 @@ export class Engine {
       event: entry.event,
       from: entry.from,
       to: entry.to,
-      outcome: journey.states[entry.to].final ? journey.states[entry.to].outcome : null,
+      outcome: to.final ? to.outcome : null,
       channel: entry.channel,
       at: entry.at,
     });
   }
 
-  representation(instance, { locale, channel }) {
+  representation(instance: Instance, { locale, channel }: { locale: string; channel: string }): Representation {
     const journey = this.definitionFor(instance);
-    const state = journey.states[instance.state];
+    const state = journey.states[instance.state]!;
     const base = `/journeys/${journey.id}/instances/${instance.id}`;
-    const actions = {};
+    const actions: Representation['actions'] = {};
     if (!state.final) {
       const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
       const hasInputs = state.inputs.length > 0;
@@ -251,7 +310,7 @@ export class Engine {
         }
       }
     }
-    const rep = {
+    return {
       journey: journey.id,
       version: journey.version,
       instance: instance.id,
@@ -266,15 +325,14 @@ export class Engine {
         history: { href: `${base}/history` },
       },
     };
-    return rep;
   }
 }
 
-export function etagOf(instance) {
+export function etagOf(instance: Instance): string {
   return `"v${instance.etag}"`;
 }
 
-function etagMatches(header, etag) {
+function etagMatches(header: string, etag: number): boolean {
   return header
     .split(',')
     .map((s) => s.trim())

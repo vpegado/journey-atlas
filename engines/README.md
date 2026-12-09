@@ -4,7 +4,7 @@ Three independent implementations of the journey runtime described in [Architect
 
 | Engine | Interpreter | HTTP | Instance state | Default port |
 | --- | --- | --- | --- | --- |
-| [Node](node/) | XState v5, driven through its pure `transition` function | `node:http` | SQLite (`node:sqlite`) | 4001 |
+| [Node](node/) | XState v5, driven through its pure `transition` function, in TypeScript | `node:http` | SQLite (`node:sqlite`) | 4001 |
 | [Elixir](elixir/) | Own interpreter, one `gen_statem` process per instance | Plug on Bandit | SQLite (Exqlite) | 4002 |
 | [Java](java/) | Own interpreter in Spring Boot | Spring Web MVC | SQLite (JDBC) | 4003 |
 

@@ -1,0 +1,146 @@
+import { createServer } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { negotiateLocale } from './copy.ts';
+import { etagOf, PreconditionFailed, Problem } from './engine.ts';
+import type { Engine } from './engine.ts';
+import type { Instance, Json } from './types.ts';
+
+export const MEDIA_TYPE = 'application/vnd.journey-atlas+json; version=1';
+const ACCEPTED = ['application/vnd.journey-atlas+json', 'application/json', 'application/*', '*/*'];
+const MAX_BODY = 1024 * 1024;
+
+type Handler = (req: IncomingMessage, res: ServerResponse, params: string[]) => void | Promise<void>;
+
+function acceptable(header: string | undefined): boolean {
+  if (!header) return true;
+  return header.split(',').some((range) => {
+    const [type = '', ...params] = range.trim().split(';').map((s) => s.trim());
+    const q = params.find((p) => p.startsWith('q='));
+    return ACCEPTED.includes(type.toLowerCase()) && (!q || Number(q.slice(2)) > 0);
+  });
+}
+
+async function readJson(req: IncomingMessage): Promise<Json | undefined> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw new Problem(413, 'bad-request', 'Body too large', 'The body is over 1 MiB');
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text) as Json;
+  } catch {
+    throw new Problem(400, 'bad-request', 'Bad request', 'The body is not valid JSON');
+  }
+}
+
+function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, { 'Content-Type': MEDIA_TYPE, 'Content-Length': Buffer.byteLength(payload), ...headers });
+  res.end(payload);
+}
+
+function sendProblem(res: ServerResponse, problem: Problem): void {
+  const payload = JSON.stringify(problem);
+  res.writeHead(problem.status, { 'Content-Type': 'application/problem+json', 'Content-Length': Buffer.byteLength(payload) });
+  res.end(payload);
+}
+
+const channelOf = (req: IncomingMessage) => (req.headers['journey-channel'] as string | undefined) || 'unknown';
+
+export function createApp(engine: Engine, { defaultLocale }: { defaultLocale: string }): Server {
+  const instanceResponse = (req: IncomingMessage, res: ServerResponse, instance: Instance, status: number, extra: Record<string, string> = {}) => {
+    const journey = engine.definitionFor(instance);
+    const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
+    send(res, status, engine.representation(instance, { locale, channel: channelOf(req) }), {
+      ETag: etagOf(instance),
+      'Content-Language': locale,
+      Vary: 'Accept-Language',
+      ...extra,
+    });
+  };
+
+  const listJourneys: Handler = (_req, res) => {
+    const journeys = [...engine.journeys.values()].map((j) => ({
+      id: j.id,
+      name: j.name,
+      version: j.version,
+      links: { self: { href: `/journeys/${j.id}` } },
+    }));
+    send(res, 200, { journeys });
+  };
+
+  const getJourney: Handler = (_req, res, [id = '']) => {
+    const j = engine.journey(id);
+    send(res, 200, {
+      id: j.id,
+      name: j.name,
+      version: j.version,
+      tier: j.tier,
+      channels: j.channels,
+      locales: j.locales,
+      initial: j.initial,
+      states: Object.keys(j.states),
+      links: { self: { href: `/journeys/${j.id}` }, instances: { href: `/journeys/${j.id}/instances`, method: 'POST' } },
+    });
+  };
+
+  const startInstance: Handler = async (req, res, [id = '']) => {
+    engine.journey(id);
+    const body = await readJson(req);
+    const instance = engine.start(id, body, channelOf(req));
+    instanceResponse(req, res, instance, 201, { Location: `/journeys/${id}/instances/${instance.id}` });
+  };
+
+  const getInstance: Handler = (req, res, [id = '', iid = '']) => instanceResponse(req, res, engine.get(id, iid), 200);
+
+  const getHistory: Handler = (_req, res, [id = '', iid = '']) => send(res, 200, { entries: engine.history(id, iid) });
+
+  const fireEvent: Handler = async (req, res, [id = '', iid = '', event = '']) => {
+    const body = (await readJson(req)) ?? {};
+    try {
+      const ifMatch = req.headers['if-match'];
+      const instance = await engine.fire(id, iid, event, body, { ...(ifMatch ? { ifMatch } : {}), channel: channelOf(req) });
+      instanceResponse(req, res, instance, 200);
+    } catch (e) {
+      if (e instanceof PreconditionFailed) instanceResponse(req, res, e.instance, 412);
+      else throw e;
+    }
+  };
+
+  const routes: [string, RegExp, Handler][] = [
+    ['GET', /^\/journeys$/, listJourneys],
+    ['GET', /^\/journeys\/([^/]+)$/, getJourney],
+    ['POST', /^\/journeys\/([^/]+)\/instances$/, startInstance],
+    ['GET', /^\/journeys\/([^/]+)\/instances\/([^/]+)$/, getInstance],
+    ['GET', /^\/journeys\/([^/]+)\/instances\/([^/]+)\/history$/, getHistory],
+    ['POST', /^\/journeys\/([^/]+)\/instances\/([^/]+)\/events\/([^/]+)$/, fireEvent],
+  ];
+
+  return createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      if (!acceptable(req.headers.accept)) {
+        throw new Problem(406, 'not-acceptable', 'Not acceptable', `This server serves ${MEDIA_TYPE}`);
+      }
+      let pathMatched = false;
+      for (const [method, pattern, handler] of routes) {
+        const m = pattern.exec(url.pathname);
+        if (!m) continue;
+        pathMatched = true;
+        if (method !== req.method) continue;
+        await handler(req, res, m.slice(1).map((s) => decodeURIComponent(s ?? '')));
+        return;
+      }
+      if (pathMatched) throw new Problem(405, 'method-not-allowed', 'Method not allowed', `${req.method} is not allowed here`);
+      throw new Problem(404, 'not-found', 'Not found', `No resource at ${url.pathname}`);
+    } catch (e) {
+      if (e instanceof Problem) return sendProblem(res, e);
+      console.error(e);
+      sendProblem(res, new Problem(500, 'internal', 'Internal error', 'The engine failed; see its log'));
+    }
+  });
+}

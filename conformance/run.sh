@@ -9,7 +9,7 @@ work="$(mktemp -d)"
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$work"' EXIT
 
 case "$engine" in
-  node)   port=4101; dir="$root/engines/node";   cmd=(node src/main.js);  validate=(node src/main.js --validate) ;;
+  node)   port=4101; dir="$root/engines/node";   cmd=(node src/main.ts);  validate=(node src/main.ts --validate) ;;
   elixir) port=4102; dir="$root/engines/elixir"; cmd=(mix run --no-halt); validate=(mix atlas.validate) ;;
   java)   port=4103; dir="$root/engines/java";   cmd=(java -jar target/journey-atlas-engine.jar); validate=(java -jar target/journey-atlas-engine.jar --validate) ;;
   *) echo "unknown engine: $engine" >&2; exit 2 ;;

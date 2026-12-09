@@ -6,19 +6,21 @@ The default stack from [Architecture](../../docs/design/Architecture.md#runtime-
 npm install
 npm start           # http://localhost:4001
 npm run validate    # check journeys, schemas and copy, as CI would
+npm run typecheck   # tsc, strict
 npm test            # unit tests
 ```
 
-Requires Node 24 or later for the built-in `node:sqlite`. The only dependency is `xstate`.
+Written in TypeScript that Node runs directly by stripping the types, so there is no build step. The code therefore sticks to erasable syntax (no enums, namespaces or parameter properties), which `erasableSyntaxOnly` in `tsconfig.json` enforces, and `tsc --noEmit` only checks types. Requires Node 24 or later, also for the built-in `node:sqlite`. The only runtime dependency is `xstate`.
 
 | File | Role |
 | --- | --- |
-| `src/journeys.js` | Compiles and validates a journey, and builds its XState machine |
-| `src/schemas.js` | Validates views against the component schemas |
-| `src/copy.js`, `src/icu.js` | Copy catalog, locale negotiation, ICU message subset |
-| `src/engine.js` | Transition rules, timers, representation, analytics |
-| `src/registry.js` | Guards and side effects that journeys name |
-| `src/store.js` | SQLite tables shared by all engines |
-| `src/http.js`, `src/main.js` | Journey API and startup |
+| `src/types.ts` | Types shared across the engine |
+| `src/journeys.ts` | Compiles and validates a journey, and builds its XState machine |
+| `src/schemas.ts` | Validates views against the component schemas |
+| `src/copy.ts`, `src/icu.ts` | Copy catalog, locale negotiation, ICU message subset |
+| `src/engine.ts` | Transition rules, timers, representation, analytics |
+| `src/registry.ts` | Guards and side effects that journeys name |
+| `src/store.ts` | SQLite tables shared by all engines |
+| `src/http.ts`, `src/main.ts` | Journey API and startup |
 
-**Not yet:** Restate. Version one keeps state in SQLite, so idle journeys cost only storage already. Restate's XState integration can replace `store.js`, the lock and the timer sweeper when durable retries are needed.
+**Not yet:** Restate. Version one keeps state in SQLite, so idle journeys cost only storage already. Restate's XState integration can replace `store.ts`, the lock and the timer sweeper when durable retries are needed.

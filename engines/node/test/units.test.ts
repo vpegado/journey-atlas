@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatMessage, parseMessage } from '../src/icu.js';
-import { negotiateLocale } from '../src/copy.js';
-import { parseDuration } from '../src/util.js';
-import { loadConfig } from '../src/config.js';
-import { loadJourneys } from '../src/main.js';
+import { formatMessage, parseMessage } from '../src/icu.ts';
+import { negotiateLocale } from '../src/copy.ts';
+import { parseDuration } from '../src/util.ts';
+import { loadConfig } from '../src/config.ts';
+import { loadJourneys } from '../src/main.ts';
 
 test('ICU subset', () => {
   const msg = parseMessage('{n, plural, =0 {none} one {# file} other {# files}} for {who}');
@@ -34,8 +34,8 @@ test('durations', () => {
 test('the repository journeys compile', () => {
   const { journeys, errors } = loadJourneys(loadConfig({}));
   assert.deepEqual(errors, []);
-  const j = journeys.get('J-014');
+  const j = journeys.get('J-014')!;
   assert.equal(j.initial, 'add-client');
   assert.deepEqual(j.timers, [{ event: 'timeout', after: 30 * 86400000, target: 'abandoned' }]);
-  assert.deepEqual(j.states['add-client'].inputs.map((i) => i.bind), ['client.name', 'client.email']);
+  assert.deepEqual(j.states['add-client']!.inputs.map((i) => i.bind), ['client.name', 'client.email']);
 });

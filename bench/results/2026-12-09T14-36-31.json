@@ -1,0 +1,269 @@
+{
+  "args": {
+    "engines": "node,elixir,java",
+    "workloads": "read,get,journey",
+    "duration": "10",
+    "warmup": "5",
+    "concurrency": "1,16"
+  },
+  "report": [
+    {
+      "engine": "node",
+      "startup": 0.117993842,
+      "idleMiB": 106.45703125,
+      "peakMiB": 254.21484375,
+      "results": [
+        {
+          "workload": "read",
+          "concurrency": 1,
+          "requests": 117604,
+          "perSecond": 11755.59055396812,
+          "iterationsPerSecond": 11755.59055396812,
+          "p50": 0.07816800000000512,
+          "p95": 0.10347600000022794,
+          "p99": 0.13340299999981653,
+          "cpuMsPerRequest": 0.029165674636917112,
+          "clientCpuPercent": 73.28219879415757,
+          "errors": 0
+        },
+        {
+          "workload": "read",
+          "concurrency": 16,
+          "requests": 206842,
+          "perSecond": 20675.56941153344,
+          "iterationsPerSecond": 20675.56941153344,
+          "p50": 0.694896000000881,
+          "p95": 1.3793619999996736,
+          "p99": 1.4770759999992151,
+          "cpuMsPerRequest": 0.026541998240202667,
+          "clientCpuPercent": 94.72390946477886,
+          "errors": 0
+        },
+        {
+          "workload": "get",
+          "concurrency": 1,
+          "requests": 72670,
+          "perSecond": 7266.964458003535,
+          "iterationsPerSecond": 7266.964458003535,
+          "p50": 0.1304069999969215,
+          "p95": 0.16224700000020675,
+          "p99": 0.22970499999792082,
+          "cpuMsPerRequest": 0.07678546855648825,
+          "clientCpuPercent": 49.66769708026037,
+          "errors": 0
+        },
+        {
+          "workload": "get",
+          "concurrency": 16,
+          "requests": 146218,
+          "perSecond": 14616.52714337583,
+          "iterationsPerSecond": 14616.52714337583,
+          "p50": 0.966669000001275,
+          "p95": 1.909605000000738,
+          "p99": 2.2886020000005374,
+          "cpuMsPerRequest": 0.06435596164630894,
+          "clientCpuPercent": 85.60021004950545,
+          "errors": 0
+        },
+        {
+          "workload": "journey",
+          "concurrency": 1,
+          "requests": 36124,
+          "perSecond": 3610.649300862839,
+          "iterationsPerSecond": 902.6623252157098,
+          "p50": 0.26471100001072045,
+          "p95": 0.33804000000236556,
+          "p99": 0.4443409999948926,
+          "cpuMsPerRequest": 0.19959030007751083,
+          "clientCpuPercent": 29.949538337396785,
+          "errors": 0
+        },
+        {
+          "workload": "journey",
+          "concurrency": 16,
+          "requests": 53780,
+          "perSecond": 5371.725877355338,
+          "iterationsPerSecond": 1342.9314693388344,
+          "p50": 2.673650999990059,
+          "p95": 5.373041999991983,
+          "p99": 7.660491999995429,
+          "cpuMsPerRequest": 0.18203793231684642,
+          "clientCpuPercent": 41.44092740705377,
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "engine": "elixir",
+      "startup": 0.4082966849999939,
+      "idleMiB": 134.46484375,
+      "peakMiB": 134.46484375,
+      "results": [
+        {
+          "workload": "read",
+          "concurrency": 1,
+          "requests": 104371,
+          "perSecond": 10432.815626549796,
+          "iterationsPerSecond": 10432.815626549796,
+          "p50": 0.09218400000827387,
+          "p95": 0.11232200000085868,
+          "p99": 0.1401049999985844,
+          "cpuMsPerRequest": 0.10376445564380908,
+          "clientCpuPercent": 60.835247202710974,
+          "errors": 0
+        },
+        {
+          "workload": "read",
+          "concurrency": 16,
+          "requests": 214225,
+          "perSecond": 21414.521934195327,
+          "iterationsPerSecond": 21414.521934195327,
+          "p50": 0.6742159999994328,
+          "p95": 1.3408889999991516,
+          "p99": 1.4269610000046669,
+          "cpuMsPerRequest": 0.07454778854008635,
+          "clientCpuPercent": 95.25099386123304,
+          "errors": 0
+        },
+        {
+          "workload": "get",
+          "concurrency": 1,
+          "requests": 62781,
+          "perSecond": 6275.35002050676,
+          "iterationsPerSecond": 6275.35002050676,
+          "p50": 0.14852100001007784,
+          "p95": 0.19293499999912456,
+          "p99": 0.2373690000094939,
+          "cpuMsPerRequest": 0.3032764689953968,
+          "clientCpuPercent": 43.724009295253445,
+          "errors": 0
+        },
+        {
+          "workload": "get",
+          "concurrency": 16,
+          "requests": 196495,
+          "perSecond": 19640.79480888888,
+          "iterationsPerSecond": 19640.79480888888,
+          "p50": 0.6761800000094809,
+          "p95": 1.3090380000066943,
+          "p99": 1.6199170000036247,
+          "cpuMsPerRequest": 0.16117458459502787,
+          "clientCpuPercent": 95.57004145578296,
+          "errors": 0
+        },
+        {
+          "workload": "journey",
+          "concurrency": 1,
+          "requests": 32536,
+          "perSecond": 3252.1689285933376,
+          "iterationsPerSecond": 813.0422321483344,
+          "p50": 0.30048900001565926,
+          "p95": 0.38205300000845455,
+          "p99": 0.47892600001068786,
+          "cpuMsPerRequest": 0.6260757314974184,
+          "clientCpuPercent": 26.147584121673432,
+          "errors": 0
+        },
+        {
+          "workload": "journey",
+          "concurrency": 16,
+          "requests": 61356,
+          "perSecond": 6129.7590133208305,
+          "iterationsPerSecond": 1532.4397533302076,
+          "p50": 1.5233339999977034,
+          "p95": 8.088361000001896,
+          "p99": 9.549777999985963,
+          "cpuMsPerRequest": 0.627648477736489,
+          "clientCpuPercent": 47.075602124783835,
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "engine": "java",
+      "startup": 1.331359233999974,
+      "idleMiB": 266.375,
+      "peakMiB": 378.02734375,
+      "results": [
+        {
+          "workload": "read",
+          "concurrency": 1,
+          "requests": 100327,
+          "perSecond": 10028.215445230655,
+          "iterationsPerSecond": 10028.215445230655,
+          "p50": 0.09051099998760037,
+          "p95": 0.12328400000114925,
+          "p99": 0.39536799999768846,
+          "cpuMsPerRequest": 0.043457892690900765,
+          "clientCpuPercent": 66.54041354626675,
+          "errors": 0
+        },
+        {
+          "workload": "read",
+          "concurrency": 16,
+          "requests": 182557,
+          "perSecond": 18249.300311642597,
+          "iterationsPerSecond": 18249.300311642597,
+          "p50": 0.7611109999998007,
+          "p95": 1.4513670000014827,
+          "p99": 3.679736000020057,
+          "cpuMsPerRequest": 0.04354804252918266,
+          "clientCpuPercent": 97.03416193394845,
+          "errors": 0
+        },
+        {
+          "workload": "get",
+          "concurrency": 1,
+          "requests": 61289,
+          "perSecond": 6126.44405193836,
+          "iterationsPerSecond": 6126.44405193836,
+          "p50": 0.1538309999741614,
+          "p95": 0.18795599997974932,
+          "p99": 0.4968909999879543,
+          "cpuMsPerRequest": 0.10001794775571478,
+          "clientCpuPercent": 44.82684996479734,
+          "errors": 0
+        },
+        {
+          "workload": "get",
+          "concurrency": 16,
+          "requests": 174216,
+          "perSecond": 17414.434620160897,
+          "iterationsPerSecond": 17414.434620160897,
+          "p50": 0.7588570000079926,
+          "p95": 1.5269709999847692,
+          "p99": 3.671440000005532,
+          "cpuMsPerRequest": 0.09780961564953855,
+          "clientCpuPercent": 97.79809978848515,
+          "errors": 0
+        },
+        {
+          "workload": "journey",
+          "concurrency": 1,
+          "requests": 33924,
+          "perSecond": 3390.5982649021144,
+          "iterationsPerSecond": 847.6495662255286,
+          "p50": 0.2790779999922961,
+          "p95": 0.34971199999563396,
+          "p99": 0.6635260000184644,
+          "cpuMsPerRequest": 0.23375781157882347,
+          "clientCpuPercent": 28.93084639413833,
+          "errors": 0
+        },
+        {
+          "workload": "journey",
+          "concurrency": 16,
+          "requests": 77488,
+          "perSecond": 7743.453988283228,
+          "iterationsPerSecond": 1935.863497070807,
+          "p50": 2.031896000029519,
+          "p95": 4.0275649999966845,
+          "p99": 5.611101999995299,
+          "cpuMsPerRequest": 0.2470059880239521,
+          "clientCpuPercent": 65.35805737887233,
+          "errors": 0
+        }
+      ]
+    }
+  ]
+}

@@ -5,6 +5,7 @@ The default stack from [Architecture](../../docs/design/Architecture.md#runtime-
 ```sh
 npm install
 npm start           # http://localhost:4001
+npm run dev         # the same, restarting when the code, journeys, schemas or copy change
 npm run validate    # check journeys, schemas and copy, as CI would
 npm run typecheck   # tsc, strict
 npm test            # unit tests

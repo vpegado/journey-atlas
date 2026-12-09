@@ -10,6 +10,7 @@
   "scripts": {
     "build:design-system": "npm --prefix ../design-system/web run build",
     "start": "node src/main.ts",
+    "dev": "node --watch src/main.ts",
     "typecheck": "tsc -p .",
     "test": "node --test --test-concurrency=1"
   },

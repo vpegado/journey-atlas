@@ -66,6 +66,7 @@ Needs Node 24 (see [`mise.toml`](../mise.toml)) and a running engine.
 cd web-renderer
 npm install
 ENGINE_URL=http://localhost:4001 PORT=4000 npm start   # then open http://localhost:4000
+npm run dev       # the same, restarting when the renderer's code or the design system mapping changes
 npm test          # rendering, plus J-014 end to end against the Node engine
 npm run typecheck
 ```
@@ -74,6 +75,8 @@ npm run typecheck
 | --- | --- | --- |
 | `ENGINE_URL` | `http://localhost:4001` | The engine's JSON API; the Node engine's default port |
 | `PORT` | `4000` | The renderer's port |
+
+For development, run the Node engine with `npm run dev` too, so both restart on their own: the engine when a journey, schema or copy file changes, and the renderer when its code or [`mapping.ts`](../design-system/web/src/mapping.ts) changes. The engine's dev script watches the default `journeys`, `schemas` and `copy` folders, not other `JOURNEY_DIRS` or `COPY_FILES`. The renderer serves `ds.js` and `tokens.css` from the design system's `dist/` on each request, so after changing a component or a token, run `npm run build` in `design-system/web` and reload the page.
 
 ## Compared with Architecture
 

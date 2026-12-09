@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/main.ts",
+    "dev": "node --watch-path=src --watch-path=../../journeys --watch-path=../../schemas --watch-path=../../copy src/main.ts",
     "validate": "node src/main.ts --validate",
     "test": "node --test",
     "typecheck": "tsc -p ."

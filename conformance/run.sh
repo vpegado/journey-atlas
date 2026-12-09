@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Starts one engine on a throwaway database and runs the conformance suite against it.
 # Usage: conformance/run.sh node|elixir|java
+# With ANALYTICS_OUT=<file>, the run's analytics events are appended there, so the health check
+# can measure which transitions the suite covers.
 set -euo pipefail
 
 engine="${1:?usage: conformance/run.sh node|elixir|java}"
@@ -75,6 +77,8 @@ for _ in $(seq 1 20); do
 done
 if [ "$state" = expired ]; then echo "✔ restart: a timer that fell due while stopped fires after restart"
 else echo "✖ restart: instance is \"$state\", expected \"expired\""; status=1; fi
+
+if [ -n "${ANALYTICS_OUT:-}" ]; then cat "$work/analytics.ndjson" >> "$ANALYTICS_OUT"; fi
 
 if [ "$status" -ne 0 ]; then echo "--- $engine engine log ---" >&2; tail -40 "$work/engine.log" >&2; fi
 exit "$status"

@@ -1,0 +1,20 @@
+{
+  "name": "journey-atlas-health",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Rates each journey's health from its analytics and its test coverage, against the thresholds in the journey file",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "health": "node src/main.ts",
+    "coverage": "rm -f coverage.ndjson && ANALYTICS_OUT=\"$PWD/coverage.ndjson\" ../conformance/run.sh node && ANALYTICS_OUT=\"$PWD/coverage.ndjson\" npm --prefix ../web-renderer test",
+    "typecheck": "tsc -p .",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2"
+  }
+}

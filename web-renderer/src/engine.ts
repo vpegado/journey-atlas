@@ -48,7 +48,8 @@ export class EngineClient {
     path: string,
     opts: { acceptLanguage?: string | undefined; ifMatch?: string | undefined; body?: Json },
   ): Promise<Response> {
-    const headers: Record<string, string> = { Accept: MEDIA_TYPE };
+    // The renderer is the web channel: the engine picks web copy variants and records the channel.
+    const headers: Record<string, string> = { Accept: MEDIA_TYPE, 'Journey-Channel': 'web' };
     if (opts.acceptLanguage) headers['Accept-Language'] = opts.acceptLanguage;
     if (opts.ifMatch) headers['If-Match'] = opts.ifMatch;
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json';

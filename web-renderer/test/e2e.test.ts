@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +44,9 @@ before(async () => {
 after(() => {
   server?.close();
   engine?.kill();
+  // With ANALYTICS_OUT set, the run's analytics feed the health check's coverage.
+  const analytics = join(work, 'analytics.ndjson');
+  if (process.env.ANALYTICS_OUT && existsSync(analytics)) appendFileSync(process.env.ANALYTICS_OUT, readFileSync(analytics));
   rmSync(work, { recursive: true, force: true });
 });
 
@@ -216,6 +219,14 @@ test('unknown pages and instances get a not-found page', async () => {
   const htmx = await fetch(`${base}/journeys/J-014/instances/nope`, { headers: { 'HX-Request': 'true' } });
   assert.equal(htmx.status, 200);
   assert.equal(htmx.headers.get('hx-retarget'), '#journey');
+});
+
+test('the renderer is recorded as the web channel', async () => {
+  // The engine writes analytics as it goes; give the last transitions a moment.
+  await new Promise((r) => setTimeout(r, 50));
+  const lines = readFileSync(join(work, 'analytics.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { channel: string });
+  assert.ok(lines.length > 10);
+  assert.deepEqual([...new Set(lines.map((l) => l.channel))], ['web']);
 });
 
 test('no rendering warnings for J-014 and J-015', () => {

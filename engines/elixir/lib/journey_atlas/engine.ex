@@ -114,9 +114,7 @@ defmodule JourneyAtlas.Engine do
           context: context,
           etag: 1,
           final: initial.final,
-          outcome: initial.outcome,
-          created_at: at,
-          updated_at: at
+          outcome: initial.outcome
         },
         timer_for(journey, journey.initial, now)
       )
@@ -301,8 +299,7 @@ defmodule JourneyAtlas.Engine do
         context: context,
         etag: instance.etag + 1,
         final: target_state.final,
-        outcome: target_state.outcome,
-        updated_at: at
+        outcome: target_state.outcome
       })
       |> Map.merge(timer_for(journey, target, now))
 

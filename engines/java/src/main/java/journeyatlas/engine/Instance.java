@@ -13,6 +13,4 @@ record Instance(
         boolean fin,
         String outcome,
         String timerEvent,
-        Long timerDue,
-        String createdAt,
-        String updatedAt) {}
+        Long timerDue) {}

@@ -188,8 +188,6 @@ export class Engine {
       final: initial.final,
       outcome: initial.outcome,
       ...this.timerFor(journey, journey.initial, now),
-      createdAt: at,
-      updatedAt: at,
     };
     const entry: HistoryEntry = { event: 'start', from: null, to: instance.state, channel, at };
     await this.store.insert(instance, entry);
@@ -309,7 +307,6 @@ export class Engine {
       final: targetState.final,
       outcome: targetState.outcome,
       ...this.timerFor(journey, target, now),
-      updatedAt: at,
     };
     const entry: HistoryEntry = { event, from: instance.state, to: target, channel, at };
     await save(updated, entry);

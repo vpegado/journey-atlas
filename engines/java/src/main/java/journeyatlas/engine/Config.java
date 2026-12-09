@@ -1,5 +1,7 @@
 package journeyatlas.engine;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -26,7 +28,9 @@ record Config(
                 list(root, env.getOrDefault("JOURNEY_DIRS", "journeys")),
                 list(root, env.getOrDefault("COPY_FILES", "copy/catalog.json")),
                 root.resolve(env.getOrDefault("SCHEMA_DIR", "schemas/components")),
-                env.getOrDefault("DATABASE_URL", "postgres://atlas@localhost:5432/atlas_java"),
+                // Through the socket file of engines/postgres.sh, which is cheaper than TCP.
+                env.getOrDefault("DATABASE_URL", "postgres://atlas@localhost/atlas_java?host="
+                        + URLEncoder.encode(root.resolve("engines/.postgres").toString(), StandardCharsets.UTF_8)),
                 analytics.equals("-") ? "-" : root.resolve(analytics).toString(),
                 Long.parseLong(env.getOrDefault("TIMER_POLL_MS", "1000")),
                 env.getOrDefault("DEFAULT_LOCALE", "en"),

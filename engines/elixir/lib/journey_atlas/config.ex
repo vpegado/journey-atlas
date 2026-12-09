@@ -11,7 +11,9 @@ defmodule JourneyAtlas.Config do
       journey_dirs: env_list("JOURNEY_DIRS", "journeys"),
       copy_files: env_list("COPY_FILES", "copy/catalog.json"),
       schema_dir: from_root(System.get_env("SCHEMA_DIR", "schemas/components")),
-      database_url: System.get_env("DATABASE_URL", "postgres://atlas@localhost:5432/atlas_elixir"),
+      # Through the socket file of engines/postgres.sh, which is cheaper than TCP.
+      database_url:
+        System.get_env("DATABASE_URL", "postgres://atlas@localhost/atlas_elixir?host=" <> URI.encode_www_form(from_root("engines/.postgres"))),
       analytics_log:
         case System.get_env("ANALYTICS_LOG", "engines/elixir/data/analytics.ndjson") do
           "-" -> "-"

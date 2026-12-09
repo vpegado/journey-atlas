@@ -320,7 +320,7 @@ async function main() {
         ...e.env,
         PORT: String(e.port),
         JOURNEY_DIRS: 'journeys',
-        DATABASE_URL: `postgres://atlas@localhost:${PG_PORT}/atlas_bench_${name}`,
+        DATABASE_URL: `postgres://atlas@localhost:${PG_PORT}/atlas_bench_${name}?host=${encodeURIComponent(pgData)}`,
         ANALYTICS_LOG: join(work, 'analytics.ndjson'),
       },
     });

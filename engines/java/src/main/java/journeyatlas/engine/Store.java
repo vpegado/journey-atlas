@@ -21,7 +21,7 @@ import java.util.concurrent.BlockingQueue;
 
 /**
  * Postgres persistence, with the same tables as the other engines, through a pool of connections,
- * one per CPU. Contexts are sent and read as JSON text and stored as {@code jsonb}.
+ * one per CPU.
  */
 final class Store implements AutoCloseable {
     record Entry(String event, String from, String to, String channel, String at) {}
@@ -34,7 +34,7 @@ final class Store implements AutoCloseable {
         """
         CREATE TABLE IF NOT EXISTS instances (
           id text PRIMARY KEY, journey text NOT NULL, version integer NOT NULL,
-          state text NOT NULL, context jsonb NOT NULL, etag integer NOT NULL,
+          state text NOT NULL, context text NOT NULL, etag integer NOT NULL,
           final boolean NOT NULL DEFAULT false, outcome text,
           timer_event text, timer_due bigint,
           created_at text NOT NULL, updated_at text NOT NULL)""",
@@ -74,11 +74,28 @@ final class Store implements AutoCloseable {
     private final BlockingQueue<Conn> pool;
     private final List<Conn> all = new ArrayList<>();
 
-    /** Opens the pool for a postgres:// URL and creates the tables. */
+    /**
+     * Opens the pool for a postgres:// URL and creates the tables. As in libpq, a {@code host} query
+     * parameter that starts with {@code /} names the folder of a Unix socket file, which then
+     * replaces the URL's host.
+     */
     Store(String url) throws SQLException {
         URI uri = URI.create(url);
-        String jdbc = "jdbc:postgresql://" + uri.getHost() + ":" + (uri.getPort() < 0 ? 5432 : uri.getPort()) + uri.getRawPath();
+        int port = uri.getPort() < 0 ? 5432 : uri.getPort();
         Properties props = new Properties();
+        String host = uri.getHost() == null ? "localhost" : uri.getHost();
+        for (String param : uri.getRawQuery() == null ? new String[0] : uri.getRawQuery().split("&")) {
+            String[] kv = param.split("=", 2);
+            if (!kv[0].equals("host") || kv.length < 2) continue;
+            String value = URLDecoder.decode(kv[1], StandardCharsets.UTF_8);
+            if (value.startsWith("/")) {
+                props.setProperty("socketFactory", "org.newsclub.net.unix.AFUNIXSocketFactory$FactoryArg");
+                props.setProperty("socketFactoryArg", value + "/.s.PGSQL." + port);
+            } else {
+                host = value;
+            }
+        }
+        String jdbc = "jdbc:postgresql://" + host + ":" + port + uri.getRawPath();
         if (uri.getRawUserInfo() != null) {
             String[] user = uri.getRawUserInfo().split(":", 2);
             props.setProperty("user", URLDecoder.decode(user[0], StandardCharsets.UTF_8));
@@ -147,13 +164,15 @@ final class Store implements AutoCloseable {
 
     // The instance and its history entry are saved by one statement, so together and in one round
     // trip. An entry's seq is the etag its transition produced: every instance starts at etag 1 with
-    // one entry, and every saved transition adds one entry and one to the etag.
+    // one entry, and every saved transition adds one entry and one to the etag. created_at and
+    // updated_at are the time of the instance's first and latest entry; only the health dashboard
+    // reads them.
     void insert(Instance i, Entry e) throws SQLException {
         with(c -> {
             PreparedStatement ps = c.prepare("""
                     WITH i AS (
                       INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
-                      VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?))
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
                     INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES (?, ?, ?, ?, ?, ?, ?)""");
             ps.setString(1, i.id());
             ps.setString(2, i.journey());
@@ -165,18 +184,18 @@ final class Store implements AutoCloseable {
             ps.setString(8, i.outcome());
             ps.setString(9, i.timerEvent());
             setLong(ps, 10, i.timerDue());
-            ps.setString(11, i.createdAt());
-            ps.setString(12, i.updatedAt());
+            ps.setString(11, e.at());
+            ps.setString(12, e.at());
             setEntry(ps, 13, i.id(), i.etag(), e);
             return ps.executeUpdate();
         });
     }
 
+    /** Reads only the columns an instance needs, which makes each read cheaper to decode. */
     Instance get(String id) throws SQLException {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
-                    SELECT id, journey, version, state, context::text AS context, etag, final, outcome, timer_event, timer_due,
-                      created_at, updated_at
+                    SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due
                     FROM instances WHERE id = ?""");
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
@@ -184,7 +203,7 @@ final class Store implements AutoCloseable {
                 long due = rs.getLong("timer_due");
                 Long timerDue = rs.wasNull() ? null : due;
                 return new Instance(
-                        rs.getString("id"),
+                        id,
                         rs.getString("journey"),
                         rs.getInt("version"),
                         rs.getString("state"),
@@ -193,9 +212,7 @@ final class Store implements AutoCloseable {
                         rs.getBoolean("final"),
                         rs.getString("outcome"),
                         rs.getString("timer_event"),
-                        timerDue,
-                        rs.getString("created_at"),
-                        rs.getString("updated_at"));
+                        timerDue);
             }
         });
     }
@@ -205,7 +222,7 @@ final class Store implements AutoCloseable {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
                     WITH u AS (
-                      UPDATE instances SET state = ?, context = ?::jsonb, etag = ?, final = ?, outcome = ?,
+                      UPDATE instances SET state = ?, context = ?, etag = ?, final = ?, outcome = ?,
                         timer_event = ?, timer_due = ?, updated_at = ?
                       WHERE id = ? AND etag = ? RETURNING id)
                     INSERT INTO history (instance, seq, event, from_state, to_state, channel, at)
@@ -217,7 +234,7 @@ final class Store implements AutoCloseable {
             ps.setString(5, i.outcome());
             ps.setString(6, i.timerEvent());
             setLong(ps, 7, i.timerDue());
-            ps.setString(8, i.updatedAt());
+            ps.setString(8, e.at());
             ps.setString(9, i.id());
             ps.setInt(10, expectedEtag);
             ps.setInt(11, i.etag());

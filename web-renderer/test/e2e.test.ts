@@ -34,7 +34,7 @@ before(async () => {
       ...process.env,
       PORT: String(ENGINE_PORT),
       WORKERS: '1',
-      DATABASE_URL: `postgres://atlas@localhost:${process.env.PGPORT ?? 5432}/${database}`,
+      DATABASE_URL: `postgres://atlas@localhost:${process.env.PGPORT ?? 5432}/${database}?host=${encodeURIComponent(join(root, 'engines/.postgres'))}`,
       ANALYTICS_LOG: join(work, 'analytics.ndjson'),
     },
     stdio: 'ignore',

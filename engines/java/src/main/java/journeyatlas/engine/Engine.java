@@ -94,7 +94,7 @@ final class Engine {
         RANDOM.nextBytes(bytes);
         Instance instance = new Instance(HexFormat.of().formatHex(bytes), journey.id(), journey.version(), journey.initial(),
                 context, 1, initial.fin(), initial.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after(), at, at);
+                timer == null ? null : now + timer.after());
         Store.Entry entry = new Store.Entry("start", null, instance.state(), channel, at);
         store.insert(instance, entry);
         emit(journey, instance, entry);
@@ -228,7 +228,7 @@ final class Engine {
         Journey.Timer timer = timerFor(journey, target);
         Instance updated = new Instance(instance.id(), instance.journey(), instance.version(), target, context,
                 instance.etag() + 1, targetState.fin(), targetState.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after(), instance.createdAt(), at);
+                timer == null ? null : now + timer.after());
         Store.Entry entry = new Store.Entry(event, instance.state(), target, channel, at);
         if (!store.update(updated, instance.etag(), entry)) throw new Problem.PreconditionFailed(store.get(instance.id()));
         emit(journey, updated, entry);

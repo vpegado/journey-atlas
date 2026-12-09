@@ -27,7 +27,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     journeyDirs: list(env.JOURNEY_DIRS ?? 'journeys'),
     copyFiles: list(env.COPY_FILES ?? 'copy/catalog.json'),
     schemaDir: fromRoot(env.SCHEMA_DIR ?? 'schemas/components'),
-    databaseUrl: env.DATABASE_URL ?? 'postgres://atlas@localhost:5432/atlas_node',
+    // Through the socket file of engines/postgres.sh, which is cheaper than TCP.
+    databaseUrl: env.DATABASE_URL ?? `postgres://atlas@localhost/atlas_node?host=${encodeURIComponent(resolve(ROOT, 'engines/.postgres'))}`,
     analyticsLog: env.ANALYTICS_LOG === '-' ? '-' : fromRoot(env.ANALYTICS_LOG ?? 'engines/node/data/analytics.ndjson'),
     timerPollMs: Number(env.TIMER_POLL_MS ?? 1000),
     defaultLocale: env.DEFAULT_LOCALE ?? 'en',

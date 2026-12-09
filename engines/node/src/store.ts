@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS definitions (
   PRIMARY KEY (journey, version));
 CREATE TABLE IF NOT EXISTS instances (
   id text PRIMARY KEY, journey text NOT NULL, version integer NOT NULL,
-  state text NOT NULL, context jsonb NOT NULL, etag integer NOT NULL,
+  state text NOT NULL, context text NOT NULL, etag integer NOT NULL,
   final boolean NOT NULL DEFAULT false, outcome text,
   timer_event text, timer_due bigint,
   created_at text NOT NULL, updated_at text NOT NULL);
@@ -27,33 +27,35 @@ CREATE TABLE IF NOT EXISTS history (
 
 // The instance and its history entry are saved by one statement, so together and in one round
 // trip. An entry's seq is the etag its transition produced: every instance starts at etag 1 with
-// one entry, and every saved transition adds one entry and one to the etag.
+// one entry, and every saved transition adds one entry and one to the etag. created_at and
+// updated_at are the time of the instance's first and latest entry; only the health dashboard
+// reads them.
 const INSERT = `
 WITH i AS (
   INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12))
-INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES ($1, $6, $13, $14, $15, $16, $17)`;
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15))
+INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES ($1, $6, $11, $12, $13, $14, $15)`;
 
 const UPDATE = `
 WITH u AS (
-  UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7, timer_event = $8, timer_due = $9, updated_at = $10
+  UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7, timer_event = $8, timer_due = $9, updated_at = $14
   WHERE id = $1 AND etag = $2 RETURNING id)
 INSERT INTO history (instance, seq, event, from_state, to_state, channel, at)
-SELECT id, $5, $11, $12, $13, $14, $15 FROM u`;
+SELECT id, $5, $10, $11, $12, $13, $14 FROM u`;
+
+// Only the columns an instance needs, which makes each read cheaper to decode.
+const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due FROM instances WHERE id = $1';
 
 interface InstanceRow {
-  id: string;
   journey: string;
   version: number;
   state: string;
-  context: JsonObject;
+  context: string;
   etag: number;
   final: boolean;
   outcome: string | null;
   timer_event: string | null;
   timer_due: number | null;
-  created_at: string;
-  updated_at: string;
 }
 
 export interface StoredEntry extends HistoryEntry {
@@ -101,12 +103,12 @@ export class Store {
 
   async insert(i: Instance, h: HistoryEntry): Promise<void> {
     await this.query(this.pool, INSERT, [i.id, i.journey, i.version, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome,
-      i.timerEvent, i.timerDue, i.createdAt, i.updatedAt, h.event, h.from, h.to, h.channel, h.at]);
+      i.timerEvent, i.timerDue, h.event, h.from, h.to, h.channel, h.at]);
   }
 
   async get(id: string): Promise<Instance | null> {
-    const rows = await this.query<InstanceRow>(this.pool, 'SELECT * FROM instances WHERE id = $1', [id]);
-    return rows[0] ? fromRow(rows[0]) : null;
+    const rows = await this.query<InstanceRow>(this.pool, SELECT, [id]);
+    return rows[0] ? fromRow(id, rows[0]) : null;
   }
 
   // Runs work in a transaction that holds the instance's row lock, so an event on the instance
@@ -116,14 +118,14 @@ export class Store {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      const rows = await this.query<InstanceRow>(client, 'SELECT * FROM instances WHERE id = $1 FOR UPDATE', [id]);
-      const instance = rows[0] ? fromRow(rows[0]) : null;
+      const rows = await this.query<InstanceRow>(client, `${SELECT} FOR UPDATE`, [id]);
+      const instance = rows[0] ? fromRow(id, rows[0]) : null;
       const result = await work(instance, async (i, h) => {
         const res = await client.query({
           name: statementName(UPDATE),
           text: UPDATE,
           values: [i.id, instance?.etag, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome, i.timerEvent, i.timerDue,
-            i.updatedAt, h.event, h.from, h.to, h.channel, h.at],
+            h.event, h.from, h.to, h.channel, h.at],
         });
         if (res.rowCount !== 1) throw new Error(`instance ${id} changed while locked`);
       });
@@ -184,19 +186,17 @@ function statementName(sql: string): string {
   return name;
 }
 
-function fromRow(r: InstanceRow): Instance {
+function fromRow(id: string, r: InstanceRow): Instance {
   return {
-    id: r.id,
+    id,
     journey: r.journey,
     version: r.version,
     state: r.state,
-    context: r.context,
+    context: JSON.parse(r.context) as JsonObject,
     etag: r.etag,
     final: r.final,
     outcome: r.outcome,
     timerEvent: r.timer_event,
     timerDue: r.timer_due,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
   };
 }

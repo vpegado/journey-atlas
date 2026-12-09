@@ -77,8 +77,6 @@ export interface Instance {
   outcome: string | null;
   timerEvent: string | null;
   timerDue: number | null;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface HistoryEntry {

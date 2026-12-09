@@ -1,7 +1,7 @@
 defmodule JourneyAtlas.Store do
   @moduledoc """
   Postgres persistence, with the same tables as the other engines, through a pool of connections,
-  one per scheduler. Contexts are sent and read as JSON text and stored as `jsonb`.
+  one per scheduler.
   """
 
   @schema [
@@ -13,7 +13,7 @@ defmodule JourneyAtlas.Store do
     """
     CREATE TABLE IF NOT EXISTS instances (
       id text PRIMARY KEY, journey text NOT NULL, version integer NOT NULL,
-      state text NOT NULL, context jsonb NOT NULL, etag integer NOT NULL,
+      state text NOT NULL, context text NOT NULL, etag integer NOT NULL,
       final boolean NOT NULL DEFAULT false, outcome text,
       timer_event text, timer_due bigint,
       created_at text NOT NULL, updated_at text NOT NULL)
@@ -27,19 +27,29 @@ defmodule JourneyAtlas.Store do
     """
   ]
 
-  @doc "The connection pool, for the given postgres:// URL."
+  @doc """
+  The connection pool, for the given postgres:// URL. As in libpq, a `host` query parameter that
+  starts with `/` names the folder of a Unix socket file, which then replaces the URL's host.
+  """
   def child_spec(url) do
     uri = URI.parse(url)
     [user | password] = String.split(uri.userinfo || "", ":", parts: 2)
 
+    host =
+      case URI.decode_query(uri.query || "") do
+        %{"host" => "/" <> _ = dir} -> [socket_dir: dir]
+        %{"host" => host} -> [hostname: host]
+        _ -> [hostname: uri.host || "localhost"]
+      end
+
     opts =
-      [
-        name: __MODULE__,
-        hostname: uri.host || "localhost",
-        port: uri.port || 5432,
-        database: String.trim_leading(uri.path || "", "/"),
-        pool_size: System.schedulers_online()
-      ] ++
+      host ++
+        [
+          name: __MODULE__,
+          port: uri.port || 5432,
+          database: String.trim_leading(uri.path || "", "/"),
+          pool_size: System.schedulers_online()
+        ] ++
         if(user != "", do: [username: URI.decode(user)], else: []) ++
         Enum.map(password, &{:password, URI.decode(&1)})
 
@@ -75,37 +85,36 @@ defmodule JourneyAtlas.Store do
 
   # The instance and its history entry are saved by one statement, so together and in one round
   # trip. An entry's seq is the etag its transition produced: every instance starts at etag 1 with
-  # one entry, and every saved transition adds one entry and one to the etag.
+  # one entry, and every saved transition adds one entry and one to the etag. created_at and
+  # updated_at are the time of the instance's first and latest entry; only the health dashboard
+  # reads them.
   def insert(i, e) do
     query(
       """
       WITH i AS (
         INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7, $8, $9, $10, $11, $12))
-      INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES ($1, $6, $13, $14, $15, $16, $17)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15))
+      INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES ($1, $6, $11, $12, $13, $14, $15)
       """,
       [i.id, i.journey, i.version, i.state, JSON.encode!(i.context), i.etag, i.final, i.outcome, i.timer_event,
-       i.timer_due, i.created_at, i.updated_at, e.event, e.from, e.to, e.channel, e.at]
+       i.timer_due, e.event, e.from, e.to, e.channel, e.at]
     )
 
     :ok
   end
 
+  # Only the columns an instance needs, which makes each read cheaper to decode.
   def get(id) do
     rows =
       query(
-        """
-        SELECT id, journey, version, state, context::text, etag, final, outcome, timer_event, timer_due, created_at, updated_at
-        FROM instances WHERE id = $1
-        """,
+        "SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due FROM instances WHERE id = $1",
         [id]
       )
 
     case rows do
-      [[id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at]] ->
+      [[journey, version, state, context, etag, final, outcome, timer_event, timer_due]] ->
         %{id: id, journey: journey, version: version, state: state, context: JSON.decode!(context), etag: etag,
-          final: final, outcome: outcome, timer_event: timer_event, timer_due: timer_due,
-          created_at: created_at, updated_at: updated_at}
+          final: final, outcome: outcome, timer_event: timer_event, timer_due: timer_due}
 
       [] ->
         nil
@@ -118,14 +127,14 @@ defmodule JourneyAtlas.Store do
       execute(
         """
         WITH u AS (
-          UPDATE instances SET state = $3, context = $4::text::jsonb, etag = $5, final = $6, outcome = $7,
-            timer_event = $8, timer_due = $9, updated_at = $10
+          UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7,
+            timer_event = $8, timer_due = $9, updated_at = $14
           WHERE id = $1 AND etag = $2 RETURNING id)
         INSERT INTO history (instance, seq, event, from_state, to_state, channel, at)
-        SELECT id, $5, $11, $12, $13, $14, $15 FROM u
+        SELECT id, $5, $10, $11, $12, $13, $14 FROM u
         """,
         [i.id, expected, i.state, JSON.encode!(i.context), i.etag, i.final, i.outcome, i.timer_event, i.timer_due,
-         i.updated_at, e.event, e.from, e.to, e.channel, e.at]
+         e.event, e.from, e.to, e.channel, e.at]
       )
 
     n == 1

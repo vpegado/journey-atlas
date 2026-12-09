@@ -1,6 +1,8 @@
 # Architecture
 
-How journeys are modelled, built from the design system, served at runtime and rendered in each channel. This tab is for engineering and the design system team; sources are listed in the Reference tab.
+[← Overview](Overview.md)
+
+How journeys are modelled, built from the design system, served at runtime and rendered in each channel. This part is for engineering and the design system team; sources are listed in the Reference part.
 
 ## Overview
 
@@ -35,7 +37,7 @@ A journey is modelled as a finite state machine. Its states are the steps, each 
 | Final state | An end of the journey, with its outcome | Invoice sent (success), Abandoned |
 | Context | Data carried through the journey from state to state | The draft invoice |
 
-The machine is stored in the journey file next to the step specifications. It can follow an existing statechart format such as SCXML or the XState JSON format, so tooling does not need to be invented. Shortened example; the Reference tab has the full file:
+The machine is stored in the journey file next to the step specifications. It can follow an existing statechart format such as SCXML or the XState JSON format, so tooling does not need to be invented. Shortened example; the Reference part has the full file:
 
 ```json
 {

@@ -1,6 +1,8 @@
 # Operating model
 
-How journeys are defined, owned, governed, measured and adopted. This tab is for product, UX, content and team leads.
+[← Overview](Overview.md)
+
+How journeys are defined, owned, governed, measured and adopted. This part is for product, UX, content and team leads.
 
 ## Core concepts
 
@@ -177,7 +179,7 @@ Journey Atlas is adopted in four levels, so each discipline starts with what it 
 
 | Discipline | First steps |
 | --- | --- |
-| Product | Start at level 1 with one record per golden journey, based on the example in the Reference tab. Build health dashboards from existing analytics mapped to states. Add "Which journeys does this touch?" to existing planning. |
+| Product | Start at level 1 with one record per golden journey, based on the example in the Reference part. Build health dashboards from existing analytics mapped to states. Add "Which journeys does this touch?" to existing planning. |
 | UX and design | Draw state machines in a visual editor that exports to XState JSON instead of writing JSON. Map existing screens to patterns as the first design system exercise. Start steps from templates: form, review-and-confirm, error with retry. |
 | Content design | Start with a spreadsheet copy catalog of key, languages and notes, imported into the real catalog later. Follow one key-naming rule, `journey.state.element`, checked by a linter. Review copy in context in a rendered preview. |
 | Engineering | Work with typed models and clients generated from the schemas in TypeScript, Swift, Kotlin and Java. Start from a starter repository per stack that runs an example journey with one command. Wrap existing components in schemas before rewriting any. Use a logged `custom` component as an escape hatch for what schemas cannot express yet. |

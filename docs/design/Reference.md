@@ -1,5 +1,7 @@
 # Reference
 
+[← Overview](Overview.md)
+
 A fully annotated example journey, the alternatives considered, and every source behind the design.
 
 ## Annotated journey: J-014 First invoice sent
@@ -167,7 +169,7 @@ The file holds no channel layouts and no literal copy, so one change to it is on
 - **Static journey maps per project.** Cheap, but this is the decay problem the framework exists to solve.
 - **Buying a journey management tool first.** Possible later; the pilot should settle the model and rituals before choosing tooling.
 - **Siren as the runtime media type.** Kept as inspiration for actions and links, not adopted. The spec never reached a stable 1.0 and is no longer actively developed. Its entities model domain objects rather than component trees, and its simple form fields would duplicate the richer component schemas. It has no concepts for copy keys, journey state or guards.
-- **Off-the-shelf runtimes.** Spring Statemachine, Apache Commons SCXML, compile-time Rust state machine crates and BPMN engines were rejected; the Architecture tab gives the reasons.
+- **Off-the-shelf runtimes.** Spring Statemachine, Apache Commons SCXML, compile-time Rust state machine crates and BPMN engines were rejected; the Architecture part gives the reasons.
 
 ## Sources
 

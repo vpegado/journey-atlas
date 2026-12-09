@@ -1,0 +1,197 @@
+package journeyatlas.engine;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.core.JacksonException;
+
+/**
+ * The journey API. Responses are written directly, so the media type, problems and headers are
+ * exactly those of the contract rather than Spring's own content negotiation.
+ */
+@RestController
+class JourneyController {
+    private static final Logger log = LoggerFactory.getLogger(JourneyController.class);
+    static final String MEDIA_TYPE = "application/vnd.journey-atlas+json; version=1";
+    private static final List<String> ACCEPTED =
+            List.of("application/vnd.journey-atlas+json", "application/json", "application/*", "*/*");
+    private static final int MAX_BODY = 1024 * 1024;
+    private static final List<Pattern> KNOWN = List.of(
+            Pattern.compile("^/journeys$"),
+            Pattern.compile("^/journeys/[^/]+$"),
+            Pattern.compile("^/journeys/[^/]+/instances$"),
+            Pattern.compile("^/journeys/[^/]+/instances/[^/]+$"),
+            Pattern.compile("^/journeys/[^/]+/instances/[^/]+/history$"),
+            Pattern.compile("^/journeys/[^/]+/instances/[^/]+/events/[^/]+$"));
+
+    private final Engine engine;
+
+    JourneyController(Engine engine) {
+        this.engine = engine;
+    }
+
+    @GetMapping("/journeys")
+    void listJourneys(HttpServletRequest req, HttpServletResponse res) throws IOException {
+        checkAccept(req);
+        List<Object> list = engine.journeys.values().stream()
+                .sorted((a, b) -> a.id().compareTo(b.id()))
+                .map(j -> (Object) Map.of("id", j.id(), "name", j.name(), "version", j.version(),
+                        "links", Map.of("self", Map.of("href", "/journeys/" + j.id()))))
+                .toList();
+        sendJson(res, 200, Map.of("journeys", list));
+    }
+
+    @GetMapping("/journeys/{id}")
+    void getJourney(@PathVariable String id, HttpServletRequest req, HttpServletResponse res) throws IOException {
+        checkAccept(req);
+        Journey j = engine.journey(id);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("id", j.id());
+        body.put("name", j.name());
+        body.put("version", j.version());
+        body.put("tier", j.tier());
+        body.put("channels", j.channels());
+        body.put("locales", j.locales());
+        body.put("initial", j.initial());
+        body.put("states", List.copyOf(j.states().keySet()));
+        body.put("links", Map.of(
+                "self", Map.of("href", "/journeys/" + j.id()),
+                "instances", Map.of("href", "/journeys/" + j.id() + "/instances", "method", "POST")));
+        sendJson(res, 200, body);
+    }
+
+    @PostMapping("/journeys/{id}/instances")
+    void startInstance(@PathVariable String id, HttpServletRequest req, HttpServletResponse res) throws Exception {
+        checkAccept(req);
+        engine.journey(id);
+        Instance instance = engine.start(id, readJson(req), channel(req));
+        res.setHeader("Location", "/journeys/" + id + "/instances/" + instance.id());
+        sendInstance(req, res, 201, instance);
+    }
+
+    @GetMapping("/journeys/{id}/instances/{iid}")
+    void getInstance(@PathVariable String id, @PathVariable String iid, HttpServletRequest req, HttpServletResponse res)
+            throws Exception {
+        checkAccept(req);
+        sendInstance(req, res, 200, engine.get(id, iid));
+    }
+
+    @GetMapping("/journeys/{id}/instances/{iid}/history")
+    void getHistory(@PathVariable String id, @PathVariable String iid, HttpServletRequest req, HttpServletResponse res)
+            throws Exception {
+        checkAccept(req);
+        sendJson(res, 200, Map.of("entries", engine.history(id, iid)));
+    }
+
+    @PostMapping("/journeys/{id}/instances/{iid}/events/{event}")
+    void fireEvent(@PathVariable String id, @PathVariable String iid, @PathVariable String event, HttpServletRequest req,
+            HttpServletResponse res) throws Exception {
+        checkAccept(req);
+        Object body = readJson(req);
+        try {
+            Instance instance = engine.fire(id, iid, event, body == null ? new LinkedHashMap<>() : body,
+                    req.getHeader("If-Match"), channel(req));
+            sendInstance(req, res, 200, instance);
+        } catch (Problem.PreconditionFailed e) {
+            sendInstance(req, res, 412, e.instance);
+        }
+    }
+
+    @RequestMapping("/**")
+    void fallback(HttpServletRequest req) {
+        checkAccept(req);
+        String path = req.getRequestURI();
+        if (KNOWN.stream().anyMatch(p -> p.matcher(path).matches())) {
+            throw new Problem(405, "method-not-allowed", "Method not allowed", req.getMethod() + " is not allowed here");
+        }
+        throw new Problem(404, "not-found", "Not found", "No resource at " + path);
+    }
+
+    @ExceptionHandler(Problem.class)
+    void onProblem(Problem p, HttpServletResponse res) throws IOException {
+        sendProblem(res, p);
+    }
+
+    @ExceptionHandler(Exception.class)
+    void onError(Exception e, HttpServletResponse res) throws IOException {
+        log.error("request failed", e);
+        sendProblem(res, new Problem(500, "internal", "Internal error", "The engine failed; see its log"));
+    }
+
+    private static void checkAccept(HttpServletRequest req) {
+        String header = req.getHeader("Accept");
+        if (header == null || header.isBlank()) return;
+        for (String range : header.split(",")) {
+            String[] parts = range.trim().split(";");
+            String type = parts[0].trim().toLowerCase();
+            double q = 1;
+            for (int i = 1; i < parts.length; i++) {
+                String p = parts[i].trim();
+                if (p.startsWith("q=")) {
+                    try {
+                        q = Double.parseDouble(p.substring(2));
+                    } catch (NumberFormatException e) {
+                        q = 0;
+                    }
+                }
+            }
+            if (ACCEPTED.contains(type) && q > 0) return;
+        }
+        throw new Problem(406, "not-acceptable", "Not acceptable", "This server serves " + MEDIA_TYPE);
+    }
+
+    private static Object readJson(HttpServletRequest req) throws IOException {
+        byte[] bytes = req.getInputStream().readNBytes(MAX_BODY + 1);
+        if (bytes.length > MAX_BODY) throw new Problem(413, "bad-request", "Body too large", "The body is over 1 MiB");
+        String text = new String(bytes, StandardCharsets.UTF_8).strip();
+        if (text.isEmpty()) return null;
+        try {
+            return Json.parse(text);
+        } catch (JacksonException e) {
+            throw new Problem(400, "bad-request", "Bad request", "The body is not valid JSON");
+        }
+    }
+
+    private static String channel(HttpServletRequest req) {
+        String c = req.getHeader("Journey-Channel");
+        return c == null || c.isEmpty() ? "unknown" : c;
+    }
+
+    private void sendInstance(HttpServletRequest req, HttpServletResponse res, int status, Instance instance) throws IOException {
+        Journey journey = engine.definitionFor(instance);
+        String locale = Copy.negotiate(req.getHeader("Accept-Language"), journey.locales(), engine.config.defaultLocale());
+        res.setHeader("ETag", Engine.etag(instance));
+        res.setHeader("Content-Language", locale);
+        res.setHeader("Vary", "Accept-Language");
+        sendJson(res, status, engine.representation(instance, locale, channel(req)));
+    }
+
+    private static void sendJson(HttpServletResponse res, int status, Object body) throws IOException {
+        write(res, status, MEDIA_TYPE, Json.write(body));
+    }
+
+    private static void sendProblem(HttpServletResponse res, Problem p) throws IOException {
+        write(res, p.status, "application/problem+json", Json.write(p.toMap()));
+    }
+
+    private static void write(HttpServletResponse res, int status, String contentType, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        res.setStatus(status);
+        res.setHeader("Content-Type", contentType);
+        res.setContentLength(bytes.length);
+        res.getOutputStream().write(bytes);
+    }
+}

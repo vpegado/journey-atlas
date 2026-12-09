@@ -1,0 +1,323 @@
+package journeyatlas.engine;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.SecureRandom;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+
+/**
+ * The journey interpreter: the transition rules, timers, representations and analytics. Events on
+ * one instance apply one at a time, under a lock striped by instance id.
+ */
+final class Engine {
+    private static final Pattern DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    final Map<String, Journey> journeys;
+    final Config config;
+    private final Store store;
+    private final Schemas schemas;
+    private final Copy copy;
+    private final Map<String, Journey> pinned = new ConcurrentHashMap<>();
+    private final Object[] stripes = new Object[64];
+
+    Engine(Map<String, Journey> journeys, Store store, Schemas schemas, Copy copy, Config config) {
+        this.journeys = journeys;
+        this.store = store;
+        this.schemas = schemas;
+        this.copy = copy;
+        this.config = config;
+        for (int i = 0; i < stripes.length; i++) stripes[i] = new Object();
+    }
+
+    private Object lockFor(String id) {
+        return stripes[Math.floorMod(id.hashCode(), stripes.length)];
+    }
+
+    Journey journey(String id) {
+        Journey j = journeys.get(id);
+        if (j == null) throw new Problem(404, "not-found", "Journey not found", "No journey \"" + id + "\"");
+        return j;
+    }
+
+    /** The definition an instance runs on: the loaded file if the version matches, else the stored copy. */
+    Journey definitionFor(Instance instance) {
+        Journey current = journeys.get(instance.journey());
+        if (current != null && current.version() == instance.version()) return current;
+        return pinned.computeIfAbsent(instance.journey() + "@" + instance.version(), key -> {
+            try {
+                String body = store.definitionBody(instance.journey(), instance.version());
+                if (body == null) throw new IllegalStateException("definition " + key + " is missing from the database");
+                JourneyCompiler.Result r = new JourneyCompiler(schemas, copy).compile(Json.parse(body));
+                if (r.journey() == null) {
+                    throw new IllegalStateException("stored definition " + key + " no longer validates: " + String.join("; ", r.errors()));
+                }
+                return r.journey();
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    Instance start(String journeyId, Object initialContext, String channel) throws SQLException {
+        Journey journey = journey(journeyId);
+        Object ctx = initialContext == null ? new LinkedHashMap<String, Object>() : initialContext;
+        if (!(ctx instanceof Map)) {
+            throw new Problem(400, "bad-request", "Bad request", "The initial context must be a JSON object");
+        }
+        Map<String, Object> context = Json.obj(Json.deepCopy(ctx));
+        List<String> undeclared = context.keySet().stream().filter(k -> !journey.contextKeys().contains(k)).toList();
+        if (!undeclared.isEmpty()) {
+            throw new Problem(422, "invalid-context", "Invalid initial context",
+                    "Not declared in the journey's context: " + String.join(", ", undeclared));
+        }
+        long now = System.currentTimeMillis();
+        String at = Instant.ofEpochMilli(now).toString();
+        Journey.State initial = journey.states().get(journey.initial());
+        Journey.Timer timer = timerFor(journey, journey.initial());
+        byte[] bytes = new byte[8];
+        RANDOM.nextBytes(bytes);
+        Instance instance = new Instance(HexFormat.of().formatHex(bytes), journey.id(), journey.version(), journey.initial(),
+                context, 1, initial.fin(), initial.outcome(), timer == null ? null : timer.event(),
+                timer == null ? null : now + timer.after(), at, at);
+        Store.Entry entry = new Store.Entry("start", null, instance.state(), channel, at);
+        store.insert(instance, entry);
+        emit(journey, instance, entry);
+        return instance;
+    }
+
+    Instance get(String journeyId, String id) throws SQLException {
+        Instance instance = store.get(id);
+        if (instance == null || !instance.journey().equals(journeyId)) {
+            throw new Problem(404, "not-found", "Instance not found", "No instance \"" + id + "\" of " + journeyId);
+        }
+        return instance;
+    }
+
+    List<Map<String, Object>> history(String journeyId, String id) throws SQLException {
+        get(journeyId, id);
+        return store.history(id);
+    }
+
+    Instance fire(String journeyId, String id, String event, Object body, String ifMatch, String channel) throws SQLException {
+        journey(journeyId);
+        synchronized (lockFor(id)) {
+            Instance instance = get(journeyId, id);
+            Journey journey = definitionFor(instance);
+            if (instance.fin()) {
+                throw new Problem(409, "journey-finished", "Journey finished", "The instance ended in \"" + instance.state() + "\"");
+            }
+            if (ifMatch != null && !etagMatches(ifMatch, instance.etag())) throw new Problem.PreconditionFailed(instance);
+
+            Journey.State state = journey.states().get(instance.state());
+            Journey.Transition tr = state.on().getOrDefault(event, journey.anyEvents().get(event));
+            if (tr == null) {
+                throw new Problem(409, "event-not-allowed", "Event not allowed",
+                        "\"" + event + "\" is not allowed in \"" + instance.state() + "\"");
+            }
+            if (!(body instanceof Map)) throw new Problem(400, "bad-request", "Bad request", "The event body must be a JSON object");
+
+            // Inputs: only the current step's fields, of the right type, required ones non-empty.
+            Map<String, Schemas.Input> inputs = new LinkedHashMap<>();
+            state.inputs().forEach(i -> inputs.put(i.bind(), i));
+            List<Map<String, Object>> errors = new ArrayList<>();
+            Map<String, Object> candidate = Json.obj(Json.deepCopy(instance.context()));
+            Json.obj(body).forEach((field, value) -> {
+                Schemas.Input input = inputs.get(field);
+                String problem = input == null ? "is not a field of this step" : checkInput(input.type(), value);
+                if (problem != null) errors.add(fieldError(field, problem));
+                else Json.setPath(candidate, field, Json.deepCopy(value));
+            });
+            for (Schemas.Input input : state.inputs()) {
+                boolean reported = errors.stream().anyMatch(e -> e.get("field").equals(input.bind()));
+                if (input.required() && !reported && Json.isBlank(Json.getPath(candidate, input.bind()))) {
+                    errors.add(fieldError(input.bind(), "is required"));
+                }
+            }
+            if (!errors.isEmpty()) {
+                throw new Problem(422, "invalid-input", "Invalid input", "Some fields are not valid", Map.of("errors", errors));
+            }
+
+            if (!guardPasses(tr, candidate)) {
+                throw new Problem(422, "guard-failed", "Guard failed",
+                        "\"" + tr.guard() + "\" does not hold, so \"" + event + "\" cannot happen", Map.of("guard", tr.guard()));
+            }
+
+            Map<String, Object> context = candidate;
+            String target = tr.target();
+            if (tr.invoke() != null) {
+                try {
+                    Map<String, Object> result = Handlers.SERVICES.get(tr.invoke()).apply(Json.obj(Json.deepCopy(candidate)));
+                    if (result != null) context = Json.obj(Json.deepCopy(Json.deepMerge(candidate, result)));
+                } catch (Handlers.ServiceException e) {
+                    if (tr.onError() == null) {
+                        throw new Problem(502, "invoke-failed", "Side effect failed", tr.invoke() + ": " + e.getMessage());
+                    }
+                    target = tr.onError();
+                }
+            }
+            return commit(journey, instance, event, target, context, channel);
+        }
+    }
+
+    private static Map<String, Object> fieldError(String field, String message) {
+        Map<String, Object> e = new LinkedHashMap<>();
+        e.put("field", field);
+        e.put("message", message);
+        return e;
+    }
+
+    private static String checkInput(String type, Object value) {
+        return switch (type) {
+            case "string" -> value instanceof String ? null : "must be a string";
+            case "number" -> value instanceof Number ? null : "must be a number";
+            case "array" -> value instanceof List ? null : "must be an array";
+            case "date" -> {
+                boolean ok = false;
+                if (value instanceof String s && DATE.matcher(s).matches()) {
+                    try {
+                        java.time.LocalDate.parse(s);
+                        ok = true;
+                    } catch (java.time.format.DateTimeParseException e) {
+                        ok = false;
+                    }
+                }
+                yield ok ? null : "must be a date (YYYY-MM-DD)";
+            }
+            default -> "has unknown input type \"" + type + "\"";
+        };
+    }
+
+    private static boolean guardPasses(Journey.Transition tr, Map<String, Object> ctx) {
+        return tr.guard() == null || Handlers.GUARDS.get(tr.guard()).test(ctx);
+    }
+
+    private Instance commit(Journey journey, Instance instance, String event, String target, Map<String, Object> context,
+            String channel) throws SQLException {
+        long now = System.currentTimeMillis();
+        String at = Instant.ofEpochMilli(now).toString();
+        Journey.State targetState = journey.states().get(target);
+        Journey.Timer timer = timerFor(journey, target);
+        Instance updated = new Instance(instance.id(), instance.journey(), instance.version(), target, context,
+                instance.etag() + 1, targetState.fin(), targetState.outcome(), timer == null ? null : timer.event(),
+                timer == null ? null : now + timer.after(), instance.createdAt(), at);
+        Store.Entry entry = new Store.Entry(event, instance.state(), target, channel, at);
+        if (!store.update(updated, instance.etag(), entry)) throw new Problem.PreconditionFailed(store.get(instance.id()));
+        emit(journey, updated, entry);
+        return updated;
+    }
+
+    private static Journey.Timer timerFor(Journey journey, String stateName) {
+        if (journey.states().get(stateName).fin()) return null;
+        return journey.timers().stream().min((a, b) -> Long.compare(a.after(), b.after())).orElse(null);
+    }
+
+    /** Fires every due timer. Called by the sweeper. */
+    void sweep() throws SQLException {
+        long now = System.currentTimeMillis();
+        for (String id : store.dueTimers(now)) {
+            synchronized (lockFor(id)) {
+                Instance instance = store.get(id);
+                if (instance == null || instance.fin() || instance.timerDue() == null || instance.timerDue() > now) continue;
+                Journey journey = definitionFor(instance);
+                journey.timers().stream()
+                        .filter(t -> t.event().equals(instance.timerEvent()))
+                        .findFirst()
+                        .ifPresent(t -> {
+                            try {
+                                commit(journey, instance, t.event(), t.target(), instance.context(), "system");
+                            } catch (SQLException e) {
+                                throw new IllegalStateException(e);
+                            } catch (Problem.PreconditionFailed e) {
+                                // An event got there first; the next sweep sees the new deadline.
+                            }
+                        });
+            }
+        }
+    }
+
+    static String etag(Instance instance) {
+        return "\"v" + instance.etag() + "\"";
+    }
+
+    private static boolean etagMatches(String header, int etag) {
+        for (String t : header.split(",")) {
+            String tag = t.trim();
+            if (tag.equals("*") || tag.equals("\"v" + etag + "\"")) return true;
+        }
+        return false;
+    }
+
+    Map<String, Object> representation(Instance instance, String locale, String channel) {
+        Journey journey = definitionFor(instance);
+        Journey.State state = journey.states().get(instance.state());
+        String base = "/journeys/" + journey.id() + "/instances/" + instance.id();
+        Map<String, Object> actions = new LinkedHashMap<>();
+        if (!state.fin()) {
+            boolean hasInputs = !state.inputs().isEmpty();
+            Map<String, Journey.Transition> events = new LinkedHashMap<>(state.on());
+            journey.anyEvents().forEach(events::putIfAbsent);
+            events.forEach((event, tr) -> {
+                if ((tr.guard() != null && hasInputs) || guardPasses(tr, instance.context())) {
+                    actions.put(event, Map.of("method", "POST", "href",
+                            base + "/events/" + java.net.URLEncoder.encode(event, java.nio.charset.StandardCharsets.UTF_8)));
+                }
+            });
+        }
+        Map<String, Object> rep = new LinkedHashMap<>();
+        rep.put("journey", journey.id());
+        rep.put("version", journey.version());
+        rep.put("instance", instance.id());
+        rep.put("state", instance.state());
+        if (state.fin()) rep.put("outcome", state.outcome());
+        rep.put("view", state.view() == null ? null
+                : copy.resolveView(state.view(), schemas, new Copy.Opts(locale, channel, instance.context())));
+        rep.put("context", instance.context());
+        rep.put("actions", actions);
+        Map<String, Object> links = new LinkedHashMap<>();
+        links.put("self", Map.of("href", base));
+        links.put("journey", Map.of("href", "/journeys/" + journey.id()));
+        links.put("history", Map.of("href", base + "/history"));
+        rep.put("links", links);
+        return rep;
+    }
+
+    private synchronized void emit(Journey journey, Instance instance, Store.Entry entry) {
+        Journey.State to = journey.states().get(entry.to());
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("name", journey.id() + "." + (entry.from() != null ? entry.from() : entry.to()) + "." + entry.event());
+        event.put("journey", journey.id());
+        event.put("journeyVersion", journey.version());
+        event.put("instance", instance.id());
+        event.put("event", entry.event());
+        event.put("from", entry.from());
+        event.put("to", entry.to());
+        event.put("outcome", to.fin() ? to.outcome() : null);
+        event.put("channel", entry.channel());
+        event.put("at", entry.at());
+        String line = Json.write(event) + "\n";
+        if (config.analyticsLog().equals("-")) {
+            System.out.print(line);
+            System.out.flush();
+            return;
+        }
+        try {
+            Path path = Path.of(config.analyticsLog());
+            Files.createDirectories(path.toAbsolutePath().getParent());
+            Files.writeString(path, line, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

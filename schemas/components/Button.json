@@ -1,0 +1,9 @@
+{
+  "component": "Button",
+  "version": "1.4.0",
+  "props": {
+    "label": { "type": "text", "required": true },
+    "action": { "type": "action", "required": true },
+    "variant": { "type": "string", "enum": ["primary", "secondary", "danger"] }
+  }
+}

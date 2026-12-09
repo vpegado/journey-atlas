@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Invoice",
+  "type": "object",
+  "properties": {
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": { "description": { "type": "string" }, "amount": { "type": "number" } }
+      }
+    },
+    "amount": { "type": "number" },
+    "dueDate": { "type": "string", "format": "date" },
+    "status": { "type": "string" }
+  }
+}

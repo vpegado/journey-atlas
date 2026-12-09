@@ -1,0 +1,128 @@
+{
+  "$schema": "https://atlas.example.com/schemas/journey/1.json",
+  "id": "J-014",
+  "name": "First invoice sent",
+  "version": 7,
+  "tier": "golden",
+  "lifecycle": "operate",
+  "persona": "freelancer",
+  "goal": "Get paid for the first job",
+  "trio": { "owner": "pm-invoicing", "ux": "designer-invoicing", "engineering": "tl-invoicing" },
+  "channels": ["web", "ios", "email"],
+  "locales": ["en", "sv"],
+
+  "health": {
+    "effectiveness": { "metric": "success_rate", "green": 0.7, "amber": 0.5 },
+    "efficiency": { "metric": "median_minutes_to_final", "green": 10, "amber": 20 },
+    "satisfaction": { "metric": "task_csat", "green": 4.2, "amber": 3.8 },
+    "coverage": { "metric": "transitions_tested", "green": 1.0, "amber": 0.8 },
+    "inclusion": { "metric": "max_completion_gap_between_groups", "green": 0.05, "amber": 0.1 }
+  },
+
+  "context": {
+    "client": { "$ref": "schemas/context/client.json" },
+    "invoice": { "$ref": "schemas/context/invoice.json" }
+  },
+
+  "stages": [
+    { "id": "set-up", "states": ["add-client"] },
+    { "id": "invoice", "states": ["create-invoice", "confirm-details", "send-failed"] },
+    { "id": "done", "states": ["invoice-sent", "abandoned"] }
+  ],
+
+  "machine": {
+    "initial": "add-client",
+    "anyState": { "timeout": { "after": "P30D", "target": "abandoned" } },
+    "guards": {
+      "clientIsValid": "Client has a name and a valid email",
+      "invoiceHasLines": "Invoice has at least one line",
+      "invoiceIsComplete": "Invoice has an amount and a due date"
+    },
+    "states": {
+      "add-client": {
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": { "key": "j014.add-client.title" },
+            "submit": { "component": "Button", "props": { "label": { "key": "common.save" }, "action": "save" } }
+          },
+          "children": [
+            { "component": "TextField@2", "props": { "bind": "client.name", "label": { "key": "j014.client.name" }, "required": true } },
+            { "component": "TextField@2", "props": { "bind": "client.email", "label": { "key": "j014.client.email" }, "inputType": "email" } }
+          ]
+        },
+        "on": { "save": { "target": "create-invoice", "guard": "clientIsValid" } }
+      },
+      "create-invoice": {
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": { "key": "j014.create-invoice.title" },
+            "submit": { "component": "Button", "props": { "label": { "key": "common.next" }, "action": "next" } }
+          },
+          "children": [
+            { "component": "LineItems@1", "props": { "bind": "invoice.lines", "label": { "key": "j014.invoice.lines" } } },
+            { "component": "MoneyField@1", "props": { "bind": "invoice.amount", "label": { "key": "j014.invoice.amount" }, "currency": "SEK" } },
+            { "component": "DateField@2", "props": { "bind": "invoice.dueDate", "label": { "key": "j014.invoice.due" } } }
+          ]
+        },
+        "on": { "next": { "target": "confirm-details", "guard": "invoiceHasLines" } }
+      },
+      "confirm-details": {
+        "view": {
+          "component": "ReviewAndConfirm@2",
+          "props": {
+            "title": { "key": "invoice.confirm.title" },
+            "primaryAction": { "component": "Button", "props": { "label": { "key": "invoice.confirm.send" }, "action": "send" } },
+            "secondaryAction": { "component": "Button", "props": { "label": { "key": "common.edit" }, "action": "edit" } }
+          },
+          "children": [
+            { "component": "SummaryList", "props": { "bind": "invoice", "items": ["client", "amount", "dueDate"] } }
+          ]
+        },
+        "on": {
+          "send": { "target": "invoice-sent", "guard": "invoiceIsComplete", "invoke": "invoices.send", "onError": "send-failed" },
+          "edit": { "target": "create-invoice" }
+        }
+      },
+      "send-failed": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "critical",
+            "message": { "key": "j014.send-failed.message" },
+            "action": { "component": "Button", "props": { "label": { "key": "common.retry" }, "action": "retry" } }
+          }
+        },
+        "on": { "retry": { "target": "confirm-details" } }
+      },
+      "invoice-sent": {
+        "type": "final",
+        "outcome": "success",
+        "view": {
+          "component": "Confirmation@1",
+          "props": {
+            "message": { "key": "j014.sent.message", "args": { "amount": "invoice.amount", "client": "client.name" } }
+          }
+        }
+      },
+      "abandoned": { "type": "final", "outcome": "abandoned" }
+    }
+  },
+
+  "exceptions": [
+    { "state": "create-invoice", "channel": "ios", "reason": "LineItems not yet built for iOS", "until": "2027-03-31" }
+  ],
+
+  "links": {
+    "research": ["research/2026-09-invoicing-interviews"],
+    "work": ["INV-212", "INV-240"],
+    "tests": ["e2e/J-014.paths.spec.ts"],
+    "dashboard": "dashboards/J-014"
+  },
+
+  "history": [
+    { "version": 7, "date": "2026-11-20", "author": "designer-invoicing", "reason": "Added send-failed state and retry after support tickets" },
+    { "version": 6, "date": "2026-10-02", "author": "pm-invoicing", "reason": "Added email channel" }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "component": "Form",
+  "version": "3.2.0",
+  "props": {
+    "title": { "type": "text", "required": true },
+    "description": { "type": "text" },
+    "submit": { "component": "Button", "required": true }
+  },
+  "children": { "allowed": ["TextField", "MoneyField", "DateField", "LineItems", "Notice"], "min": 1 }
+}

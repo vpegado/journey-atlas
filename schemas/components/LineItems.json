@@ -1,0 +1,10 @@
+{
+  "component": "LineItems",
+  "version": "1.1.0",
+  "input": { "type": "array" },
+  "props": {
+    "bind": { "type": "string", "required": true },
+    "label": { "type": "text" },
+    "required": { "type": "boolean" }
+  }
+}

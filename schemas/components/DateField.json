@@ -1,0 +1,10 @@
+{
+  "component": "DateField",
+  "version": "2.0.1",
+  "input": { "type": "date" },
+  "props": {
+    "bind": { "type": "string", "required": true },
+    "label": { "type": "text", "required": true },
+    "required": { "type": "boolean" }
+  }
+}

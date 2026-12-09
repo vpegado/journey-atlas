@@ -1,0 +1,11 @@
+{
+  "component": "ReviewAndConfirm",
+  "version": "2.1.0",
+  "props": {
+    "title": { "type": "text", "required": true },
+    "description": { "type": "text" },
+    "primaryAction": { "component": "Button", "required": true },
+    "secondaryAction": { "component": "Button" }
+  },
+  "children": { "allowed": ["SummaryList", "Notice"], "min": 1 }
+}

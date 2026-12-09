@@ -1,0 +1,30 @@
+defmodule JourneyAtlas.Config do
+  @moduledoc "Reads the environment variables shared by all engines; see engines/README.md."
+
+  @root Path.expand("../../../..", __DIR__)
+
+  def root, do: @root
+
+  def load do
+    %{
+      port: env_int("PORT", 4002),
+      journey_dirs: env_list("JOURNEY_DIRS", "journeys"),
+      copy_files: env_list("COPY_FILES", "copy/catalog.json"),
+      schema_dir: from_root(System.get_env("SCHEMA_DIR", "schemas/components")),
+      database: from_root(System.get_env("DATABASE", "engines/elixir/data/atlas.db")),
+      analytics_log:
+        case System.get_env("ANALYTICS_LOG", "engines/elixir/data/analytics.ndjson") do
+          "-" -> "-"
+          path -> from_root(path)
+        end,
+      timer_poll_ms: env_int("TIMER_POLL_MS", 1000),
+      default_locale: System.get_env("DEFAULT_LOCALE", "en")
+    }
+  end
+
+  defp from_root(path), do: Path.expand(path, @root)
+  defp env_int(name, default), do: name |> System.get_env(to_string(default)) |> String.to_integer()
+
+  defp env_list(name, default),
+    do: name |> System.get_env(default) |> String.split(":", trim: true) |> Enum.map(&from_root/1)
+end

@@ -1,0 +1,56 @@
+{
+  "id": "X-100",
+  "name": "Validation fixture",
+  "version": 1,
+  "tier": "supporting",
+  "locales": [
+    "en",
+    "sv"
+  ],
+  "context": {},
+  "machine": {
+    "initial": "a",
+    "guards": {},
+    "states": {
+      "a": {
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": {
+              "key": "j900.done"
+            },
+            "submit": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "go"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "Confirmation@1",
+              "props": {
+                "message": {
+                  "key": "j900.done"
+                }
+              }
+            }
+          ]
+        },
+        "on": {
+          "go": {
+            "target": "b"
+          }
+        }
+      },
+      "b": {
+        "type": "final",
+        "outcome": "success"
+      }
+    }
+  },
+  "$expect": "Form does not allow Confirmation"
+}

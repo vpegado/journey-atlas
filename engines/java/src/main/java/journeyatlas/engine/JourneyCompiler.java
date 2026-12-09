@@ -1,0 +1,175 @@
+package journeyatlas.engine;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Compiles journey files into the form the interpreter runs, applying every validation rule. */
+final class JourneyCompiler {
+    record Result(Journey journey, List<String> errors) {}
+
+    private static final Set<String> STRICT_TIERS = Set.of("golden", "core");
+
+    private final Schemas schemas;
+    private final Copy copy;
+
+    JourneyCompiler(Schemas schemas, Copy copy) {
+        this.schemas = schemas;
+        this.copy = copy;
+    }
+
+    Result compile(Object rawValue) {
+        if (!(rawValue instanceof Map)) return new Result(null, List.of("journey must be a JSON object"));
+        Map<String, Object> raw = Json.obj(rawValue);
+        String id = raw.get("id") instanceof String s ? s : "(no id)";
+        List<String> errors = new ArrayList<>();
+        Errors err = msg -> errors.add(id + ": " + msg);
+
+        if (!(raw.get("id") instanceof String)) err.add("id is required");
+        if (!(raw.get("version") instanceof Integer)) err.add("version must be an integer");
+        if (!(raw.get("locales") instanceof List<?> locales) || locales.isEmpty()) err.add("locales must list at least one locale");
+        if (!(raw.get("machine") instanceof Map<?, ?> machineMap) || !(machineMap.get("states") instanceof Map)) {
+            err.add("machine.states is required");
+            return new Result(null, errors);
+        }
+        Map<String, Object> machine = Json.obj(machineMap);
+        Map<String, Object> rawStates = Json.obj(machine.get("states"));
+        Set<String> stateNames = rawStates.keySet();
+        Object initial = machine.get("initial");
+        if (!stateNames.contains(initial)) err.add("machine.initial \"" + initial + "\" is not a state");
+        Set<String> declaredGuards = Json.objOrEmpty(machine.get("guards")).keySet();
+
+        // anyState: entries with "after" are timers; the rest are events allowed in every non-final state.
+        Map<String, Journey.Transition> anyEvents = new LinkedHashMap<>();
+        List<Journey.Timer> timers = new ArrayList<>();
+        Json.objOrEmpty(machine.get("anyState")).forEach((event, t) -> {
+            String at = "machine.anyState." + event;
+            if (t instanceof Map<?, ?> m && m.containsKey("after")) {
+                Long ms = Durations.parse(m.get("after"));
+                if (ms == null) err.add(at + ".after: \"" + m.get("after") + "\" is not a supported ISO 8601 duration");
+                if (!stateNames.contains(m.get("target"))) err.add(at + ": target \"" + m.get("target") + "\" is not a state");
+                timers.add(new Journey.Timer(event, ms == null ? 0 : ms, String.valueOf(m.get("target"))));
+            } else {
+                Journey.Transition tr = transition(t, at, stateNames, declaredGuards, err);
+                if (tr != null) anyEvents.put(event, tr);
+            }
+        });
+
+        Map<String, Journey.State> states = new LinkedHashMap<>();
+        List<Schemas.Use> usedKeys = new ArrayList<>();
+        rawStates.forEach((name, value) -> {
+            String at = "machine.states." + name;
+            Map<String, Object> s = Json.objOrEmpty(value);
+            boolean fin = "final".equals(s.get("type"));
+            Map<String, Journey.Transition> on = new LinkedHashMap<>();
+            Json.objOrEmpty(s.get("on")).forEach((event, t) -> {
+                Journey.Transition tr = transition(t, at + ".on." + event, stateNames, declaredGuards, err);
+                if (tr != null) on.put(event, tr);
+            });
+            if (fin && !on.isEmpty()) err.add(at + ": a final state cannot have transitions");
+            if (!fin && on.isEmpty()) err.add(at + ": dead end; a state that is not final needs a transition");
+            Schemas.Found found = new Schemas.Found();
+            if (s.containsKey("view")) {
+                schemas.validate(s.get("view"), at + ".view", found);
+                found.errors.forEach(err::add);
+                for (Schemas.Use action : found.actions) {
+                    if (!on.containsKey(action.name()) && !anyEvents.containsKey(action.name())) {
+                        err.add(action.at() + ": action \"" + action.name() + "\" is not a transition of " + name);
+                    }
+                }
+                usedKeys.addAll(found.copyKeys);
+            }
+            Map<String, Object> view = s.get("view") instanceof Map<?, ?> v ? Json.obj(v) : null;
+            states.put(name, new Journey.State(name, fin, fin ? (String) s.get("outcome") : null, view, on, found.inputs));
+        });
+
+        // Reachability from the initial state; anyState targets are reachable once any non-final state is.
+        Set<String> reached = new HashSet<>();
+        Deque<String> queue = new ArrayDeque<>();
+        if (initial instanceof String i && states.containsKey(i)) queue.add(i);
+        while (!queue.isEmpty()) {
+            String name = queue.poll();
+            if (!reached.add(name)) continue;
+            Journey.State s = states.get(name);
+            List<String> next = new ArrayList<>();
+            s.on().values().forEach(t -> {
+                next.add(t.target());
+                next.add(t.onError());
+            });
+            if (!s.fin()) {
+                anyEvents.values().forEach(t -> {
+                    next.add(t.target());
+                    next.add(t.onError());
+                });
+                timers.forEach(t -> next.add(t.target()));
+            }
+            next.stream().filter(n -> n != null && states.containsKey(n) && !reached.contains(n)).forEach(queue::add);
+        }
+        for (String name : stateNames) {
+            if (!reached.contains(name)) err.add("machine.states." + name + ": unreachable from " + initial);
+        }
+
+        Object tier = raw.get("tier");
+        for (Schemas.Use use : usedKeys) {
+            if (!copy.has(use.name())) {
+                err.add(use.at() + ": copy key \"" + use.name() + "\" is not in the catalog");
+            } else if (STRICT_TIERS.contains(tier) && raw.get("locales") instanceof List<?> locales) {
+                for (Object locale : locales) {
+                    if (!copy.hasLocale(use.name(), (String) locale)) {
+                        err.add(use.at() + ": copy key \"" + use.name() + "\" has no \"" + locale + "\" text, required for " + tier + " journeys");
+                    }
+                }
+            }
+        }
+
+        if (!errors.isEmpty()) return new Result(null, errors);
+        Journey journey = new Journey(
+                id,
+                raw.get("name") instanceof String n ? n : id,
+                (Integer) raw.get("version"),
+                (String) tier,
+                raw.get("channels") instanceof List<?> c ? Json.list(c) : List.of(),
+                Json.list(raw.get("locales")).stream().map(String::valueOf).toList(),
+                List.copyOf(Json.objOrEmpty(raw.get("context")).keySet()),
+                (String) initial,
+                states,
+                anyEvents,
+                timers,
+                raw);
+        return new Result(journey, errors);
+    }
+
+    private interface Errors {
+        void add(String message);
+    }
+
+    private static Journey.Transition transition(
+            Object t, String at, Set<String> stateNames, Set<String> declaredGuards, Errors err) {
+        Map<String, Object> tr;
+        if (t instanceof String target) tr = Map.of("target", target);
+        else if (t instanceof Map<?, ?> m && m.get("target") instanceof String) tr = Json.obj(m);
+        else {
+            err.add(at + ": must be a state name or an object with a target");
+            return null;
+        }
+        String target = (String) tr.get("target");
+        String guard = (String) tr.get("guard");
+        String invoke = (String) tr.get("invoke");
+        String onError = (String) tr.get("onError");
+        if (!stateNames.contains(target)) err.add(at + ": target \"" + target + "\" is not a state");
+        if (onError != null && !stateNames.contains(onError)) err.add(at + ": onError \"" + onError + "\" is not a state");
+        if (guard != null) {
+            if (!declaredGuards.contains(guard)) err.add(at + ": guard \"" + guard + "\" is not declared in machine.guards");
+            if (!Handlers.GUARDS.containsKey(guard)) err.add(at + ": guard \"" + guard + "\" has no implementation in this engine");
+        }
+        if (invoke != null && !Handlers.SERVICES.containsKey(invoke)) {
+            err.add(at + ": invoke \"" + invoke + "\" has no implementation in this engine");
+        }
+        return new Journey.Transition(target, guard, invoke, onError);
+    }
+}

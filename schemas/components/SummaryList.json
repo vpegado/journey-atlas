@@ -1,0 +1,8 @@
+{
+  "component": "SummaryList",
+  "version": "1.2.0",
+  "props": {
+    "bind": { "type": "string" },
+    "items": { "type": "array", "items": "string", "required": true }
+  }
+}

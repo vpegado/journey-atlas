@@ -1,0 +1,16 @@
+{
+  "name": "journey-atlas-engine-node",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Journey Atlas runtime engine on Node, with XState v5 as the interpreter",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/main.js",
+    "validate": "node src/main.js --validate",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "xstate": "^5.33.5"
+  }
+}

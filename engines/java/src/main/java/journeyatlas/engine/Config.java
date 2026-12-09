@@ -1,0 +1,47 @@
+package journeyatlas.engine;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+/** Reads the environment variables shared by all engines; see engines/README.md. */
+record Config(
+        int port,
+        List<Path> journeyDirs,
+        List<Path> copyFiles,
+        Path schemaDir,
+        Path database,
+        String analyticsLog,
+        long timerPollMs,
+        String defaultLocale) {
+
+    static Config load(Map<String, String> env) {
+        Path root = findRoot();
+        String analytics = env.getOrDefault("ANALYTICS_LOG", "engines/java/data/analytics.ndjson");
+        return new Config(
+                Integer.parseInt(env.getOrDefault("PORT", "4003")),
+                list(root, env.getOrDefault("JOURNEY_DIRS", "journeys")),
+                list(root, env.getOrDefault("COPY_FILES", "copy/catalog.json")),
+                root.resolve(env.getOrDefault("SCHEMA_DIR", "schemas/components")),
+                root.resolve(env.getOrDefault("DATABASE", "engines/java/data/atlas.db")),
+                analytics.equals("-") ? "-" : root.resolve(analytics).toString(),
+                Long.parseLong(env.getOrDefault("TIMER_POLL_MS", "1000")),
+                env.getOrDefault("DEFAULT_LOCALE", "en"));
+    }
+
+    private static List<Path> list(Path root, String value) {
+        return Arrays.stream(value.split(":")).filter(s -> !s.isEmpty()).map(root::resolve).toList();
+    }
+
+    /** The repository root: ATLAS_ROOT if set, else the nearest parent of the working directory with a mise.toml. */
+    private static Path findRoot() {
+        String explicit = System.getenv("ATLAS_ROOT");
+        if (explicit != null) return Path.of(explicit).toAbsolutePath();
+        for (Path p = Path.of("").toAbsolutePath(); p != null; p = p.getParent()) {
+            if (Files.exists(p.resolve("mise.toml")) && Files.isDirectory(p.resolve("schemas"))) return p;
+        }
+        throw new IllegalStateException("cannot find the repository root; set ATLAS_ROOT");
+    }
+}

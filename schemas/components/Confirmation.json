@@ -1,0 +1,8 @@
+{
+  "component": "Confirmation",
+  "version": "1.0.0",
+  "props": {
+    "message": { "type": "text", "required": true },
+    "action": { "component": "Button" }
+  }
+}

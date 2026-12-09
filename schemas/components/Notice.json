@@ -1,0 +1,9 @@
+{
+  "component": "Notice",
+  "version": "1.3.0",
+  "props": {
+    "tone": { "type": "string", "enum": ["info", "success", "warning", "critical"], "required": true },
+    "message": { "type": "text", "required": true },
+    "action": { "component": "Button" }
+  }
+}

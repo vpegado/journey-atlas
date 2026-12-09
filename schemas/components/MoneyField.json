@@ -1,0 +1,11 @@
+{
+  "component": "MoneyField",
+  "version": "1.0.0",
+  "input": { "type": "number" },
+  "props": {
+    "bind": { "type": "string", "required": true },
+    "label": { "type": "text", "required": true },
+    "required": { "type": "boolean" },
+    "currency": { "type": "string", "required": true }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "id": "X-100",
+  "name": "Validation fixture",
+  "version": 1,
+  "tier": "golden",
+  "locales": [
+    "en",
+    "sv"
+  ],
+  "context": {},
+  "machine": {
+    "initial": "a",
+    "guards": {},
+    "states": {
+      "a": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "conformance.en-only"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "go"
+              }
+            }
+          }
+        },
+        "on": {
+          "go": {
+            "target": "b"
+          }
+        }
+      },
+      "b": {
+        "type": "final",
+        "outcome": "success"
+      }
+    }
+  },
+  "$expect": "copy key \"conformance.en-only\" has no \"sv\" text, required for golden journeys"
+}

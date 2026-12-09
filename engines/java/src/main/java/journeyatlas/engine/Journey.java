@@ -1,0 +1,32 @@
+package journeyatlas.engine;
+
+import java.util.List;
+import java.util.Map;
+
+/** A compiled, validated journey definition. */
+record Journey(
+        String id,
+        String name,
+        int version,
+        String tier,
+        List<Object> channels,
+        List<String> locales,
+        List<String> contextKeys,
+        String initial,
+        Map<String, State> states,
+        Map<String, Transition> anyEvents,
+        List<Timer> timers,
+        Map<String, Object> raw) {
+
+    record Transition(String target, String guard, String invoke, String onError) {}
+
+    record Timer(String event, long after, String target) {}
+
+    record State(
+            String name,
+            boolean fin,
+            String outcome,
+            Map<String, Object> view,
+            Map<String, Transition> on,
+            List<Schemas.Input> inputs) {}
+}

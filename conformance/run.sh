@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Starts one engine on a throwaway database and runs the conformance suite against it.
+# Usage: conformance/run.sh node|elixir|java
+set -euo pipefail
+
+engine="${1:?usage: conformance/run.sh node|elixir|java}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$work"' EXIT
+
+case "$engine" in
+  node)   port=4101; dir="$root/engines/node";   cmd=(node src/main.js);  validate=(node src/main.js --validate) ;;
+  elixir) port=4102; dir="$root/engines/elixir"; cmd=(mix run --no-halt); validate=(mix atlas.validate) ;;
+  java)   port=4103; dir="$root/engines/java";   cmd=(java -jar target/journey-atlas-engine.jar); validate=(java -jar target/journey-atlas-engine.jar --validate) ;;
+  *) echo "unknown engine: $engine" >&2; exit 2 ;;
+esac
+
+if [ "$engine" = java ]; then (cd "$dir" && mvn -q -DskipTests package); fi
+if [ "$engine" = elixir ]; then (cd "$dir" && mix deps.get >/dev/null && mix compile >/dev/null); fi
+
+# Validation: the real journeys pass, and every fixture in conformance/invalid fails with its expected message.
+export COPY_FILES="copy/catalog.json:conformance/copy.json"
+failures=0
+if ! out=$(cd "$dir" && JOURNEY_DIRS="journeys:conformance/journeys" "${validate[@]}" 2>&1); then
+  echo "✖ validation: the conformance journeys should be valid"; echo "$out" | sed 's/^/    /'; failures=$((failures + 1))
+fi
+for fixture in "$root"/conformance/invalid/*.json; do
+  name="$(basename "$fixture" .json)"
+  expect="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))["$expect"])' "$fixture")"
+  mkdir -p "$work/invalid/$name" && cp "$fixture" "$work/invalid/$name/"
+  if out=$(cd "$dir" && JOURNEY_DIRS="$work/invalid/$name" "${validate[@]}" 2>&1); then
+    echo "✖ validation: $name was accepted"; failures=$((failures + 1))
+  elif ! grep -qF -- "$expect" <<< "$out"; then
+    echo "✖ validation: $name failed without \"$expect\""; echo "$out" | sed 's/^/    /'; failures=$((failures + 1))
+  else
+    echo "✔ validation: $name"
+  fi
+done
+
+export PORT="$port"
+export JOURNEY_DIRS="journeys:conformance/journeys"
+export COPY_FILES="copy/catalog.json:conformance/copy.json"
+export DATABASE="$work/atlas.db"
+export ANALYTICS_LOG="$work/analytics.ndjson"
+export TIMER_POLL_MS=200
+
+start_engine() {
+  (cd "$dir" && exec "${cmd[@]}") >> "$work/engine.log" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 120); do
+    if curl -sf -H 'Accept: application/json' "http://localhost:$port/journeys" > /dev/null; then return; fi
+    if ! kill -0 "$pid" 2>/dev/null; then cat "$work/engine.log" >&2; echo "$engine engine exited during startup" >&2; exit 1; fi
+    sleep 0.5
+  done
+  echo "$engine engine did not answer within 60 s" >&2; exit 1
+}
+
+start_engine
+
+status=0
+[ "$failures" -eq 0 ] || status=1
+BASE_URL="http://localhost:$port" ANALYTICS_FILE="$ANALYTICS_LOG" \
+  node --test --test-concurrency=1 "$root/conformance/suite.test.mjs" || status=$?
+# Durable timers: an instance whose deadline passes while the engine is down expires after restart.
+self=$(curl -sf -X POST -H 'Accept: application/json' -H 'Content-Type: application/json' \
+  -d '{"count": 1}' "http://localhost:$port/journeys/J-900/instances" | node -pe 'JSON.parse(require("fs").readFileSync(0)).links.self.href')
+kill "$pid"; wait "$pid" 2>/dev/null || true
+sleep 2.5
+start_engine
+state=""
+for _ in $(seq 1 20); do
+  state=$(curl -sf -H 'Accept: application/json' "http://localhost:$port$self" | node -pe 'JSON.parse(require("fs").readFileSync(0)).state')
+  [ "$state" = expired ] && break
+  sleep 0.25
+done
+if [ "$state" = expired ]; then echo "✔ restart: a timer that fell due while stopped fires after restart"
+else echo "✖ restart: instance is \"$state\", expected \"expired\""; status=1; fi
+
+if [ "$status" -ne 0 ]; then echo "--- $engine engine log ---" >&2; tail -40 "$work/engine.log" >&2; fi
+exit "$status"

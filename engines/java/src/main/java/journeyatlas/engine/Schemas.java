@@ -1,0 +1,164 @@
+package journeyatlas.engine;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+
+/** Component schemas and validation of view trees against them. */
+final class Schemas {
+    record Input(String bind, String type, boolean required) {}
+
+    record Use(String name, String at) {}
+
+    /** What validation collects from a view: errors, copy keys, button actions and input fields. */
+    static final class Found {
+        final List<String> errors = new ArrayList<>();
+        final List<Use> copyKeys = new ArrayList<>();
+        final List<Use> actions = new ArrayList<>();
+        final List<Input> inputs = new ArrayList<>();
+    }
+
+    private final Map<String, Map<String, Object>> byName = new HashMap<>();
+
+    Schemas(Path dir) throws IOException {
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path file : files.filter(f -> f.toString().endsWith(".json")).sorted().toList()) {
+                Map<String, Object> schema = Json.obj(Json.parse(Files.readString(file)));
+                schema.put("major", Integer.parseInt(((String) schema.get("version")).split("\\.")[0]));
+                byName.put((String) schema.get("component"), schema);
+            }
+        }
+    }
+
+    static String nameOf(String ref) {
+        return ref.split("@", 2)[0];
+    }
+
+    static Integer majorOf(String ref) {
+        String[] parts = ref.split("@", 2);
+        return parts.length == 2 ? Integer.valueOf(parts[1]) : null;
+    }
+
+    Map<String, Object> get(String ref) {
+        return byName.get(nameOf(ref));
+    }
+
+    void validate(Object value, String path, Found found) {
+        if (!(value instanceof Map) || !(Json.obj(value).get("component") instanceof String ref)) {
+            found.errors.add(path + ": must be a component with a \"component\" name");
+            return;
+        }
+        Map<String, Object> node = Json.obj(value);
+        for (String key : node.keySet()) {
+            if (!Set.of("component", "props", "children").contains(key)) found.errors.add(path + ": unknown key \"" + key + "\"");
+        }
+        String name = nameOf(ref);
+        Map<String, Object> schema = byName.get(name);
+        if (schema == null) {
+            found.errors.add(path + ": unknown component \"" + name + "\"");
+            return;
+        }
+        Integer major = majorOf(ref);
+        if (major != null && !major.equals(schema.get("major"))) {
+            found.errors.add(path + ": " + name + "@" + major + " is not available; the schema is version " + schema.get("version"));
+        }
+        Object propsValue = node.getOrDefault("props", Map.of());
+        if (!(propsValue instanceof Map)) {
+            found.errors.add(path + ".props: must be an object");
+            return;
+        }
+        Map<String, Object> props = Json.obj(propsValue);
+        Map<String, Object> specs = Json.objOrEmpty(schema.get("props"));
+        specs.forEach((prop, spec) -> {
+            if (Boolean.TRUE.equals(Json.obj(spec).get("required")) && !props.containsKey(prop)) {
+                found.errors.add(path + ".props." + prop + ": required by " + name);
+            }
+        });
+        props.forEach((prop, propValue) -> {
+            String at = path + ".props." + prop;
+            if (!specs.containsKey(prop)) found.errors.add(at + ": " + name + " has no prop \"" + prop + "\"");
+            else validateProp(propValue, Json.obj(specs.get(prop)), at, found);
+        });
+        if (schema.get("input") instanceof Map<?, ?> input && props.get("bind") instanceof String bind) {
+            found.inputs.add(new Input(bind, (String) input.get("type"), Boolean.TRUE.equals(props.get("required"))));
+        }
+        Object childrenValue = node.getOrDefault("children", List.of());
+        if (!(childrenValue instanceof List<?> children)) {
+            found.errors.add(path + ".children: must be an array");
+            return;
+        }
+        if (!(schema.get("children") instanceof Map<?, ?> rulesMap)) {
+            if (!children.isEmpty()) found.errors.add(path + ".children: " + name + " takes no children");
+            return;
+        }
+        Map<String, Object> rules = Json.obj(rulesMap);
+        List<Object> allowed = rules.get("allowed") instanceof List<?> l ? Json.list(l) : List.of();
+        int min = rules.get("min") instanceof Number n ? n.intValue() : 0;
+        if (children.size() < min) found.errors.add(path + ".children: " + name + " needs at least " + min);
+        if (rules.get("max") instanceof Number max && children.size() > max.intValue()) {
+            found.errors.add(path + ".children: " + name + " takes at most " + max);
+        }
+        for (int i = 0; i < children.size(); i++) {
+            String at = path + ".children[" + i + "]";
+            Object child = children.get(i);
+            if (child instanceof Map<?, ?> m && m.get("component") instanceof String childRef
+                    && !allowed.contains(nameOf(childRef))) {
+                found.errors.add(at + ": " + name + " does not allow " + nameOf(childRef));
+            }
+            validate(child, at, found);
+        }
+    }
+
+    private void validateProp(Object value, Map<String, Object> spec, String at, Found found) {
+        if (spec.get("component") instanceof String expected) {
+            if (value instanceof Map<?, ?> m && m.get("component") instanceof String ref && !nameOf(ref).equals(expected)) {
+                found.errors.add(at + ": must be a " + expected);
+                return;
+            }
+            validate(value, at, found);
+            return;
+        }
+        String type = String.valueOf(spec.get("type"));
+        switch (type) {
+            case "text" -> {
+                if (!(value instanceof Map<?, ?> m) || !(m.get("key") instanceof String key)) {
+                    found.errors.add(at + ": must be a copy key, such as { \"key\": \"...\" }");
+                } else if (m.containsKey("args") && !(m.get("args") instanceof Map<?, ?> args
+                        && args.values().stream().allMatch(v -> v instanceof String))) {
+                    found.errors.add(at + ".args: must map argument names to context paths");
+                } else {
+                    found.copyKeys.add(new Use(key, at));
+                }
+            }
+            case "action" -> {
+                if (value instanceof String action) found.actions.add(new Use(action, at));
+                else found.errors.add(at + ": must be an action name");
+            }
+            case "string" -> {
+                if (!(value instanceof String s)) found.errors.add(at + ": must be a string");
+                else if (spec.get("enum") instanceof List<?> options && !options.contains(s)) {
+                    found.errors.add(at + ": must be one of " + String.join(", ", options.stream().map(String::valueOf).toList()));
+                }
+            }
+            case "boolean" -> {
+                if (!(value instanceof Boolean)) found.errors.add(at + ": must be a boolean");
+            }
+            case "number" -> {
+                if (!(value instanceof Number)) found.errors.add(at + ": must be a number");
+            }
+            case "array" -> {
+                if (!(value instanceof List<?> l)) found.errors.add(at + ": must be an array");
+                else if ("string".equals(spec.get("items")) && !l.stream().allMatch(v -> v instanceof String)) {
+                    found.errors.add(at + ": must be an array of strings");
+                }
+            }
+            default -> found.errors.add(at + ": schema uses unknown type \"" + type + "\"");
+        }
+    }
+}

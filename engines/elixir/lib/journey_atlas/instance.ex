@@ -2,7 +2,8 @@ defmodule JourneyAtlas.Instance do
   @moduledoc """
   One `gen_statem` process per active journey instance. The process state is the journey state,
   events are applied one at a time, and every transition is saved before the reply. A process
-  stops after a minute without events and is started again on demand from the database.
+  stops once its journey finishes, or after a minute without events; it is started again on
+  demand from the database.
   """
   @behaviour :gen_statem
   alias JourneyAtlas.{Engine, Store}
@@ -56,25 +57,24 @@ defmodule JourneyAtlas.Instance do
   @impl true
   def handle_event({:call, from}, {:fire, event, body, opts}, _state, instance) do
     case Engine.apply_event(instance, event, body, opts) do
-      {:ok, updated} ->
-        {:next_state, updated.state, updated, [{:reply, from, {:ok, updated}}, idle()]}
-
-      {:precondition_failed, current} ->
-        {:next_state, current.state, current, [{:reply, from, {:precondition_failed, current}}, idle()]}
-
-      {:error, problem} ->
-        {:keep_state_and_data, [{:reply, from, {:error, problem}}, idle()]}
+      {:ok, updated} -> reply(updated, from, {:ok, updated})
+      {:precondition_failed, current} -> reply(current, from, {:precondition_failed, current})
+      {:error, problem} -> reply(instance, from, {:error, problem})
     end
   end
 
   def handle_event({:call, from}, :timer, _state, instance) do
     case Engine.fire_timer(instance) do
-      {:ok, updated} -> {:next_state, updated.state, updated, [{:reply, from, :fired}, idle()]}
-      :noop -> {:keep_state_and_data, [{:reply, from, :noop}, idle()]}
+      {:ok, updated} -> reply(updated, from, :fired)
+      :noop -> reply(instance, from, :noop)
     end
   end
 
   def handle_event(:timeout, :idle, _state, _instance), do: {:stop, :normal}
+
+  # A finished journey takes no more events, so its process replies and stops.
+  defp reply(%{final: true}, from, answer), do: {:stop_and_reply, :normal, [{:reply, from, answer}]}
+  defp reply(instance, from, answer), do: {:next_state, instance.state, instance, [{:reply, from, answer}, idle()]}
 
   defp idle, do: {:timeout, @idle_ms, :idle}
 end

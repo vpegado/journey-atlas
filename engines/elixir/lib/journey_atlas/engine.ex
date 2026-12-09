@@ -142,7 +142,10 @@ defmodule JourneyAtlas.Engine do
   @doc "Fires an event through the instance's process. Returns {:ok, instance} or {:precondition_failed, instance}."
   def fire(journey_id, id, event, body, opts) do
     journey!(journey_id)
-    get!(journey_id, id)
+    current = get!(journey_id, id)
+
+    # A finished journey has no process; answer without starting one.
+    if current.final, do: raise(finished(current))
 
     case Instance.call(id, {:fire, event, body, opts}) do
       {:error, %Problem{} = p} -> raise p
@@ -159,7 +162,7 @@ defmodule JourneyAtlas.Engine do
 
     cond do
       instance.final ->
-        {:error, Problem.new(409, "journey-finished", "Journey finished", "The instance ended in \"#{instance.state}\"")}
+        {:error, finished(instance)}
 
       opts.if_match && not etag_matches?(opts.if_match, instance.etag) ->
         {:precondition_failed, instance}
@@ -252,6 +255,9 @@ defmodule JourneyAtlas.Engine do
           else: {:error, Problem.new(502, "invoke-failed", "Side effect failed", "#{tr.invoke}: #{reason}")}
     end
   end
+
+  defp finished(instance),
+    do: Problem.new(409, "journey-finished", "Journey finished", "The instance ended in \"#{instance.state}\"")
 
   @doc "Fires the instance's timer if it is due. Returns {:ok, instance} or :noop."
   def fire_timer(instance) do

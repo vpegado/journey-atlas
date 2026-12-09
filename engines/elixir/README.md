@@ -1,6 +1,6 @@
 # Elixir engine
 
-The Erlang/Elixir option from [Architecture](../../docs/design/Architecture.md#runtime-engine): our own interpreter, with one `gen_statem` process per active instance. The process state is the journey state, events reach it as calls and apply one at a time, and every transition is saved to SQLite before the reply. A process stops after a minute without events and is started again from the database on the next one.
+The Erlang/Elixir option from [Architecture](../../docs/design/Architecture.md#runtime-engine): our own interpreter, with one `gen_statem` process per active instance. The process state is the journey state, events reach it as calls and apply one at a time, and every transition is saved to SQLite before the reply. A process stops as soon as its journey finishes, or after a minute without events, and is started again from the database on the next one. Events to a finished journey are answered without starting a process.
 
 ```sh
 mix deps.get

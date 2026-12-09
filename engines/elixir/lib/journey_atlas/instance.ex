@@ -2,20 +2,36 @@ defmodule JourneyAtlas.Instance do
   @moduledoc """
   One `gen_statem` process per active journey instance. The process state is the journey state,
   events are applied one at a time, and every transition is saved before the reply. A process
-  stops once its journey finishes, or after a minute without events; it is started again on
-  demand from the database.
+  starts with its instance, stops once its journey finishes or after a minute without events, and
+  is started again on demand from the database.
+
+  The process also publishes its instance as the value of its entry in the instance registry,
+  each time before it replies, so reads of an active instance need neither the database nor the
+  process itself, and do not wait behind an event whose side effect is still running. The
+  registry removes the entry when the process stops, and reads then go to the database again.
   """
   @behaviour :gen_statem
   alias JourneyAtlas.{Engine, Store}
 
   @idle_ms 60_000
 
-  def child_spec(id),
-    do: %{id: {__MODULE__, id}, start: {__MODULE__, :start_link, [id]}, restart: :temporary}
+  def child_spec({id, _instance} = arg),
+    do: %{id: {__MODULE__, id}, start: {__MODULE__, :start_link, [arg]}, restart: :temporary}
 
-  def start_link(id), do: :gen_statem.start_link(via(id), __MODULE__, id, [])
+  def start_link({id, _instance} = arg), do: :gen_statem.start_link(via(id), __MODULE__, arg, [])
 
   defp via(id), do: {:via, Registry, {JourneyAtlas.InstanceRegistry, id}}
+
+  @doc "Starts the process of an instance that was just created, so it need not be read back."
+  def started(instance), do: start(instance.id, instance)
+
+  @doc "The instance as its running process last saved it, or nil when it has no process."
+  def lookup(id) do
+    case Registry.lookup(JourneyAtlas.InstanceRegistry, id) do
+      [{_pid, %{} = instance}] -> instance
+      _ -> nil
+    end
+  end
 
   @doc "Sends a request to the instance's process, starting it if needed."
   def call(id, request, attempts \\ 2) do
@@ -35,11 +51,15 @@ defmodule JourneyAtlas.Instance do
         {:ok, pid}
 
       [] ->
-        case DynamicSupervisor.start_child(JourneyAtlas.InstanceSupervisor, {__MODULE__, id}) do
-          {:ok, pid} -> {:ok, pid}
-          {:error, {:already_started, pid}} -> {:ok, pid}
-          {:error, reason} -> {:error, reason}
-        end
+        start(id, nil)
+    end
+  end
+
+  defp start(id, instance) do
+    case DynamicSupervisor.start_child(JourneyAtlas.InstanceSupervisor, {__MODULE__, {id, instance}}) do
+      {:ok, pid} -> {:ok, pid}
+      {:error, {:already_started, pid}} -> {:ok, pid}
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -47,10 +67,12 @@ defmodule JourneyAtlas.Instance do
   def callback_mode, do: :handle_event_function
 
   @impl true
-  def init(id) do
-    case Store.get(id) do
+  def init({id, instance}) do
+    case instance || Store.get(id) do
       nil -> {:stop, :not_found}
-      instance -> {:ok, instance.state, instance, [idle()]}
+      instance ->
+        publish(instance)
+        {:ok, instance.state, instance, [idle()]}
     end
   end
 
@@ -73,8 +95,15 @@ defmodule JourneyAtlas.Instance do
   def handle_event(:timeout, :idle, _state, _instance), do: {:stop, :normal}
 
   # A finished journey takes no more events, so its process replies and stops.
-  defp reply(%{final: true}, from, answer), do: {:stop_and_reply, :normal, [{:reply, from, answer}]}
-  defp reply(instance, from, answer), do: {:next_state, instance.state, instance, [{:reply, from, answer}, idle()]}
+  defp reply(instance, from, answer) do
+    publish(instance)
+
+    if instance.final,
+      do: {:stop_and_reply, :normal, [{:reply, from, answer}]},
+      else: {:next_state, instance.state, instance, [{:reply, from, answer}, idle()]}
+  end
+
+  defp publish(instance), do: Registry.update_value(JourneyAtlas.InstanceRegistry, instance.id, fn _ -> instance end)
 
   defp idle, do: {:timeout, @idle_ms, :idle}
 end

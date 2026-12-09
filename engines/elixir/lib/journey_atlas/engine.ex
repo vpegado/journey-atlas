@@ -122,11 +122,14 @@ defmodule JourneyAtlas.Engine do
     entry = %{event: "start", from: nil, to: instance.state, channel: channel, at: at}
     :ok = Store.insert(instance, entry)
     emit(journey, instance, entry)
+    # A journey that has just started is active; one that is already finished needs no process.
+    unless instance.final, do: {:ok, _} = Instance.started(instance)
     instance
   end
 
+  # From the instance's process when it has one, else from the database.
   def get!(journey_id, id) do
-    case Store.get(id) do
+    case Instance.lookup(id) || Store.get(id) do
       %{journey: ^journey_id} = instance -> instance
       _ -> raise Problem.new(404, "not-found", "Instance not found", "No instance \"#{id}\" of #{journey_id}")
     end

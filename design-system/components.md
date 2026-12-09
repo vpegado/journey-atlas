@@ -14,7 +14,7 @@ Every component a step specification can use. The schema is the contract: journe
 | [MoneyField](#moneyfield) | 1.0.0 | `<ds-money-field>` | An amount of money in a fixed currency. |
 | [Notice](#notice) | 1.3.0 | `<ds-notice>` | A message with a tone, inline or as a whole step, with an optional action. |
 | [ReviewAndConfirm](#reviewandconfirm) | 2.1.0 | `<ds-review-and-confirm>` | A step where the user checks a summary before committing, with a way back to edit. |
-| [SummaryItem](#summaryitem) | 1.0.0 | `<ds-summary-item>` | One label and value in a SummaryList. The value is read from the journey context and formatted for the user's locale. |
+| [SummaryItem](#summaryitem) | 1.1.0 | `<ds-summary-item>` | One label and value in a SummaryList. The value is read from the journey context and formatted for the user's locale. |
 | [SummaryList](#summarylist) | 2.0.0 | `<ds-summary-list>` | Label and value pairs, such as the details to check before sending. Each pair is a SummaryItem. |
 | [TextField](#textfield) | 2.3.0 | `<ds-text-field>` | A single line of text, such as a name or an email address. |
 
@@ -116,7 +116,7 @@ Children: [SummaryList](#summarylist), [Notice](#notice) (at least 1), in the el
 
 ## SummaryItem
 
-One label and value in a SummaryList. The value is read from the journey context and formatted for the user's locale. Version 1.0.0, `<ds-summary-item>` on the web.
+One label and value in a SummaryList. The value is read from the journey context and formatted for the user's locale. Version 1.1.0, `<ds-summary-item>` on the web.
 
 | Prop | Type | Required | Web | Notes |
 | --- | --- | --- | --- | --- |
@@ -124,6 +124,7 @@ One label and value in a SummaryList. The value is read from the journey context
 | `value` | string | Yes | Renderer: The value at this context path becomes the element's text, formatted by `format`. | Context path of the value, such as invoice.amount. |
 | `format` | `text` \| `number` \| `currency` \| `date` |  | Renderer: text, number, currency or date, formatted for the step's locale. | How to show the value. Defaults to text. |
 | `currency` | string |  | Renderer: The currency code the currency format uses. | ISO 4217 code, required by the currency format. |
+| `action` | [Button](#button) |  | `action` slot | A way to change this value, such as Change client. It leads to the step where the value is entered. |
 
 ## SummaryList
 

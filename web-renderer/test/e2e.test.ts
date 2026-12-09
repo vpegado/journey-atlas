@@ -104,12 +104,22 @@ test('J-014 from start to sent, in Swedish', async () => {
   const lines = [{ description: 'Design, november', amount: 12500 }];
   const confirm = await act(created.html, 'next', { 'invoice.lines': lines, 'invoice.amount': 12500, 'invoice.dueDate': '2026-12-31' }, lang);
   assert.ok(confirm.html.includes('data-state="confirm-details"'));
-  assert.ok(confirm.html.includes('<ds-summary-item label="Kund">Acme AB</ds-summary-item>'));
   assert.ok(confirm.html.includes('<ds-summary-item label="Belopp">12 500 kr</ds-summary-item>'));
   assert.ok(confirm.html.includes('<ds-summary-item label="Förfallodag">31 december 2026</ds-summary-item>'));
 
+  // Change client leads back to the first step, with the client as entered.
+  assert.ok(confirm.html.includes('<ds-summary-item label="Kund">Acme AB<ds-button slot="action" action="edit-client">Ändra kund</ds-button></ds-summary-item>'));
+  const client = await act(confirm.html, 'edit-client', {}, lang);
+  assert.ok(client.html.includes('data-state="add-client"'));
+  assert.ok(client.html.includes('value="billing@acme.example"'));
+  const changed = await act(client.html, 'save', { 'client.name': 'Acme AB', 'client.email': 'invoices@acme.example' }, lang);
+  assert.ok(changed.html.includes('data-state="create-invoice"'));
+  assert.ok(changed.html.includes('value="12500"'), 'the invoice is kept');
+  const back = await act(changed.html, 'next', {}, lang);
+  assert.ok(back.html.includes('data-state="confirm-details"'));
+
   // Going back to edit shows the values entered before.
-  const edit = await act(confirm.html, 'edit', {}, lang);
+  const edit = await act(back.html, 'edit', {}, lang);
   assert.ok(edit.html.includes('value="12500"'));
   assert.ok(edit.html.includes('value="2026-12-31"'));
   const again = await act(edit.html, 'next', {}, lang);

@@ -1,15 +1,34 @@
 {
   "component": "SummaryItem",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "One label and value in a SummaryList. The value is read from the journey context and formatted for the user's locale.",
   "props": {
-    "label": { "type": "text", "required": true },
-    "value": { "type": "string", "required": true, "description": "Context path of the value, such as invoice.amount." },
+    "label": {
+      "type": "text",
+      "required": true
+    },
+    "value": {
+      "type": "string",
+      "required": true,
+      "description": "Context path of the value, such as invoice.amount."
+    },
     "format": {
       "type": "string",
-      "enum": ["text", "number", "currency", "date"],
+      "enum": [
+        "text",
+        "number",
+        "currency",
+        "date"
+      ],
       "description": "How to show the value. Defaults to text."
     },
-    "currency": { "type": "string", "description": "ISO 4217 code, required by the currency format." }
+    "currency": {
+      "type": "string",
+      "description": "ISO 4217 code, required by the currency format."
+    },
+    "action": {
+      "component": "Button",
+      "description": "A way to change this value, such as Change client. It leads to the step where the value is entered."
+    }
   }
 }

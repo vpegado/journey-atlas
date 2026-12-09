@@ -87,6 +87,7 @@ export const WEB_MAPPING: Record<string, ComponentMapping> = {
       value: { renderer: 'The value at this context path becomes the element\'s text, formatted by `format`.' },
       format: { renderer: 'text, number, currency or date, formatted for the step\'s locale.' },
       currency: { renderer: 'The currency code the currency format uses.' },
+      action: { slot: 'action' },
     },
   },
   Notice: {

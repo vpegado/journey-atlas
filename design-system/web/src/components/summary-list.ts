@@ -4,7 +4,7 @@ import { baseStyles } from './base.ts';
 
 /**
  * SummaryList: label and value pairs, such as the details of an invoice. Its items are
- * `ds-summary-item` elements; the renderer builds them from the step's `bind` and `items`.
+ * `ds-summary-item` elements, one per SummaryItem in the step.
  */
 export class DsSummaryList extends LitElement {
   static override styles = [
@@ -33,7 +33,10 @@ export class DsSummaryList extends LitElement {
   }
 }
 
-/** One label and value in a SummaryList. The value is the element's content. */
+/**
+ * One label and value in a SummaryList. The value is the element's content; a button in the
+ * `action` slot offers a way to change it.
+ */
 export class DsSummaryItem extends LitElement {
   static override properties = {
     label: { type: String },
@@ -44,9 +47,13 @@ export class DsSummaryItem extends LitElement {
     css`
       :host {
         display: grid;
-        grid-template-columns: minmax(8rem, 1fr) 2fr;
+        grid-template-columns: minmax(8rem, 1fr) 2fr auto;
         gap: var(--ds-space-3, 0.75rem);
+        align-items: baseline;
         padding: var(--ds-space-3, 0.75rem) 0;
+      }
+      .action {
+        justify-self: end;
       }
       .label {
         color: var(--ds-color-text-muted, #525a68);
@@ -59,6 +66,10 @@ export class DsSummaryItem extends LitElement {
         :host {
           grid-template-columns: 1fr;
           gap: 0;
+        }
+        .action {
+          justify-self: start;
+          margin-top: var(--ds-space-2, 0.5rem);
         }
       }
     `,
@@ -77,6 +88,6 @@ export class DsSummaryItem extends LitElement {
   }
 
   override render(): TemplateResult {
-    return html`<span class="label">${this.label}</span><span class="value"><slot></slot></span>`;
+    return html`<span class="label">${this.label}</span><span class="value"><slot></slot></span><span class="action"><slot name="action"></slot></span>`;
   }
 }

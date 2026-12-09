@@ -8,12 +8,12 @@ Journey Atlas is a framework for journey portfolio management: it treats the pro
 
 Journeys are channel agnostic. Each journey is a state machine whose steps are composed from the design system's components, with copy referenced by key for localization. At runtime, journeys are served as JSON hypermedia inspired by HATEOAS, and each channel renders the same steps from the same design system, which keeps journeys coherent with each other and across channels.
 
-This document is a draft for review, in four tabs:
+This document is a draft for review, in four parts:
 
-- **Overview** (this tab): the problem, goals, version one scope, the comparison with feature-driven development, risks and open questions.
-- Operating model: concepts, the journey record, governance, organisation, rituals, measurement, inclusion, adoption and rollout.
-- Architecture: the state machine, design system and schemas, authoring, copy, hypermedia runtime, runtime engine and channel renderers.
-- Reference: a fully annotated example journey, alternatives considered and all sources.
+- **Overview** (this part): the problem, goals, version one scope, the comparison with feature-driven development, risks and open questions.
+- [Operating model](Operating%20model.md): concepts, the journey record, governance, organisation, rituals, measurement, inclusion, adoption and rollout.
+- [Architecture](Architecture.md): the state machine, design system and schemas, authoring, copy, hypermedia runtime, runtime engine and channel renderers.
+- [Reference](Reference.md): a fully annotated example journey, alternatives considered and all sources.
 
 ## Problem
 

@@ -243,7 +243,7 @@ defmodule JourneyAtlas.Engine do
   defp run_invoke(%{invoke: nil} = tr, ctx), do: {:ok, tr.target, ctx}
 
   defp run_invoke(tr, ctx) do
-    case Handlers.services()[tr.invoke].(ctx) do
+    case call_service(Handlers.services()[tr.invoke], ctx, runtime().config.invoke_timeout_ms) do
       {:ok, result} when is_map(result) ->
         {:ok, tr.target, Util.deep_merge(ctx, result)}
 
@@ -254,6 +254,16 @@ defmodule JourneyAtlas.Engine do
         if tr.on_error,
           do: {:ok, tr.on_error, ctx},
           else: {:error, Problem.new(502, "invoke-failed", "Side effect failed", "#{tr.invoke}: #{reason}")}
+    end
+  end
+
+  # Runs a side effect in its own process, which is killed if it has not answered within ms.
+  defp call_service(service, ctx, ms) do
+    task = Task.async(fn -> service.(ctx) end)
+
+    case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      nil -> {:error, "did not answer within #{ms} ms"}
     end
   end
 

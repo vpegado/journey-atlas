@@ -17,6 +17,6 @@ The runner does three things against a throwaway database on the local Postgres,
 To run the API tests against an engine you started yourself, load the conformance journeys and copy:
 
 ```sh
-JOURNEY_DIRS=journeys:conformance/journeys COPY_FILES=copy/catalog.json:conformance/copy.json TIMER_POLL_MS=200 <start the engine>
+JOURNEY_DIRS=journeys:conformance/journeys COPY_FILES=copy/catalog.json:conformance/copy.json TIMER_POLL_MS=200 INVOKE_TIMEOUT_MS=300 <start the engine>
 BASE_URL=http://localhost:4001 node --test --test-concurrency=1 conformance/suite.test.mjs
 ```

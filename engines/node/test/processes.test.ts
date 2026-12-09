@@ -31,10 +31,10 @@ async function twoProcesses() {
   let sends = 0;
   const services = {
     ...registry.services,
-    'invoices.send': async (ctx: JsonObject) => {
+    'invoices.send': async (ctx: JsonObject, signal: AbortSignal) => {
       sends++;
       await new Promise((r) => setTimeout(r, 50));
-      return registry.services['invoices.send']!(ctx);
+      return registry.services['invoices.send']!(ctx, signal);
     },
   };
   const engines = stores.map(

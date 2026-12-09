@@ -17,6 +17,7 @@ record Config(
         String databaseUrl,
         String analyticsLog,
         long timerPollMs,
+        long invokeTimeoutMs,
         String defaultLocale,
         List<Path> coverageFiles) {
 
@@ -33,6 +34,7 @@ record Config(
                         + URLEncoder.encode(root.resolve("engines/.postgres").toString(), StandardCharsets.UTF_8)),
                 analytics.equals("-") ? "-" : root.resolve(analytics).toString(),
                 Long.parseLong(env.getOrDefault("TIMER_POLL_MS", "1000")),
+                Long.parseLong(env.getOrDefault("INVOKE_TIMEOUT_MS", "10000")),
                 env.getOrDefault("DEFAULT_LOCALE", "en"),
                 list(root, env.getOrDefault("COVERAGE_FILES", "conformance/coverage.ndjson")));
     }

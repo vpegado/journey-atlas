@@ -27,6 +27,7 @@ All three read the same environment variables. Paths are relative to the reposit
 | `DATABASE_URL` | `postgres://atlas@localhost/atlas_<engine>?host=<repository>/engines/.postgres` | Postgres database. The engine creates its tables. As in libpq, a `host` parameter that starts with `/` is the folder of a Unix socket file, which replaces the host: cheaper than TCP on the same machine. `postgres://atlas@localhost:5432/atlas_<engine>` connects over TCP |
 | `ANALYTICS_LOG` | `engines/<engine>/data/analytics.ndjson` | Analytics events, one JSON object per line; `-` for stdout |
 | `TIMER_POLL_MS` | `1000` | How often the timer sweeper looks for due deadlines |
+| `INVOKE_TIMEOUT_MS` | `10000` | How long a side effect may run. One that has not answered by then has failed |
 | `DEFAULT_LOCALE` | `en` | Product default locale, used when no requested language is supported |
 | `COVERAGE_FILES` | `conformance/coverage.ndjson` | Colon-separated analytics logs from test runs, for the health dashboard's coverage. Missing files are skipped |
 
@@ -75,7 +76,7 @@ Applying event `e` to an instance in state `s`:
 3. If `e` is not in `s.on` or a non-timer `anyState` entry: `409 event-not-allowed`. Timers cannot be fired by clients.
 4. The request body is a JSON object of bind path to value, such as `{"client.name": "Acme AB"}`. Each key must be the `bind` of an input component in the current view, and each value must match that component's input type (`string`, `number`, `date` as `YYYY-MM-DD`, `array`). A field with `required: true` must be non-empty. Otherwise `422 invalid-input` with `errors`. Valid values are written into a copy of the context.
 5. The guard is evaluated on that copy. If it fails: `422 guard-failed`, and nothing is saved.
-6. If the transition names `invoke`, the side effect runs with the copy. On success its result is merged into the context and the instance moves to `target`. On failure it moves to `onError`, or, without one, the engine answers `502 invoke-failed` and saves nothing.
+6. If the transition names `invoke`, the side effect runs with the copy. On success its result is merged into the context and the instance moves to `target`. On failure it moves to `onError`, or, without one, the engine answers `502 invoke-failed` and saves nothing. A side effect that has not answered within `INVOKE_TIMEOUT_MS` has failed: the engine stops waiting for it and tries to cancel it, but a request it already sent may still take effect.
 7. If the new state is a decision state, its `always` entries pick the state the instance rests in, as above.
 8. The new state, context and version are saved, one history entry and one analytics event are written, and the timeout deadline is reset (or cleared in a final state).
 
@@ -196,10 +197,10 @@ J-015 identifies the user against a simulated BankID service that follows the sh
 
 `bankid.collect` follows `bankid.scenario`, which only the initial context can set. It defaults to `complete`:
 
-| Poll | `complete` | `userCancel`, `expiredTransaction`, `startFailed`, `certificateErr` | `error` |
-| --- | --- | --- | --- |
-| 1 | `pending`, hint `outstandingTransaction` | the same | the same |
-| 2 | `pending`, hint `userSign` | `failed`, with the scenario as the hint | fails, as when the service cannot be reached |
+| Poll | `complete` | `userCancel`, `expiredTransaction`, `startFailed`, `certificateErr` | `error` | `slow` |
+| --- | --- | --- | --- | --- |
+| 1 | `pending`, hint `outstandingTransaction` | the same | the same | the same |
+| 2 | `pending`, hint `userSign` | `failed`, with the scenario as the hint | fails, as when the service cannot be reached | as `complete`, after 60 seconds, so it times out |
 | 3 | `complete`, hint `null`, and `identity` | | |
 
 The completed order returns `"identity": { "personalNumber": "190001010000", "name": "Test Testsson", "givenName": "Test", "surname": "Testsson" }`.

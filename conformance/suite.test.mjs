@@ -385,6 +385,19 @@ test('a BankID service error routes to failed with an unknown error', async () =
   assert.equal(failed.body.view.props.message, 'Unknown error. Please try again.');
 });
 
+test('a BankID service that does not answer in time routes to failed', async () => {
+  const w = await toWaiting('this-device', 'slow');
+  const p1 = await fire(w.body, 'collect');
+  expectState(p1, 200, 'waiting-app');
+  const started = Date.now();
+  const failed = await fire(p1.body, 'collect');
+  expectState(failed, 200, 'failed');
+  assert.ok(Date.now() - started < 5000, 'the engine waited for the service instead of timing out');
+  assert.equal(failed.body.view.props.message, 'Unknown error. Please try again.');
+  // The instance is free again: the call that timed out holds nothing.
+  expectState(await fire(failed.body, 'retry'), 200, 'choose-device');
+});
+
 test('cancelling a BankID order goes back to the device choice', async () => {
   const w = await toWaiting('other-device');
   const cancelled = await fire(w.body, 'cancel');

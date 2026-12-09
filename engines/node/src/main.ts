@@ -101,7 +101,7 @@ function primary(workers: number, ready: string): void {
 function serve(config: Config, loaded: Pick<ReturnType<typeof loadJourneys>, 'schemas' | 'copy' | 'journeys'>, sweep: boolean, ready?: string): void {
   const { schemas, copy, journeys } = loaded;
   const store = new Store(config.databaseUrl);
-  const engine = new Engine({ journeys, store, schemas, copy, registry, analytics: analyticsSink(config.analyticsLog) });
+  const engine = new Engine({ journeys, store, schemas, copy, registry, analytics: analyticsSink(config.analyticsLog), invokeTimeoutMs: config.invokeTimeoutMs });
 
   let sweeping = false;
   const sweeper = sweep

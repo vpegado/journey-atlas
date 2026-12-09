@@ -12,6 +12,7 @@ export interface Config {
   databaseUrl: string;
   analyticsLog: string;
   timerPollMs: number;
+  invokeTimeoutMs: number;
   defaultLocale: string;
   coverageFiles: string[];
   /** Node only: how many processes serve requests. */
@@ -31,6 +32,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     databaseUrl: env.DATABASE_URL ?? `postgres://atlas@localhost/atlas_node?host=${encodeURIComponent(resolve(ROOT, 'engines/.postgres'))}`,
     analyticsLog: env.ANALYTICS_LOG === '-' ? '-' : fromRoot(env.ANALYTICS_LOG ?? 'engines/node/data/analytics.ndjson'),
     timerPollMs: Number(env.TIMER_POLL_MS ?? 1000),
+    invokeTimeoutMs: Number(env.INVOKE_TIMEOUT_MS ?? 10_000),
     defaultLocale: env.DEFAULT_LOCALE ?? 'en',
     coverageFiles: list(env.COVERAGE_FILES ?? 'conformance/coverage.ndjson'),
     workers: Math.max(1, Number(env.WORKERS ?? availableParallelism())),

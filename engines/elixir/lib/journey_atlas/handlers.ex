@@ -63,6 +63,8 @@ defmodule JourneyAtlas.Handlers do
 
   # The simulated BankID service. See "Guards and side effects for J-015" in engines/README.md.
   @bankid_key "journey-atlas-bankid-simulator"
+  # The "slow" scenario's second poll takes this long, which is longer than any timeout the tests set.
+  @bankid_slow_ms 60_000
   @bankid_failures ~w(userCancel expiredTransaction startFailed certificateErr)
 
   defp hmac(key, text), do: :crypto.mac(:hmac, :sha256, key, text) |> Base.encode16(case: :lower)
@@ -85,6 +87,10 @@ defmodule JourneyAtlas.Handlers do
 
       scenario == "error" ->
         {:error, "the BankID service did not answer"}
+
+      scenario == "slow" ->
+        Process.sleep(@bankid_slow_ms)
+        bankid_collect(put_in(ctx, ["bankid", "scenario"], "complete"))
 
       scenario in @bankid_failures ->
         {:ok, %{"bankid" => %{"polls" => polls, "status" => "failed", "hintCode" => scenario, "qr" => nil}}}

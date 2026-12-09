@@ -71,6 +71,8 @@ export interface EngineDeps {
   registry: Registry;
   analytics: (event: AnalyticsEvent) => void;
   clock?: () => number;
+  /** How long a side effect may run before it counts as failed. */
+  invokeTimeoutMs?: number;
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -102,10 +104,11 @@ export class Engine {
   private readonly registry: Registry;
   private readonly analytics: (event: AnalyticsEvent) => void;
   private readonly clock: () => number;
+  private readonly invokeTimeoutMs: number;
   private readonly pinned = new Map<string, Journey>(); // "id@version" -> journey, for instances on older versions
   private readonly locks = new Map<string, Promise<unknown>>(); // instance id -> tail of its queue
 
-  constructor({ journeys, store, schemas, copy, registry, analytics, clock = () => Date.now() }: EngineDeps) {
+  constructor({ journeys, store, schemas, copy, registry, analytics, clock = () => Date.now(), invokeTimeoutMs = 10_000 }: EngineDeps) {
     this.journeys = journeys;
     this.store = store;
     this.schemas = schemas;
@@ -113,6 +116,7 @@ export class Engine {
     this.registry = registry;
     this.analytics = analytics;
     this.clock = clock;
+    this.invokeTimeoutMs = invokeTimeoutMs;
   }
 
   journey(id: string): Journey {
@@ -266,7 +270,7 @@ export class Engine {
     let firedEvent = event;
     if (tr.invoke) {
       try {
-        const result = await this.registry.services[tr.invoke]!(structuredClone(candidate));
+        const result = await this.invoke(tr.invoke, structuredClone(candidate));
         if (result !== undefined) context = deepMerge(candidate, result) as JsonObject;
       } catch (e) {
         if (!tr.onError) throw new Problem(502, 'invoke-failed', 'Side effect failed', `${tr.invoke}: ${(e as Error).message}`);
@@ -275,6 +279,18 @@ export class Engine {
     }
     const [next] = transition(journey.machine, snapshot, { type: firedEvent });
     return this.commit(journey, instance, event, this.decide(journey, next.value as string, context), context, opts.channel, save);
+  }
+
+  // Runs a side effect, which fails if it has not answered within invokeTimeoutMs. Its signal
+  // aborts then, so a service that passes it on stops waiting too.
+  private invoke(name: string, context: JsonObject): Promise<JsonObject | undefined> {
+    const ms = this.invokeTimeoutMs;
+    const signal = AbortSignal.timeout(ms);
+    const timedOut = new Promise<never>((_, reject) =>
+      signal.addEventListener('abort', () => reject(new Error(`did not answer within ${ms} ms`)), { once: true }),
+    );
+    timedOut.catch(() => {}); // the service may answer first, leaving this rejection unobserved
+    return Promise.race([this.registry.services[name]!(context, signal), timedOut]);
   }
 
   // From a decision state, follows "always" to the state the instance rests in. Validation rules out loops.

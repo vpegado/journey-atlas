@@ -27,6 +27,8 @@ export const guards: Record<string, Guard> = {
 
 // The simulated BankID service. See "Guards and side effects for J-015" in engines/README.md.
 const BANKID_KEY = 'journey-atlas-bankid-simulator';
+// The "slow" scenario's second poll takes this long, which is longer than any timeout the tests set.
+const BANKID_SLOW_MS = 60_000;
 const BANKID_FAILURES = ['userCancel', 'expiredTransaction', 'startFailed', 'certificateErr'];
 const hmac = (key: string, text: string) => createHmac('sha256', key).update(text).digest('hex');
 
@@ -35,7 +37,15 @@ function bankidQr(orderRef: string, qrStartToken: string, polls: number): string
   return `bankid.${qrStartToken}.${time}.${hmac(hmac(BANKID_KEY, orderRef), time)}`;
 }
 
-function bankidCollect(ctx: JsonObject): JsonObject {
+// Resolves after ms, or rejects when the signal aborts first.
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+  });
+}
+
+async function bankidCollect(ctx: JsonObject, signal: AbortSignal): Promise<JsonObject> {
   const orderRef = String(getPath(ctx, 'bankid.orderRef') ?? '');
   const qrStartToken = String(getPath(ctx, 'bankid.qrStartToken') ?? '');
   const polls = Number(getPath(ctx, 'bankid.polls') ?? 0) + 1;
@@ -43,6 +53,7 @@ function bankidCollect(ctx: JsonObject): JsonObject {
   const qr = bankidQr(orderRef, qrStartToken, polls);
   if (polls === 1) return { bankid: { polls, status: 'pending', hintCode: 'outstandingTransaction', qr } };
   if (scenario === 'error') throw new ServiceError('the BankID service did not answer');
+  if (scenario === 'slow') await sleep(BANKID_SLOW_MS, signal);
   if (BANKID_FAILURES.includes(scenario)) return { bankid: { polls, status: 'failed', hintCode: scenario, qr: null } };
   if (polls === 2) return { bankid: { polls, status: 'pending', hintCode: 'userSign', qr } };
   return {
@@ -68,6 +79,6 @@ export const services: Record<string, Service> = {
       identity: null,
     };
   },
-  'bankid.collect': async (ctx: JsonObject) => bankidCollect(ctx),
+  'bankid.collect': bankidCollect,
   'bankid.cancel': async () => ({ bankid: { status: 'cancelled', hintCode: null, qr: null } }),
 };

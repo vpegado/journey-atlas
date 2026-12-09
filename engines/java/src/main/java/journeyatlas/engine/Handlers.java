@@ -59,6 +59,8 @@ final class Handlers {
 
     // The simulated BankID service. See "Guards and side effects for J-015" in engines/README.md.
     private static final String BANKID_KEY = "journey-atlas-bankid-simulator";
+    // The "slow" scenario's second poll takes this long, which is longer than any timeout the tests set.
+    private static final long BANKID_SLOW_MS = 60_000;
     private static final List<String> BANKID_FAILURES = List.of("userCancel", "expiredTransaction", "startFailed", "certificateErr");
 
     private static String hmac(String key, String text) {
@@ -86,6 +88,14 @@ final class Handlers {
             return map("bankid", map("polls", polls, "status", "pending", "hintCode", "outstandingTransaction", "qr", qr));
         }
         if (scenario.equals("error")) throw new ServiceException("the BankID service did not answer");
+        if (scenario.equals("slow")) {
+            try {
+                Thread.sleep(BANKID_SLOW_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ServiceException("interrupted");
+            }
+        }
         if (BANKID_FAILURES.contains(scenario)) {
             return map("bankid", map("polls", polls, "status", "failed", "hintCode", scenario, "qr", null));
         }

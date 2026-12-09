@@ -96,7 +96,8 @@ export interface AnalyticsEvent extends HistoryEntry {
 }
 
 export type Guard = (context: JsonObject) => boolean;
-export type Service = (context: JsonObject) => Promise<JsonObject | undefined>;
+/** The signal aborts when the engine stops waiting, after INVOKE_TIMEOUT_MS: pass it to fetch and the like. */
+export type Service = (context: JsonObject, signal: AbortSignal) => Promise<JsonObject | undefined>;
 
 export interface Registry {
   guards: Record<string, Guard>;

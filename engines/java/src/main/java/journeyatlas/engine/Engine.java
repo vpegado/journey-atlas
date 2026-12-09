@@ -15,6 +15,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
 /**
@@ -35,6 +41,7 @@ final class Engine {
     private final Copy copy;
     private final Map<String, Journey> pinned = new ConcurrentHashMap<>();
     private final Object[] stripes = new Object[64];
+    private static final ExecutorService SERVICE_THREADS = Executors.newVirtualThreadPerTaskExecutor();
 
     Engine(Map<String, Journey> journeys, Store store, Schemas schemas, Copy copy, Config config) {
         this.journeys = journeys;
@@ -162,7 +169,7 @@ final class Engine {
             String target = tr.target();
             if (tr.invoke() != null) {
                 try {
-                    Map<String, Object> result = Handlers.SERVICES.get(tr.invoke()).apply(Json.obj(Json.deepCopy(candidate)));
+                    Map<String, Object> result = invoke(tr.invoke(), Json.obj(Json.deepCopy(candidate)));
                     if (result != null) context = Json.obj(Json.deepCopy(Json.deepMerge(candidate, result)));
                 } catch (Handlers.ServiceException e) {
                     if (tr.onError() == null) {
@@ -172,6 +179,27 @@ final class Engine {
                 }
             }
             return commit(journey, instance, event, decide(journey, target, context), context, channel);
+        }
+    }
+
+    /**
+     * Runs a side effect on a virtual thread. If it has not answered within invokeTimeoutMs it counts
+     * as failed, and its thread is interrupted.
+     */
+    private Map<String, Object> invoke(String name, Map<String, Object> context) {
+        Future<Map<String, Object>> call = SERVICE_THREADS.submit(() -> Handlers.SERVICES.get(name).apply(context));
+        try {
+            return call.get(config.invokeTimeoutMs(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            call.cancel(true);
+            throw new Handlers.ServiceException("did not answer within " + config.invokeTimeoutMs() + " ms");
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException r) throw r;
+            throw new IllegalStateException(e.getCause());
+        } catch (InterruptedException e) {
+            call.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
         }
     }
 

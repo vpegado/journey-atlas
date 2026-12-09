@@ -56,6 +56,7 @@ socket_dir="$(node -p 'encodeURIComponent(process.argv[1])' "$root/engines/.post
 export DATABASE_URL="postgres://atlas@localhost:${PGPORT:-5432}/$db?host=$socket_dir"
 export ANALYTICS_LOG="$work/analytics.ndjson"
 export TIMER_POLL_MS=200
+export INVOKE_TIMEOUT_MS=300
 export COVERAGE_FILES="conformance/coverage-fixture.ndjson"
 
 start_engine() {

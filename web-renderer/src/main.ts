@@ -12,6 +12,7 @@ export const ASSETS: Record<string, string> = {
   'ds.js': here('../../design-system/web/dist/ds.js'),
   'ds.js.map': here('../../design-system/web/dist/ds.js.map'),
   'htmx.min.js': here('../node_modules/htmx.org/dist/htmx.min.js'),
+  'idiomorph-ext.min.js': here('../node_modules/idiomorph/dist/idiomorph-ext.min.js'),
   'journey.js': here('../public/journey.js'),
   'renderer.css': here('../public/renderer.css'),
 };

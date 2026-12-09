@@ -22,7 +22,9 @@ defmodule JourneyAtlas.Handlers do
         amount = Util.get_path(ctx, "invoice.amount")
         due = Util.get_path(ctx, "invoice.dueDate")
         is_number(amount) and amount > 0 and is_binary(due) and due != ""
-      end
+      end,
+      "bankidComplete" => fn ctx -> Util.get_path(ctx, "bankid.status") == "complete" end,
+      "bankidFailed" => fn ctx -> Util.get_path(ctx, "bankid.status") == "failed" end
     }
   end
 
@@ -36,7 +38,79 @@ defmodule JourneyAtlas.Handlers do
         if String.ends_with?(email, "@fail.example"),
           do: {:error, "invoicing service rejected the invoice"},
           else: {:ok, %{"invoice" => %{"status" => "sent"}}}
-      end
+      end,
+      "bankid.auth" => fn _ctx ->
+        order_ref = uuid()
+        qr_start_token = uuid()
+
+        {:ok,
+         %{
+           "bankid" => %{
+             "orderRef" => order_ref,
+             "qrStartToken" => qr_start_token,
+             "polls" => 0,
+             "status" => "pending",
+             "hintCode" => "outstandingTransaction",
+             "qr" => bankid_qr(order_ref, qr_start_token, 0)
+           },
+           "identity" => nil
+         }}
+      end,
+      "bankid.collect" => &bankid_collect/1,
+      "bankid.cancel" => fn _ctx -> {:ok, %{"bankid" => %{"status" => "cancelled", "hintCode" => nil, "qr" => nil}}} end
     }
+  end
+
+  # The simulated BankID service. See "Guards and side effects for J-015" in engines/README.md.
+  @bankid_key "journey-atlas-bankid-simulator"
+  @bankid_failures ~w(userCancel expiredTransaction startFailed certificateErr)
+
+  defp hmac(key, text), do: :crypto.mac(:hmac, :sha256, key, text) |> Base.encode16(case: :lower)
+
+  defp bankid_qr(order_ref, qr_start_token, polls) do
+    time = Integer.to_string(polls * 2)
+    "bankid.#{qr_start_token}.#{time}.#{hmac(hmac(@bankid_key, order_ref), time)}"
+  end
+
+  defp bankid_collect(ctx) do
+    order_ref = to_string(Util.get_path(ctx, "bankid.orderRef") || "")
+    qr_start_token = to_string(Util.get_path(ctx, "bankid.qrStartToken") || "")
+    polls = (Util.get_path(ctx, "bankid.polls") || 0) + 1
+    scenario = Util.get_path(ctx, "bankid.scenario") || "complete"
+    qr = bankid_qr(order_ref, qr_start_token, polls)
+
+    cond do
+      polls == 1 ->
+        {:ok, %{"bankid" => %{"polls" => polls, "status" => "pending", "hintCode" => "outstandingTransaction", "qr" => qr}}}
+
+      scenario == "error" ->
+        {:error, "the BankID service did not answer"}
+
+      scenario in @bankid_failures ->
+        {:ok, %{"bankid" => %{"polls" => polls, "status" => "failed", "hintCode" => scenario, "qr" => nil}}}
+
+      polls == 2 ->
+        {:ok, %{"bankid" => %{"polls" => polls, "status" => "pending", "hintCode" => "userSign", "qr" => qr}}}
+
+      true ->
+        {:ok,
+         %{
+           "bankid" => %{"polls" => polls, "status" => "complete", "hintCode" => nil, "qr" => nil},
+           "identity" => %{
+             "personalNumber" => "190001010000",
+             "name" => "Test Testsson",
+             "givenName" => "Test",
+             "surname" => "Testsson"
+           }
+         }}
+    end
+  end
+
+  # A random version 4 UUID.
+  defp uuid do
+    <<a::48, _::4, b::12, _::2, c::62>> = :crypto.strong_rand_bytes(16)
+    <<a::48, 4::4, b::12, 2::2, c::62>>
+    |> Base.encode16(case: :lower)
+    |> then(fn h -> Enum.join([binary_part(h, 0, 8), binary_part(h, 8, 4), binary_part(h, 12, 4), binary_part(h, 16, 4), binary_part(h, 20, 12)], "-") end)
   end
 end

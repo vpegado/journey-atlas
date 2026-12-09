@@ -50,7 +50,7 @@ export function stepSection(rep: Representation, opts: StepOptions): string {
     : `<ds-notice tone="info" data-step>${escapeHtml(message('ended', opts.locale))}</ds-notice>`;
   return `<section id="journey" lang="${attr(opts.locale)}" data-journey="${attr(rep.journey)}" data-state="${attr(rep.state)}"${
     rep.outcome ? ` data-outcome="${attr(rep.outcome)}"` : ''
-  } data-title="${attr(viewTitle(rep.view) ?? rep.journey)}" data-actions="${attr(JSON.stringify(actions))}" hx-ext="ds-journey" hx-post="${attr(rep.links.self?.href ?? '')}" hx-trigger="ds-action" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-headers="${attr(
+  } data-title="${attr(viewTitle(rep.view) ?? rep.journey)}" data-actions="${attr(JSON.stringify(actions))}" hx-ext="ds-journey, morph" hx-post="${attr(rep.links.self?.href ?? '')}" hx-trigger="ds-action" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-headers="${attr(
     JSON.stringify({ 'If-Match': opts.etag }),
   )}">${notice}${body}</section>`;
 }
@@ -67,6 +67,7 @@ export function page(title: string, locale: string, body: string): string {
 <link rel="stylesheet" href="/assets/renderer.css">
 <script type="module" src="/assets/ds.js"></script>
 <script src="/assets/htmx.min.js"></script>
+<script src="/assets/idiomorph-ext.min.js"></script>
 <script src="/assets/journey.js"></script>
 </head>
 <body>

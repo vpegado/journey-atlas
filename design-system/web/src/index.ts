@@ -6,9 +6,11 @@ import { DsForm } from './components/form.ts';
 import { DsLineItems } from './components/line-items.ts';
 import { DsMoneyField } from './components/money-field.ts';
 import { DsNotice } from './components/notice.ts';
+import { DsQrCode } from './components/qr-code.ts';
 import { DsReviewAndConfirm } from './components/review-and-confirm.ts';
 import { DsSummaryItem, DsSummaryList } from './components/summary-list.ts';
 import { DsTextField } from './components/text-field.ts';
+import { DsWaiting } from './components/waiting.ts';
 
 export const ELEMENTS: Record<string, CustomElementConstructor> = {
   'ds-button': DsButton,
@@ -18,10 +20,12 @@ export const ELEMENTS: Record<string, CustomElementConstructor> = {
   'ds-line-items': DsLineItems,
   'ds-money-field': DsMoneyField,
   'ds-notice': DsNotice,
+  'ds-qr-code': DsQrCode,
   'ds-review-and-confirm': DsReviewAndConfirm,
   'ds-summary-item': DsSummaryItem,
   'ds-summary-list': DsSummaryList,
   'ds-text-field': DsTextField,
+  'ds-waiting': DsWaiting,
 };
 
 for (const [tag, ctor] of Object.entries(ELEMENTS)) {
@@ -37,10 +41,12 @@ declare global {
     'ds-line-items': DsLineItems;
     'ds-money-field': DsMoneyField;
     'ds-notice': DsNotice;
+    'ds-qr-code': DsQrCode;
     'ds-review-and-confirm': DsReviewAndConfirm;
     'ds-summary-item': DsSummaryItem;
     'ds-summary-list': DsSummaryList;
     'ds-text-field': DsTextField;
+    'ds-waiting': DsWaiting;
   }
 }
 
@@ -52,10 +58,12 @@ export {
   DsLineItems,
   DsMoneyField,
   DsNotice,
+  DsQrCode,
   DsReviewAndConfirm,
   DsSummaryItem,
   DsSummaryList,
   DsTextField,
+  DsWaiting,
 };
 export { DsField, DsStep } from './components/base.ts';
 export type { ActionDetail } from './components/base.ts';

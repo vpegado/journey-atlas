@@ -113,10 +113,13 @@ defmodule JourneyAtlas.Journeys do
             end
           end)
 
+        # A decision state: "always" instead of "on" and a view.
+        {always, errors} = check_always(s, name, at, id, machine["initial"], final, on, check, errors)
+
         errors =
           cond do
             final and on != %{} -> ["#{id}: #{at}: a final state cannot have transitions" | errors]
-            not final and on == %{} -> ["#{id}: #{at}: dead end; a state that is not final needs a transition" | errors]
+            not final and always == nil and on == %{} -> ["#{id}: #{at}: dead end; a state that is not final needs a transition" | errors]
             true -> errors
           end
 
@@ -140,6 +143,7 @@ defmodule JourneyAtlas.Journeys do
           outcome: if(final, do: s["outcome"]),
           view: s["view"],
           on: on,
+          always: always,
           inputs: found.inputs
         }
 
@@ -147,6 +151,7 @@ defmodule JourneyAtlas.Journeys do
       end)
 
     errors = reachability_errors(id, machine["initial"], states, any_events, timers) ++ errors
+    errors = Enum.reverse(loop_errors(id, states)) ++ errors
 
     errors =
       Enum.reduce(used_keys, errors, fn {key, at}, errors ->
@@ -186,6 +191,63 @@ defmodule JourneyAtlas.Journeys do
     end
   end
 
+  defp check_always(%{"always" => list} = s, name, at, id, initial, final, on, check, errors) do
+    if not is_list(list) or list == [] do
+      {nil, ["#{id}: #{at}.always: must be a list of transitions" | errors]}
+    else
+      {always, errors} =
+        list
+        |> Enum.with_index()
+        |> Enum.reduce({[], errors}, fn {t, i}, {acc, errors} ->
+          case check.(t, "#{at}.always[#{i}]", errors) do
+            {nil, errors} ->
+              {acc, errors}
+
+            {tr, errors} ->
+              errors =
+                if tr.invoke != nil or tr.on_error != nil,
+                  do: ["#{id}: #{at}.always[#{i}]: a decision cannot invoke a side effect" | errors],
+                  else: errors
+
+              {acc ++ [tr], errors}
+          end
+        end)
+
+      errors =
+        [
+          always != [] and List.last(always).guard != nil &&
+            "#{at}.always: the last entry needs no guard, so the decision always moves on",
+          (final or on != %{} or Map.has_key?(s, "view")) &&
+            "#{at}: a decision state has only \"always\", no \"on\", view or final type",
+          name == initial && "#{at}: the initial state cannot be a decision state"
+        ]
+        |> Enum.filter(& &1)
+        |> Enum.map(&"#{id}: #{&1}")
+        |> Enum.reverse(errors)
+
+      {always, errors}
+    end
+  end
+
+  defp check_always(_s, _name, _at, _id, _initial, _final, _on, _check, errors), do: {nil, errors}
+
+  # Decision states that lead to each other in a loop would never come to rest.
+  defp loop_errors(id, states) do
+    for {name, %{always: always}} <- Enum.sort(states), always != nil, loops_back?(name, name, MapSet.new(), states),
+        do: "#{id}: machine.states.#{name}.always: decision states lead back to #{name} in a loop"
+  end
+
+  defp loops_back?(start, name, seen, states) do
+    cond do
+      name == start and MapSet.size(seen) > 0 -> true
+      MapSet.member?(seen, name) -> false
+      true ->
+        seen = MapSet.put(seen, name)
+        always = (states[name] && states[name].always) || []
+        Enum.any?(always, &loops_back?(start, &1.target, seen, states))
+    end
+  end
+
   # States reachable from the initial state; anyState targets are reachable once any non-final state is.
   defp reachability_errors(id, initial, states, any_events, timers) do
     if Map.has_key?(states, initial) do
@@ -205,7 +267,7 @@ defmodule JourneyAtlas.Journeys do
       walk(rest, reached, states, any, timers)
     else
       s = states[name]
-      own = Enum.flat_map(Map.values(s.on), &[&1.target, &1.on_error])
+      own = Enum.flat_map(Map.values(s.on) ++ (s.always || []), &[&1.target, &1.on_error])
 
       global =
         if s.final,

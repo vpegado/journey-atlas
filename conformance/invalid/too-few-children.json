@@ -14,12 +14,12 @@
     "states": {
       "a": {
         "view": {
-          "component": "Form@3",
+          "component": "ReviewAndConfirm@2",
           "props": {
             "title": {
               "key": "j900.done"
             },
-            "submit": {
+            "primaryAction": {
               "component": "Button",
               "props": {
                 "label": {
@@ -42,5 +42,5 @@
       }
     }
   },
-  "$expect": "Form needs at least 1"
+  "$expect": "ReviewAndConfirm needs at least 1"
 }

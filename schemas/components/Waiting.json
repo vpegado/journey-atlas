@@ -1,0 +1,35 @@
+{
+  "component": "Waiting",
+  "version": "1.0.0",
+  "description": "A step that waits for something outside the journey, such as approval in another app. It fires its action on its own at an interval, and shows a status message that changes as the wait goes on.",
+  "props": {
+    "title": {
+      "type": "text",
+      "required": true
+    },
+    "message": {
+      "type": "text",
+      "required": true,
+      "description": "The current status. Announced to screen readers when it changes."
+    },
+    "action": {
+      "type": "action",
+      "required": true,
+      "description": "The action fired on its own to check again."
+    },
+    "interval": {
+      "type": "number",
+      "description": "Seconds between checks. Defaults to 2."
+    },
+    "cancel": {
+      "component": "Button",
+      "description": "A way to stop waiting."
+    }
+  },
+  "children": {
+    "allowed": [
+      "QrCode",
+      "Notice"
+    ]
+  }
+}

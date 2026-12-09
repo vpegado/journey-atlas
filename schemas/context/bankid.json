@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BankID order",
+  "description": "An identification order with the simulated BankID service. The service writes every field except scenario.",
+  "type": "object",
+  "properties": {
+    "scenario": {
+      "enum": [
+        "complete",
+        "userCancel",
+        "expiredTransaction",
+        "startFailed",
+        "certificateErr",
+        "error"
+      ],
+      "description": "Simulator only: how the order ends. Set in the initial context; defaults to complete."
+    },
+    "orderRef": {
+      "type": "string"
+    },
+    "qrStartToken": {
+      "type": "string"
+    },
+    "polls": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "status": {
+      "enum": [
+        "pending",
+        "complete",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "hintCode": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "qr": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The current QR code data, bankid.<qrStartToken>.<seconds>.<hmac>"
+    }
+  }
+}

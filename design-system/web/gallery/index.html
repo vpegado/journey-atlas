@@ -221,6 +221,38 @@
       </section>
 
       <section>
+        <h2>J-015 Identified with BankID</h2>
+        <p>Against the simulated BankID service. The waiting step fires <code>collect</code> on its own every few seconds; here the log shows it, and the QR code stays the same because no engine answers.</p>
+        <div class="steps">
+          <div class="card">
+            <h3>choose-device</h3>
+            <ds-form heading="Identify yourself with BankID" description="Choose where you have your BankID.">
+              <ds-button slot="submit" action="other-device" variant="primary">Mobile BankID on another device</ds-button>
+              <ds-button slot="secondary-action" action="this-device">BankID on this device</ds-button>
+            </ds-form>
+          </div>
+          <div class="card">
+            <h3>waiting-qr</h3>
+            <ds-waiting heading="Identify yourself with BankID" message="Start the BankID app on your phone and tap Scan QR code. Point the camera at the QR code below." action="collect" interval="5">
+              <ds-qr-code value="bankid.67df3917-fa0d-44e5-b327-edcc928297f8.0.dc69358e712458a66a7525beef148ae8526b1c71610eff2c16cdffb4cdac9bf8" label="QR code for Mobile BankID"></ds-qr-code>
+              <ds-button slot="cancel" action="cancel">Cancel</ds-button>
+            </ds-waiting>
+          </div>
+          <div class="card">
+            <h3>failed</h3>
+            <ds-notice tone="critical">
+              Action cancelled.
+              <ds-button slot="action" action="retry">Try again</ds-button>
+            </ds-notice>
+          </div>
+          <div class="card">
+            <h3>identified</h3>
+            <ds-confirmation>You are identified as Test Testsson</ds-confirmation>
+          </div>
+        </div>
+      </section>
+
+      <section>
         <h2>Components</h2>
         <p>One element per component schema. Attributes, slots and content follow the mapping in <code>src/mapping.ts</code>.</p>
         <div class="grid">

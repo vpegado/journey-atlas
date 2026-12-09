@@ -47,11 +47,12 @@ To rebrand, change the values in `tokens.json`; the contrast test tells you if a
 </script>
 ```
 
-- **Actions.** A button fires `ds-action` with `{ action }`. A surrounding `ds-form` adds `values`: each field's typed value, keyed by its `name`, which is the step's `bind` path. That object is the body the journey API expects for an event.
+- **Actions.** A button fires `ds-action` with `{ action }`. A surrounding `ds-form` adds `values`: each field's typed value, keyed by its `name`, which is the step's `bind` path. That object is the body the journey API expects for an event. Only the `submit` button gets values; a form's `secondary-action`, such as Back, passes through without checking or sending the fields. An action a component fires on its own, such as a waiting step checking again, has `auto: true`.
 - **Validation.** For the button in its `submit` slot, a form checks its fields first. If one is invalid, the event stops at the form, the field shows its message, and focus moves to it. Messages come from the browser, so they are already in the user's language. Field errors returned by the API can be shown with each field's `error` attribute.
 - **Starting values.** A field's `value` attribute sets the value it starts from, in the same form it submits: text, a number, `YYYY-MM-DD`, or JSON for LineItems.
 - **Native forms.** Input components are form-associated custom elements, so they also submit inside a plain `<form>`, as htmx expects. LineItems submits its lines as JSON.
 - **Focus.** After showing a new step, call `focusHeading()` on its top-level element so screen readers announce it.
+- **Waiting.** `ds-waiting` fires its `action` every `interval` seconds while it is on the page. Update its `message` attribute in place to have the change announced; a new element starts a new timer.
 - **First paint.** `tokens.css` gives undefined elements a readable block layout until the script loads.
 
 How every schema prop becomes an attribute, slot or text content is in [`web/src/mapping.ts`](web/src/mapping.ts) and in the [reference](components.md). The tests check that mapping against both the schemas and the elements.

@@ -81,7 +81,11 @@ export function renderNode(node: ViewNode, ctx: RenderContext, slot?: string, ex
       ctx.warn?.(`${name} has no web mapping for prop "${prop}"`);
       continue;
     }
-    if ('attribute' in m) attrs += attribute(m.attribute, value);
+    if ('attribute' in m) {
+      // A context path, such as a QR code's: the attribute gets the value found there.
+      const shown = m.fromContext && typeof value === 'string' ? (getPath(ctx.context, value) ?? null) : value;
+      attrs += attribute(m.attribute, shown);
+    }
     else if ('content' in m) content += escapeHtml(typeof value === 'string' ? value : String(value));
     else if ('slot' in m && isObject(value)) slotted += renderNode(value as unknown as ViewNode, ctx, m.slot);
   }

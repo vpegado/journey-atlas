@@ -41,6 +41,8 @@ The step for a Swedish user at Confirm details:
 - **Fields** start from the values in the context, so going back to edit shows what was entered.
 - **Summaries** read each `SummaryItem`'s context path and format it for the locale: `number`, `currency` or `date`.
 - **Focus.** After each swap, focus moves to the new step's heading, or to the renderer's notice when there is one, and the page title follows the step.
+- **Waiting steps.** A `ds-waiting` element fires its action on its own, such as `collect` every two seconds in [J-015](../journeys/J-015.md). When the answer is the same step again, the section is updated in place with [idiomorph](https://github.com/bigskysoftware/idiomorph) instead of replaced, so the status message is announced through its live region, focus stays where it was, and the QR code changes without a flash. A new step always replaces the old one, so no field carries over from one step to another.
+- **Clicks during a request.** htmx drops a request while another is in flight. An automatic check can be dropped, but a click, such as Cancel during a check, is kept and sent once the step is updated, if the action is still offered.
 
 ### When an event fails
 

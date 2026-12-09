@@ -3,8 +3,8 @@
 
 /** How one schema prop appears on the web. */
 export type PropMapping =
-  /** An attribute on the element. */
-  | { attribute: string }
+  /** An attribute on the element. With `fromContext`, the prop is a context path, and the attribute gets the value found there. */
+  | { attribute: string; fromContext?: true }
   /** The element's text content, for the prop that is its main copy. */
   | { content: true }
   /** A nested component placed in a named slot. */
@@ -26,8 +26,28 @@ export const WEB_MAPPING: Record<string, ComponentMapping> = {
   },
   Form: {
     tag: 'ds-form',
-    props: { title: { attribute: 'heading' }, description: { attribute: 'description' }, submit: { slot: 'submit' } },
+    props: {
+      title: { attribute: 'heading' },
+      description: { attribute: 'description' },
+      submit: { slot: 'submit' },
+      secondaryAction: { slot: 'secondary-action' },
+    },
     children: true,
+  },
+  Waiting: {
+    tag: 'ds-waiting',
+    props: {
+      title: { attribute: 'heading' },
+      message: { attribute: 'message' },
+      action: { attribute: 'action' },
+      interval: { attribute: 'interval' },
+      cancel: { slot: 'cancel' },
+    },
+    children: true,
+  },
+  QrCode: {
+    tag: 'ds-qr-code',
+    props: { value: { attribute: 'value', fromContext: true }, label: { attribute: 'label' } },
   },
   TextField: {
     tag: 'ds-text-field',

@@ -40,6 +40,7 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - A guard is not declared in `machine.guards`, or the engine has no implementation for it.
 - An `invoke` names a side effect the engine does not implement.
 - A non-final state has no transitions (a dead end), a final state has transitions, or a state cannot be reached from the initial state.
+- A decision state (one with `always`) also has `on`, a `view` or `type: "final"`, is the initial state, has an entry with `invoke`, or has a guard on its last entry. Decision states that lead to each other through `always` in a loop also fail.
 - A view uses an unknown component or a major version the schema does not have, lacks a required prop, has an unknown prop, a prop of the wrong type, a nested component of the wrong kind, or children that are not allowed or too few.
 - A button's `action` is not a transition of its state.
 - A copy key is missing from the catalog, or, for `golden` and `core` journeys, is missing in any of the journey's locales.
@@ -51,6 +52,20 @@ Every journey version an engine loads is also stored in the database. An instanc
 
 A transition is written as a target name, or as an object with `target`, and optionally `guard`, `invoke` and `onError`. `anyState` entries with `after` are timers; entries without it are events allowed in every non-final state.
 
+A **decision state** has `always`, a list of transitions with `target` and optionally `guard`, instead of `on` and a `view`. It picks the next state from the context, such as after a side effect:
+
+```json
+"check-qr": {
+  "always": [
+    { "target": "identified", "guard": "bankidComplete" },
+    { "target": "failed", "guard": "bankidFailed" },
+    { "target": "waiting-qr" }
+  ]
+}
+```
+
+When a transition or a timer lands in a decision state, its entries are tried in order on the new context, and the first whose guard holds (or that has none) is taken. This repeats while the target is another decision state. An instance never rests in a decision state, so it is never the `state` of a representation. The event is still one transition: one version, one history entry and one analytics event, whose `to` is the state it rests in.
+
 Applying event `e` to an instance in state `s`:
 
 1. If the instance is in a final state: `409 journey-finished`.
@@ -59,7 +74,8 @@ Applying event `e` to an instance in state `s`:
 4. The request body is a JSON object of bind path to value, such as `{"client.name": "Acme AB"}`. Each key must be the `bind` of an input component in the current view, and each value must match that component's input type (`string`, `number`, `date` as `YYYY-MM-DD`, `array`). A field with `required: true` must be non-empty. Otherwise `422 invalid-input` with `errors`. Valid values are written into a copy of the context.
 5. The guard is evaluated on that copy. If it fails: `422 guard-failed`, and nothing is saved.
 6. If the transition names `invoke`, the side effect runs with the copy. On success its result is merged into the context and the instance moves to `target`. On failure it moves to `onError`, or, without one, the engine answers `502 invoke-failed` and saves nothing.
-7. The new state, context and version are saved, one history entry and one analytics event are written, and the timeout deadline is reset (or cleared in a final state).
+7. If the new state is a decision state, its `always` entries pick the state the instance rests in, as above.
+8. The new state, context and version are saved, one history entry and one analytics event are written, and the timeout deadline is reset (or cleared in a final state).
 
 The response is the new state's representation.
 
@@ -125,3 +141,27 @@ The journey file names guards and side effects; each engine implements them as n
 | `invoiceHasLines` | `invoice.lines` is a non-empty array |
 | `invoiceIsComplete` | `invoice.amount` is a number above zero and `invoice.dueDate` is set |
 | `invoices.send` | A stand-in for the invoicing service. Fails when the client's email domain is `fail.example`; otherwise returns `{ "invoice": { "status": "sent" } }` |
+
+### Guards and side effects for J-015
+
+J-015 identifies the user against a simulated BankID service that follows the shape of BankID's relying party API: start an order, then collect its status every two seconds until it completes or fails. Nothing talks to the real BankID. The simulator keeps no state of its own: everything is in the instance's `bankid` context, so all three engines answer alike.
+
+| Name | Rule |
+| --- | --- |
+| `bankidComplete` | `bankid.status` is `complete` |
+| `bankidFailed` | `bankid.status` is `failed` |
+| `bankid.auth` | Starts an order. Returns `{ "bankid": { "orderRef", "qrStartToken", "polls": 0, "status": "pending", "hintCode": "outstandingTransaction", "qr" } }` with two new random UUIDs, and `"identity": null` |
+| `bankid.collect` | Adds one to `bankid.polls` and returns the order's status for that poll, below, with a new `qr` |
+| `bankid.cancel` | Returns `{ "bankid": { "status": "cancelled", "hintCode": null, "qr": null } }` |
+
+`bankid.collect` follows `bankid.scenario`, which only the initial context can set. It defaults to `complete`:
+
+| Poll | `complete` | `userCancel`, `expiredTransaction`, `startFailed`, `certificateErr` | `error` |
+| --- | --- | --- | --- |
+| 1 | `pending`, hint `outstandingTransaction` | the same | the same |
+| 2 | `pending`, hint `userSign` | `failed`, with the scenario as the hint | fails, as when the service cannot be reached |
+| 3 | `complete`, hint `null`, and `identity` | | |
+
+The completed order returns `"identity": { "personalNumber": "190001010000", "name": "Test Testsson", "givenName": "Test", "surname": "Testsson" }`.
+
+The QR code changes on every poll, as BankID's animated QR code does each second: `qr` is `bankid.<qrStartToken>.<time>.<authCode>`, where `time` is `polls × 2` and `authCode` is the lowercase hex HMAC-SHA256 of `time` as decimal text, keyed with the order's secret. The secret is the lowercase hex HMAC-SHA256 of `orderRef`, keyed with the text `journey-atlas-bankid-simulator`. The secret is never stored in the context.

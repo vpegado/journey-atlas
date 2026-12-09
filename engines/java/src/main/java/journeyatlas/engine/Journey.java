@@ -28,5 +28,7 @@ record Journey(
             String outcome,
             Map<String, Object> view,
             Map<String, Transition> on,
+            /** A decision state's transitions, tried in order; null for every other state. */
+            List<Transition> always,
             List<Schemas.Input> inputs) {}
 }

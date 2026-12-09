@@ -287,6 +287,114 @@ test('two channels racing on one version: one wins', async () => {
   assert.equal(history.body.entries.length, 2);
 });
 
+// J-015: BankID against the simulated service, which completes on the third poll.
+const QR = /^bankid\.[0-9a-f-]{36}\.(\d+)\.[0-9a-f]{64}$/;
+
+async function toWaiting(event, scenario, headers = {}) {
+  const s = await start('J-015', scenario ? { bankid: { scenario } } : undefined, headers);
+  expectState(s, 201, 'choose-device');
+  return fire(s.body, event, {}, headers);
+}
+
+test('BankID on another device: the QR code changes on each poll until the order completes', async () => {
+  const w = await toWaiting('other-device', undefined, { 'Accept-Language': 'sv' });
+  expectState(w, 200, 'waiting-qr');
+  assert.equal(w.body.view.component, 'Waiting@1');
+  assert.equal(w.body.view.props.action, 'collect');
+  assert.equal(w.body.view.props.interval, 2);
+  assert.match(w.body.view.props.message, /^Starta BankID-appen i din mobil/);
+  assert.deepEqual(w.body.view.children[0].props, { value: 'bankid.qr', label: 'QR-kod för Mobilt BankID' });
+  assert.deepEqual(Object.keys(w.body.actions).sort(), ['cancel', 'collect']);
+  assert.equal(w.body.context.bankid.status, 'pending');
+  assert.equal(w.body.context.bankid.qr.match(QR)[1], '0');
+
+  const p1 = await fire(w.body, 'collect', {}, { 'Accept-Language': 'sv' });
+  expectState(p1, 200, 'waiting-qr');
+  assert.equal(p1.body.context.bankid.qr.match(QR)[1], '2');
+  const p2 = await fire(p1.body, 'collect', {}, { 'Accept-Language': 'sv' });
+  expectState(p2, 200, 'waiting-qr');
+  assert.equal(p2.body.context.bankid.hintCode, 'userSign');
+  assert.equal(p2.body.view.props.message, 'Skriv in din säkerhetskod i BankID-appen och välj Identifiera eller Skriv under.');
+  assert.notEqual(p2.body.context.bankid.qr, p1.body.context.bankid.qr);
+  assert.equal(p2.headers.get('etag'), '"v4"');
+
+  const done = await fire(p2.body, 'collect', {}, { 'Accept-Language': 'sv' });
+  expectState(done, 200, 'identified');
+  assert.equal(done.body.outcome, 'success');
+  assert.equal(done.body.view.props.message, 'Du är identifierad som Test Testsson');
+  assert.deepEqual(done.body.context.identity, { personalNumber: '190001010000', name: 'Test Testsson', givenName: 'Test', surname: 'Testsson' });
+
+  // Decision states never show: each poll is one entry, from the waiting step to where it rests.
+  const history = await call('GET', done.body.links.history.href);
+  assert.deepEqual(history.body.entries.map((e) => [e.event, e.from, e.to]), [
+    ['start', null, 'choose-device'],
+    ['other-device', 'choose-device', 'waiting-qr'],
+    ['collect', 'waiting-qr', 'waiting-qr'],
+    ['collect', 'waiting-qr', 'waiting-qr'],
+    ['collect', 'waiting-qr', 'identified'],
+  ]);
+});
+
+test('the BankID QR code is signed with the order secret', async () => {
+  const { createHmac } = await import('node:crypto');
+  const w = await toWaiting('other-device');
+  const { orderRef, qrStartToken, qr } = w.body.context.bankid;
+  const hmac = (key, text) => createHmac('sha256', key).update(text).digest('hex');
+  assert.equal(qr, `bankid.${qrStartToken}.0.${hmac(hmac('journey-atlas-bankid-simulator', orderRef), '0')}`);
+});
+
+test('BankID on this device has no QR code', async () => {
+  const w = await toWaiting('this-device');
+  expectState(w, 200, 'waiting-app');
+  assert.equal(w.body.view.props.message, 'Start your BankID app.');
+  assert.equal(w.body.view.children, undefined);
+});
+
+for (const [scenario, message] of [
+  ['userCancel', 'Action cancelled.'],
+  ['expiredTransaction', /^The BankID app is not responding\./],
+  ['startFailed', /^The QR code could not be read\./],
+  ['certificateErr', /^The BankID you are trying to use is too old or blocked\./],
+]) {
+  test(`a BankID order that ends in ${scenario} leads to failed, and retry starts over`, async () => {
+    const w = await toWaiting('other-device', scenario);
+    const p1 = await fire(w.body, 'collect');
+    expectState(p1, 200, 'waiting-qr');
+    const failed = await fire(p1.body, 'collect');
+    expectState(failed, 200, 'failed');
+    assert.equal(failed.body.context.bankid.hintCode, scenario);
+    assert.equal(failed.body.view.props.tone, 'critical');
+    if (typeof message === 'string') assert.equal(failed.body.view.props.message, message);
+    else assert.match(failed.body.view.props.message, message);
+    assert.deepEqual(Object.keys(failed.body.actions), ['retry']);
+    const again = await fire(failed.body, 'retry');
+    expectState(again, 200, 'choose-device');
+    const restarted = await fire(again.body, 'this-device');
+    expectState(restarted, 200, 'waiting-app');
+    assert.equal(restarted.body.context.bankid.polls, 0);
+    assert.notEqual(restarted.body.context.bankid.orderRef, w.body.context.bankid.orderRef);
+    assert.equal(restarted.body.context.bankid.scenario, scenario);
+  });
+}
+
+test('a BankID service error routes to failed with an unknown error', async () => {
+  const w = await toWaiting('this-device', 'error');
+  const p1 = await fire(w.body, 'collect');
+  const failed = await fire(p1.body, 'collect');
+  expectState(failed, 200, 'failed');
+  assert.equal(failed.body.view.props.message, 'Unknown error. Please try again.');
+});
+
+test('cancelling a BankID order goes back to the device choice', async () => {
+  const w = await toWaiting('other-device');
+  const cancelled = await fire(w.body, 'cancel');
+  expectState(cancelled, 200, 'choose-device');
+  assert.equal(cancelled.body.context.bankid.status, 'cancelled');
+  assert.equal(cancelled.body.context.bankid.qr, null);
+  assert.equal(cancelled.body.view.props.secondaryAction.props.label, 'BankID on this device');
+  expectProblem(await fire(cancelled.body, 'collect'), 409, 'event-not-allowed');
+});
+
 test('channel variants of copy', async () => {
   const d = await toConfirm(CLIENT, { 'Journey-Channel': 'voice' });
   assert.equal(d.body.view.props.primaryAction.props.label, 'Say send to send the invoice');

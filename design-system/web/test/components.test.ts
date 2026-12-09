@@ -1,7 +1,7 @@
 import './setup.ts';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ActionDetail, DsForm, DsLineItems, DsMoneyField, DsNotice, DsTextField } from '../src/index.ts';
+import type { ActionDetail, DsForm, DsLineItems, DsMoneyField, DsNotice, DsQrCode, DsTextField, DsWaiting } from '../src/index.ts';
 import { parseAmount } from '../src/index.ts';
 import { cleanup, mount } from './setup.ts';
 
@@ -222,4 +222,83 @@ test('fields start from their value attribute', async () => {
   });
   assert.equal(shadow(form.querySelector('ds-text-field')!).querySelector('input')!.value, 'Acme AB');
   assert.equal(shadow(form.querySelector('ds-line-items')!).querySelectorAll('li').length, 1);
+});
+
+test('a form\'s secondary action skips the field check and sends no values', async () => {
+  const seen = actions();
+  const form = await mount<DsForm>(`
+    <ds-form heading="Choose">
+      <ds-text-field name="client.name" label="Name" required></ds-text-field>
+      <ds-button slot="submit" action="save">Save</ds-button>
+      <ds-button slot="secondary-action" action="back">Back</ds-button>
+    </ds-form>`);
+  assert.ok(shadow(form).querySelector('slot[name="secondary-action"]'));
+  shadow(form.querySelector('[action="back"]')!).querySelector('button')!.click();
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0]!.detail, { action: 'back' });
+});
+
+test('a form with no fields still completes', async () => {
+  const seen = actions();
+  const form = await mount<DsForm>(`
+    <ds-form heading="Identify yourself">
+      <ds-button slot="submit" action="other-device">Another device</ds-button>
+    </ds-form>`);
+  shadow(form.querySelector('ds-button')!).querySelector('button')!.click();
+  assert.deepEqual(seen[0]!.detail, { action: 'other-device', values: {} });
+});
+
+test('waiting shows its status and fires its action on its own every interval', async () => {
+  const seen = actions();
+  const waiting = await mount<DsWaiting>(`
+    <ds-waiting heading="Identify yourself" message="Start your BankID app." action="collect" interval="0.05">
+      <ds-button slot="cancel" action="cancel">Cancel</ds-button>
+    </ds-waiting>`);
+  const status = shadow(waiting).querySelector('[role="status"]')!;
+  assert.equal(status.textContent, 'Start your BankID app.');
+  assert.equal(shadow(waiting).querySelector('h1')!.textContent, 'Identify yourself');
+  assert.equal(seen.length, 0);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0]!.detail, { action: 'collect', auto: true });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(seen.length, 2, 'fires again each interval');
+
+  // A new message, as when the step is updated in place, keeps the timer going.
+  waiting.message = 'Enter your security code.';
+  await waiting.updateComplete;
+  assert.equal(status.textContent, 'Enter your security code.');
+
+  shadow(waiting.querySelector('ds-button')!).querySelector('button')!.click();
+  assert.deepEqual(seen.at(-1)!.detail, { action: 'cancel' });
+});
+
+test('waiting stops when it leaves the page', async () => {
+  const seen = actions();
+  const waiting = await mount<DsWaiting>(`<ds-waiting heading="Wait" message="…" action="collect" interval="0.05"></ds-waiting>`);
+  waiting.remove();
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(seen.length, 0);
+});
+
+test('a QR code draws its value as an SVG with a label', async () => {
+  const qr = await mount<DsQrCode>(`<ds-qr-code value="bankid.67df3917-fa0d-44e5-b327-edcc928297f8.0.dc69358e712458a66a7525beef148ae8526b1c71610eff2c16cdffb4cdac9bf8" label="QR code for Mobile BankID"></ds-qr-code>`);
+  const svg = shadow(qr).querySelector('svg')!;
+  assert.equal(svg.getAttribute('role'), 'img');
+  assert.equal(svg.getAttribute('aria-label'), 'QR code for Mobile BankID');
+  const modules = qr.modules();
+  assert.ok(modules.length >= 21 && modules.length % 4 === 1, `a QR code is 17 + 4n modules wide, not ${modules.length}`);
+  assert.equal(svg.getAttribute('viewBox'), `0 0 ${modules.length + 8} ${modules.length + 8}`);
+  // The finder pattern: the top-left 7×7 square has a dark border.
+  assert.ok(modules[0]!.slice(0, 7).every(Boolean) && modules[6]!.slice(0, 7).every(Boolean));
+  const before = svg.querySelector('path')!.getAttribute('d');
+  qr.value = 'bankid.67df3917-fa0d-44e5-b327-edcc928297f8.2.0000';
+  await qr.updateComplete;
+  assert.notEqual(shadow(qr).querySelector('path')!.getAttribute('d'), before);
+});
+
+test('a QR code without a value shows a labelled placeholder', async () => {
+  const qr = await mount<DsQrCode>(`<ds-qr-code label="QR code"></ds-qr-code>`);
+  assert.ok(!shadow(qr).querySelector('svg'));
+  assert.equal(shadow(qr).querySelector('[role="img"]')!.getAttribute('aria-label'), 'QR code');
 });

@@ -44,7 +44,7 @@ function typeOf(p: Prop): string {
 
 function web(m: PropMapping | undefined): string {
   if (!m) return '';
-  if ('attribute' in m) return `\`${m.attribute}\` attribute`;
+  if ('attribute' in m) return m.fromContext ? `\`${m.attribute}\` attribute, from the context` : `\`${m.attribute}\` attribute`;
   if ('content' in m) return 'Text content';
   if ('slot' in m) return `\`${m.slot}\` slot`;
   return `Renderer: ${m.renderer}`;

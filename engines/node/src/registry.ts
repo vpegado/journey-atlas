@@ -1,5 +1,6 @@
 // Named guards and side effects. Journey files refer to these by name; validation fails on a name
 // that is missing here. Guards are pure functions of the context.
+import { createHmac, randomUUID } from 'node:crypto';
 import type { Guard, JsonObject, Service } from './types.ts';
 import { getPath } from './util.ts';
 
@@ -20,7 +21,35 @@ export const guards: Record<string, Guard> = {
     const due = getPath(ctx, 'invoice.dueDate');
     return typeof amount === 'number' && amount > 0 && typeof due === 'string' && due !== '';
   },
+  bankidComplete: (ctx) => getPath(ctx, 'bankid.status') === 'complete',
+  bankidFailed: (ctx) => getPath(ctx, 'bankid.status') === 'failed',
 };
+
+// The simulated BankID service. See "Guards and side effects for J-015" in engines/README.md.
+const BANKID_KEY = 'journey-atlas-bankid-simulator';
+const BANKID_FAILURES = ['userCancel', 'expiredTransaction', 'startFailed', 'certificateErr'];
+const hmac = (key: string, text: string) => createHmac('sha256', key).update(text).digest('hex');
+
+function bankidQr(orderRef: string, qrStartToken: string, polls: number): string {
+  const time = String(polls * 2);
+  return `bankid.${qrStartToken}.${time}.${hmac(hmac(BANKID_KEY, orderRef), time)}`;
+}
+
+function bankidCollect(ctx: JsonObject): JsonObject {
+  const orderRef = String(getPath(ctx, 'bankid.orderRef') ?? '');
+  const qrStartToken = String(getPath(ctx, 'bankid.qrStartToken') ?? '');
+  const polls = Number(getPath(ctx, 'bankid.polls') ?? 0) + 1;
+  const scenario = String(getPath(ctx, 'bankid.scenario') ?? 'complete');
+  const qr = bankidQr(orderRef, qrStartToken, polls);
+  if (polls === 1) return { bankid: { polls, status: 'pending', hintCode: 'outstandingTransaction', qr } };
+  if (scenario === 'error') throw new ServiceError('the BankID service did not answer');
+  if (BANKID_FAILURES.includes(scenario)) return { bankid: { polls, status: 'failed', hintCode: scenario, qr: null } };
+  if (polls === 2) return { bankid: { polls, status: 'pending', hintCode: 'userSign', qr } };
+  return {
+    bankid: { polls, status: 'complete', hintCode: null, qr: null },
+    identity: { personalNumber: '190001010000', name: 'Test Testsson', givenName: 'Test', surname: 'Testsson' },
+  };
+}
 
 export class ServiceError extends Error {}
 
@@ -31,4 +60,14 @@ export const services: Record<string, Service> = {
     if (email.endsWith('@fail.example')) throw new ServiceError('invoicing service rejected the invoice');
     return { invoice: { status: 'sent' } };
   },
+  'bankid.auth': async () => {
+    const orderRef = randomUUID();
+    const qrStartToken = randomUUID();
+    return {
+      bankid: { orderRef, qrStartToken, polls: 0, status: 'pending', hintCode: 'outstandingTransaction', qr: bankidQr(orderRef, qrStartToken, 0) },
+      identity: null,
+    };
+  },
+  'bankid.collect': async (ctx: JsonObject) => bankidCollect(ctx),
+  'bankid.cancel': async () => ({ bankid: { status: 'cancelled', hintCode: null, qr: null } }),
 };

@@ -167,7 +167,7 @@ final class Engine {
                     target = tr.onError();
                 }
             }
-            return commit(journey, instance, event, target, context, channel);
+            return commit(journey, instance, event, decide(journey, target, context), context, channel);
         }
     }
 
@@ -197,6 +197,19 @@ final class Engine {
             }
             default -> "has unknown input type \"" + type + "\"";
         };
+    }
+
+    /** From a decision state, follows "always" to the state the instance rests in. Validation rules out loops. */
+    private static String decide(Journey journey, String target, Map<String, Object> context) {
+        String name = target;
+        while (journey.states().get(name).always() != null) {
+            name = journey.states().get(name).always().stream()
+                    .filter(t -> guardPasses(t, context))
+                    .findFirst()
+                    .orElseThrow()
+                    .target();
+        }
+        return name;
     }
 
     private static boolean guardPasses(Journey.Transition tr, Map<String, Object> ctx) {
@@ -236,7 +249,8 @@ final class Engine {
                         .findFirst()
                         .ifPresent(t -> {
                             try {
-                                commit(journey, instance, t.event(), t.target(), instance.context(), "system");
+                                commit(journey, instance, t.event(), decide(journey, t.target(), instance.context()),
+                                        instance.context(), "system");
                             } catch (SQLException e) {
                                 throw new IllegalStateException(e);
                             } catch (Problem.PreconditionFailed e) {

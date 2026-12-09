@@ -77,7 +77,7 @@ test('the start page lists the journeys, and serves the assets', async () => {
   assert.equal(res.status, 200);
   assert.match(html, /<html lang="sv">/);
   assert.ok(html.includes('action="/journeys/J-014/instances"'));
-  for (const name of ['tokens.css', 'ds.js', 'htmx.min.js', 'journey.js', 'renderer.css']) {
+  for (const name of ['tokens.css', 'ds.js', 'htmx.min.js', 'idiomorph-ext.min.js', 'journey.js', 'renderer.css']) {
     const asset = await fetch(`${base}/assets/${name}`);
     assert.equal(asset.status, 200, name);
     assert.match(asset.headers.get('content-type')!, name.endsWith('.css') ? /text\/css/ : /text\/javascript/);
@@ -173,6 +173,41 @@ test('a failed send leads to the retry step', async () => {
   assert.ok(html.includes('slot="action" action="retry"'));
 });
 
+test('J-015: BankID on another device, polled until identified, in Swedish', async () => {
+  const lang = 'sv';
+  const res = await fetch(`${base}/journeys/J-015/instances`, { method: 'POST', redirect: 'manual', headers: { 'Accept-Language': lang } });
+  const path = res.headers.get('location')!;
+  const first = await (await fetch(`${base}${path}`, { headers: { 'Accept-Language': lang } })).text();
+  assert.ok(first.includes('data-state="choose-device"'));
+  assert.ok(first.includes('slot="secondary-action" action="this-device">BankID på den här enheten</ds-button>'));
+
+  const waiting = await act(first, 'other-device', {}, lang);
+  assert.ok(waiting.html.includes('data-state="waiting-qr"'));
+  assert.match(waiting.html, /<ds-waiting data-step heading="Identifiera dig med BankID" message="Starta BankID-appen i din mobil[^"]*" action="collect" interval="2">/);
+  const qr = (html: string) => html.match(/<ds-qr-code value="(bankid\.[^"]+)"/)![1]!;
+  assert.match(qr(waiting.html), /^bankid\.[0-9a-f-]{36}\.0\.[0-9a-f]{64}$/);
+  assert.ok(waiting.html.includes('slot="cancel" action="cancel">Avbryt</ds-button>'));
+
+  const poll1 = await act(waiting.html, 'collect', {}, lang);
+  assert.ok(poll1.html.includes('data-state="waiting-qr"'));
+  assert.notEqual(qr(poll1.html), qr(waiting.html));
+  const poll2 = await act(poll1.html, 'collect', {}, lang);
+  assert.ok(poll2.html.includes('message="Skriv in din säkerhetskod i BankID-appen och välj Identifiera eller Skriv under."'));
+  const done = await act(poll2.html, 'collect', {}, lang);
+  assert.ok(done.html.includes('data-state="identified"'));
+  assert.ok(done.html.includes('<ds-confirmation data-step>Du är identifierad som Test Testsson</ds-confirmation>'));
+});
+
+test('J-015: cancelling goes back to the device choice', async () => {
+  const res = await fetch(`${base}/journeys/J-015/instances`, { method: 'POST', redirect: 'manual' });
+  const first = await (await fetch(`${base}${res.headers.get('location')}`)).text();
+  const waiting = await act(first, 'this-device', {}, 'en');
+  assert.ok(waiting.html.includes('message="Start your BankID app."'));
+  assert.ok(!waiting.html.includes('<ds-qr-code'));
+  const back = await act(waiting.html, 'cancel', {}, 'en');
+  assert.ok(back.html.includes('data-state="choose-device"'));
+});
+
 test('unknown pages and instances get a not-found page', async () => {
   const res = await fetch(`${base}/journeys/J-014/instances/nope`, { headers: { 'Accept-Language': 'sv' } });
   assert.equal(res.status, 404);
@@ -183,6 +218,6 @@ test('unknown pages and instances get a not-found page', async () => {
   assert.equal(htmx.headers.get('hx-retarget'), '#journey');
 });
 
-test('no rendering warnings for J-014', () => {
+test('no rendering warnings for J-014 and J-015', () => {
   assert.deepEqual(logs.filter((l) => l.startsWith('warning')), []);
 });

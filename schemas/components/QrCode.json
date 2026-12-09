@@ -1,0 +1,17 @@
+{
+  "component": "QrCode",
+  "version": "1.0.0",
+  "description": "A QR code for another device to scan, such as a phone. The code is read from the journey context, so it can change on each step update.",
+  "props": {
+    "value": {
+      "type": "string",
+      "required": true,
+      "description": "Context path of the text to encode, such as bankid.qr."
+    },
+    "label": {
+      "type": "text",
+      "required": true,
+      "description": "What the code is for, read by screen readers."
+    }
+  }
+}

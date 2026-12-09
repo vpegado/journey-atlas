@@ -174,7 +174,7 @@ defmodule JourneyAtlas.Engine do
         with {:ok, candidate} <- apply_inputs(state, instance.context, body),
              :ok <- check_guard(tr, event, candidate),
              {:ok, target, context} <- run_invoke(tr, candidate) do
-          commit(journey, instance, event, target, context, opts.channel)
+          commit(journey, instance, event, decide(journey, target, context), context, opts.channel)
         end
     end
   end
@@ -263,10 +263,24 @@ defmodule JourneyAtlas.Engine do
       journey = definition_for(instance)
       timer = Enum.find(journey.timers, &(&1.event == instance.timer_event))
 
-      case commit(journey, instance, timer.event, timer.target, instance.context, "system") do
+      target = decide(journey, timer.target, instance.context)
+
+      case commit(journey, instance, timer.event, target, instance.context, "system") do
         {:ok, updated} -> {:ok, updated}
         _ -> :noop
       end
+    end
+  end
+
+  # From a decision state, follows "always" to the state the instance rests in. Validation rules out loops.
+  defp decide(journey, target, context) do
+    case journey.states[target].always do
+      nil ->
+        target
+
+      always ->
+        taken = Enum.find(always, &(&1.guard == nil or guard_passes?(&1, context)))
+        decide(journey, taken.target, context)
     end
   end
 

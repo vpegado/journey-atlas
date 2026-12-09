@@ -4,10 +4,12 @@ import { baseStyles, DsField, DsStep } from './base.ts';
 import type { ActionDetail } from './base.ts';
 
 /**
- * Form: a step that collects input. Fields go in the default slot and the button that completes
- * the step in the `submit` slot. When a button inside fires `ds-action`, the form adds every
- * field's typed value to the event as `values`, keyed by field name. For the submit button it
- * first checks the fields: if one is invalid, the event stops here and focus moves to the problem.
+ * Form: a step that collects input. Fields go in the default slot, the button that completes the
+ * step in the `submit` slot, and another way out, such as Back, in `secondary-action`. When the
+ * submit button fires `ds-action`, the form checks the fields first: if one is invalid, the event
+ * stops here and focus moves to the problem. Otherwise it adds every field's typed value to the
+ * event as `values`, keyed by field name. Other actions pass through without values, so leaving
+ * the step never saves half-filled fields.
  */
 export class DsForm extends DsStep {
   static override properties = {
@@ -72,7 +74,8 @@ export class DsForm extends DsStep {
 
   private onAction(e: CustomEvent<ActionDetail>): void {
     const source = e.target as Element;
-    if (source.slot === 'submit' && !this.reportValidity()) {
+    if (source.slot !== 'submit') return;
+    if (!this.reportValidity()) {
       e.stopPropagation();
       return;
     }
@@ -84,7 +87,7 @@ export class DsForm extends DsStep {
       <h1 class="heading" data-heading tabindex="-1">${this.heading}</h1>
       ${this.description ? html`<p class="description">${this.description}</p>` : ''}
       <div class="fields"><slot></slot></div>
-      <div class="actions"><slot name="submit"></slot></div>
+      <div class="actions"><slot name="submit"></slot><slot name="secondary-action"></slot></div>
     `;
   }
 }

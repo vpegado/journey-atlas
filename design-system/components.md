@@ -9,14 +9,16 @@ Every component a step specification can use. The schema is the contract: journe
 | [Button](#button) | 1.4.0 | `<ds-button>` | Triggers one journey action. Its label says what happens, such as Send invoice. |
 | [Confirmation](#confirmation) | 1.0.0 | `<ds-confirmation>` | The end of a journey that succeeded, with an optional next step. |
 | [DateField](#datefield) | 2.0.1 | `<ds-date-field>` | A calendar date, sent as YYYY-MM-DD. |
-| [Form](#form) | 3.2.0 | `<ds-form>` | A step that collects input: a heading, fields, and the button that completes the step. |
+| [Form](#form) | 3.3.0 | `<ds-form>` | A step that collects input: a heading, fields, and the button that completes the step. |
 | [LineItems](#lineitems) | 1.2.0 | `<ds-line-items>` | A list of lines, each a description and an amount, such as the lines of an invoice. |
 | [MoneyField](#moneyfield) | 1.0.0 | `<ds-money-field>` | An amount of money in a fixed currency. |
 | [Notice](#notice) | 1.3.0 | `<ds-notice>` | A message with a tone, inline or as a whole step, with an optional action. |
+| [QrCode](#qrcode) | 1.0.0 | `<ds-qr-code>` | A QR code for another device to scan, such as a phone. The code is read from the journey context, so it can change on each step update. |
 | [ReviewAndConfirm](#reviewandconfirm) | 2.1.0 | `<ds-review-and-confirm>` | A step where the user checks a summary before committing, with a way back to edit. |
 | [SummaryItem](#summaryitem) | 1.1.0 | `<ds-summary-item>` | One label and value in a SummaryList. The value is read from the journey context and formatted for the user's locale. |
 | [SummaryList](#summarylist) | 2.0.0 | `<ds-summary-list>` | Label and value pairs, such as the details to check before sending. Each pair is a SummaryItem. |
 | [TextField](#textfield) | 2.3.0 | `<ds-text-field>` | A single line of text, such as a name or an email address. |
+| [Waiting](#waiting) | 1.0.0 | `<ds-waiting>` | A step that waits for something outside the journey, such as approval in another app. It fires its action on its own at an interval, and shows a status message that changes as the wait goes on. |
 
 ## Button
 
@@ -51,15 +53,16 @@ Collects a value of type `date`, written to the context path in `bind`.
 
 ## Form
 
-A step that collects input: a heading, fields, and the button that completes the step. Version 3.2.0, `<ds-form>` on the web.
+A step that collects input: a heading, fields, and the button that completes the step. Version 3.3.0, `<ds-form>` on the web.
 
 | Prop | Type | Required | Web | Notes |
 | --- | --- | --- | --- | --- |
 | `title` | copy key | Yes | `heading` attribute |  |
 | `description` | copy key |  | `description` attribute |  |
 | `submit` | [Button](#button) | Yes | `submit` slot |  |
+| `secondaryAction` | [Button](#button) |  | `secondary-action` slot | Another way to leave the step, such as Back or a second choice. The form does not check its fields first. |
 
-Children: [TextField](#textfield), [MoneyField](#moneyfield), [DateField](#datefield), [LineItems](#lineitems), [Notice](#notice) (at least 1), in the element's default slot.
+Children: [TextField](#textfield), [MoneyField](#moneyfield), [DateField](#datefield), [LineItems](#lineitems), [Notice](#notice) (at least 0), in the element's default slot.
 
 ## LineItems
 
@@ -100,6 +103,15 @@ A message with a tone, inline or as a whole step, with an optional action. Versi
 | `tone` | `info` \| `success` \| `warning` \| `critical` | Yes | `tone` attribute |  |
 | `message` | copy key | Yes | Text content |  |
 | `action` | [Button](#button) |  | `action` slot |  |
+
+## QrCode
+
+A QR code for another device to scan, such as a phone. The code is read from the journey context, so it can change on each step update. Version 1.0.0, `<ds-qr-code>` on the web.
+
+| Prop | Type | Required | Web | Notes |
+| --- | --- | --- | --- | --- |
+| `value` | string | Yes | `value` attribute, from the context | Context path of the text to encode, such as bankid.qr. |
+| `label` | copy key | Yes | `label` attribute | What the code is for, read by screen readers. |
 
 ## ReviewAndConfirm
 
@@ -148,3 +160,17 @@ Collects a value of type `string`, written to the context path in `bind`.
 | `hint` | copy key |  | `hint` attribute |  |
 | `required` | boolean |  | `required` attribute |  |
 | `inputType` | `text` \| `email` \| `tel` \| `url` |  | `input-type` attribute |  |
+
+## Waiting
+
+A step that waits for something outside the journey, such as approval in another app. It fires its action on its own at an interval, and shows a status message that changes as the wait goes on. Version 1.0.0, `<ds-waiting>` on the web.
+
+| Prop | Type | Required | Web | Notes |
+| --- | --- | --- | --- | --- |
+| `title` | copy key | Yes | `heading` attribute |  |
+| `message` | copy key | Yes | `message` attribute | The current status. Announced to screen readers when it changes. |
+| `action` | action name | Yes | `action` attribute | The action fired on its own to check again. |
+| `interval` | number |  | `interval` attribute | Seconds between checks. Defaults to 2. |
+| `cancel` | [Button](#button) |  | `cancel` slot | A way to stop waiting. |
+
+Children: [QrCode](#qrcode), [Notice](#notice), in the element's default slot.

@@ -88,8 +88,25 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
       const tr = checkTransition(t, `${at}.on.${event}`);
       if (tr) on[event] = tr;
     }
+    // A decision state: "always" instead of "on" and a view.
+    let always: Transition[] | null = null;
+    if (s.always !== undefined) {
+      if (!Array.isArray(s.always) || s.always.length === 0) err(`${at}.always: must be a list of transitions`);
+      else {
+        always = [];
+        s.always.forEach((t, i) => {
+          const tr = checkTransition(t, `${at}.always[${i}]`);
+          if (!tr) return;
+          if (tr.invoke !== null || tr.onError !== null) err(`${at}.always[${i}]: a decision cannot invoke a side effect`);
+          always!.push(tr);
+        });
+        if (always.length && always.at(-1)!.guard !== null) err(`${at}.always: the last entry needs no guard, so the decision always moves on`);
+        if (final || Object.keys(on).length > 0 || s.view !== undefined) err(`${at}: a decision state has only "always", no "on", view or final type`);
+        if (name === initial) err(`${at}: the initial state cannot be a decision state`);
+      }
+    }
     if (final && Object.keys(on).length > 0) err(`${at}: a final state cannot have transitions`);
-    if (!final && Object.keys(on).length === 0) err(`${at}: dead end; a state that is not final needs a transition`);
+    if (!final && always === null && Object.keys(on).length === 0) err(`${at}: dead end; a state that is not final needs a transition`);
     const found: Found = { copyKeys: [], actions: [], inputs: [] };
     if (s.view !== undefined) {
       schemas.validate(s.view, `${at}.view`, errors, found);
@@ -104,6 +121,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
       outcome: final && typeof s.outcome === 'string' ? s.outcome : null,
       view: s.view === undefined ? null : (s.view as unknown as ViewNode),
       on,
+      always,
       inputs: found.inputs,
     };
   }
@@ -116,11 +134,23 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     if (reached.has(name)) continue;
     reached.add(name);
     const s = states[name]!;
-    const next = Object.values(s.on).flatMap((t) => [t.target, t.onError]);
+    const next = [...Object.values(s.on), ...(s.always ?? [])].flatMap((t) => [t.target, t.onError]);
     if (!s.final) next.push(...Object.values(anyEvents).flatMap((t) => [t.target, t.onError]), ...timers.map((t) => t.target));
     for (const n of next) if (n && states[n] && !reached.has(n)) queue.push(n);
   }
   for (const name of stateNames) if (!reached.has(name)) err(`machine.states.${name}: unreachable from ${initial}`);
+
+  // Decision states that lead to each other in a loop would never come to rest.
+  for (const start of Object.values(states).filter((s) => s.always)) {
+    const seen = new Set<string>();
+    const walk = (name: string): boolean => {
+      if (name === start.name && seen.size > 0) return true;
+      if (seen.has(name)) return false;
+      seen.add(name);
+      return (states[name]?.always ?? []).some((t) => walk(t.target));
+    };
+    if (walk(start.name)) err(`machine.states.${start.name}.always: decision states lead back to ${start.name} in a loop`);
+  }
 
   const tier = typeof raw.tier === 'string' ? raw.tier : null;
   for (const { key, at } of usedKeys) {

@@ -71,8 +71,32 @@ final class JourneyCompiler {
                 Journey.Transition tr = transition(t, at + ".on." + event, stateNames, declaredGuards, err);
                 if (tr != null) on.put(event, tr);
             });
+            // A decision state: "always" instead of "on" and a view.
+            List<Journey.Transition> always = null;
+            if (s.containsKey("always")) {
+                if (!(s.get("always") instanceof List<?> list) || list.isEmpty()) {
+                    err.add(at + ".always: must be a list of transitions");
+                } else {
+                    always = new ArrayList<>();
+                    for (int i = 0; i < list.size(); i++) {
+                        Journey.Transition tr = transition(list.get(i), at + ".always[" + i + "]", stateNames, declaredGuards, err);
+                        if (tr == null) continue;
+                        if (tr.invoke() != null || tr.onError() != null) {
+                            err.add(at + ".always[" + i + "]: a decision cannot invoke a side effect");
+                        }
+                        always.add(tr);
+                    }
+                    if (!always.isEmpty() && always.get(always.size() - 1).guard() != null) {
+                        err.add(at + ".always: the last entry needs no guard, so the decision always moves on");
+                    }
+                    if (fin || !on.isEmpty() || s.containsKey("view")) {
+                        err.add(at + ": a decision state has only \"always\", no \"on\", view or final type");
+                    }
+                    if (name.equals(initial)) err.add(at + ": the initial state cannot be a decision state");
+                }
+            }
             if (fin && !on.isEmpty()) err.add(at + ": a final state cannot have transitions");
-            if (!fin && on.isEmpty()) err.add(at + ": dead end; a state that is not final needs a transition");
+            if (!fin && always == null && on.isEmpty()) err.add(at + ": dead end; a state that is not final needs a transition");
             Schemas.Found found = new Schemas.Found();
             if (s.containsKey("view")) {
                 schemas.validate(s.get("view"), at + ".view", found);
@@ -85,7 +109,7 @@ final class JourneyCompiler {
                 usedKeys.addAll(found.copyKeys);
             }
             Map<String, Object> view = s.get("view") instanceof Map<?, ?> v ? Json.obj(v) : null;
-            states.put(name, new Journey.State(name, fin, fin ? (String) s.get("outcome") : null, view, on, found.inputs));
+            states.put(name, new Journey.State(name, fin, fin ? (String) s.get("outcome") : null, view, on, always, found.inputs));
         });
 
         // Reachability from the initial state; anyState targets are reachable once any non-final state is.
@@ -101,6 +125,7 @@ final class JourneyCompiler {
                 next.add(t.target());
                 next.add(t.onError());
             });
+            if (s.always() != null) s.always().forEach(t -> next.add(t.target()));
             if (!s.fin()) {
                 anyEvents.values().forEach(t -> {
                     next.add(t.target());
@@ -112,6 +137,13 @@ final class JourneyCompiler {
         }
         for (String name : stateNames) {
             if (!reached.contains(name)) err.add("machine.states." + name + ": unreachable from " + initial);
+        }
+
+        // Decision states that lead to each other in a loop would never come to rest.
+        for (Journey.State start : states.values()) {
+            if (start.always() != null && loopsBack(start.name(), start.name(), new HashSet<>(), states)) {
+                err.add("machine.states." + start.name() + ".always: decision states lead back to " + start.name() + " in a loop");
+            }
         }
 
         Object tier = raw.get("tier");
@@ -146,6 +178,17 @@ final class JourneyCompiler {
 
     private interface Errors {
         void add(String message);
+    }
+
+    private static boolean loopsBack(String start, String name, Set<String> seen, Map<String, Journey.State> states) {
+        if (name.equals(start) && !seen.isEmpty()) return true;
+        if (!seen.add(name)) return false;
+        Journey.State s = states.get(name);
+        if (s == null || s.always() == null) return false;
+        for (Journey.Transition t : s.always()) {
+            if (loopsBack(start, t.target(), seen, states)) return true;
+        }
+        return false;
     }
 
     private static Journey.Transition transition(

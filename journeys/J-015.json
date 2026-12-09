@@ -1,0 +1,131 @@
+{
+  "$schema": "https://atlas.example.com/schemas/journey/1.json",
+  "id": "J-015",
+  "name": "Identified with BankID",
+  "version": 1,
+  "tier": "core",
+  "lifecycle": "onboard",
+  "persona": "freelancer",
+  "goal": "Prove who I am, so I can sign up and send invoices",
+  "trio": { "owner": "pm-identity", "ux": "designer-identity", "engineering": "tl-identity" },
+  "channels": ["web"],
+  "locales": ["en", "sv"],
+
+  "health": {
+    "effectiveness": { "metric": "success_rate", "green": 0.9, "amber": 0.8 },
+    "efficiency": { "metric": "median_minutes_to_final", "green": 1, "amber": 2 },
+    "satisfaction": { "metric": "task_csat", "green": 4.2, "amber": 3.8 },
+    "coverage": { "metric": "transitions_tested", "green": 1.0, "amber": 0.8 },
+    "inclusion": { "metric": "max_completion_gap_between_groups", "green": 0.05, "amber": 0.1 }
+  },
+
+  "context": {
+    "bankid": { "$ref": "schemas/context/bankid.json" },
+    "identity": { "$ref": "schemas/context/identity.json" }
+  },
+
+  "stages": [
+    { "id": "choose", "states": ["choose-device"] },
+    { "id": "approve", "states": ["waiting-qr", "check-qr", "waiting-app", "check-app", "failed"] },
+    { "id": "done", "states": ["identified", "abandoned"] }
+  ],
+
+  "history": [
+    { "version": 1, "date": "2026-12-09", "author": "design-system", "reason": "First version, against the simulated BankID service" }
+  ],
+
+  "machine": {
+    "initial": "choose-device",
+    "anyState": { "timeout": { "after": "PT10M", "target": "abandoned" } },
+    "guards": {
+      "bankidComplete": "The BankID order is complete: the user approved it in the app",
+      "bankidFailed": "The BankID order failed: cancelled in the app, expired, or refused"
+    },
+    "states": {
+      "choose-device": {
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": { "key": "j015.title" },
+            "description": { "key": "j015.choose.description" },
+            "submit": { "component": "Button", "props": { "label": { "key": "j015.choose.other-device" }, "action": "other-device", "variant": "primary" } },
+            "secondaryAction": { "component": "Button", "props": { "label": { "key": "j015.choose.this-device" }, "action": "this-device" } }
+          }
+        },
+        "on": {
+          "other-device": { "target": "waiting-qr", "invoke": "bankid.auth", "onError": "failed" },
+          "this-device": { "target": "waiting-app", "invoke": "bankid.auth", "onError": "failed" }
+        }
+      },
+      "waiting-qr": {
+        "view": {
+          "component": "Waiting@1",
+          "props": {
+            "title": { "key": "j015.title" },
+            "message": { "key": "j015.waiting.qr", "args": { "hint": "bankid.hintCode" } },
+            "action": "collect",
+            "interval": 2,
+            "cancel": { "component": "Button", "props": { "label": { "key": "common.cancel" }, "action": "cancel" } }
+          },
+          "children": [
+            { "component": "QrCode@1", "props": { "value": "bankid.qr", "label": { "key": "j015.qr.label" } } }
+          ]
+        },
+        "on": {
+          "collect": { "target": "check-qr", "invoke": "bankid.collect", "onError": "failed" },
+          "cancel": { "target": "choose-device", "invoke": "bankid.cancel" }
+        }
+      },
+      "check-qr": {
+        "always": [
+          { "target": "identified", "guard": "bankidComplete" },
+          { "target": "failed", "guard": "bankidFailed" },
+          { "target": "waiting-qr" }
+        ]
+      },
+      "waiting-app": {
+        "view": {
+          "component": "Waiting@1",
+          "props": {
+            "title": { "key": "j015.title" },
+            "message": { "key": "j015.waiting.app", "args": { "hint": "bankid.hintCode" } },
+            "action": "collect",
+            "interval": 2,
+            "cancel": { "component": "Button", "props": { "label": { "key": "common.cancel" }, "action": "cancel" } }
+          }
+        },
+        "on": {
+          "collect": { "target": "check-app", "invoke": "bankid.collect", "onError": "failed" },
+          "cancel": { "target": "choose-device", "invoke": "bankid.cancel" }
+        }
+      },
+      "check-app": {
+        "always": [
+          { "target": "identified", "guard": "bankidComplete" },
+          { "target": "failed", "guard": "bankidFailed" },
+          { "target": "waiting-app" }
+        ]
+      },
+      "failed": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "critical",
+            "message": { "key": "j015.failed", "args": { "hint": "bankid.hintCode" } },
+            "action": { "component": "Button", "props": { "label": { "key": "common.retry" }, "action": "retry" } }
+          }
+        },
+        "on": { "retry": "choose-device" }
+      },
+      "identified": {
+        "type": "final",
+        "outcome": "success",
+        "view": {
+          "component": "Confirmation@1",
+          "props": { "message": { "key": "j015.identified", "args": { "name": "identity.name" } } }
+        }
+      },
+      "abandoned": { "type": "final", "outcome": "abandoned" }
+    }
+  }
+}

@@ -238,8 +238,18 @@ export class Engine {
         }
       }
       const [next] = transition(journey.machine, snapshot, { type: firedEvent });
-      return this.commit(journey, instance, event, next.value as string, context, opts.channel);
+      return this.commit(journey, instance, event, this.decide(journey, next.value as string, context), context, opts.channel);
     });
+  }
+
+  // From a decision state, follows "always" to the state the instance rests in. Validation rules out loops.
+  private decide(journey: Journey, target: string, context: JsonObject): string {
+    let name = target;
+    for (let state = journey.states[name]!; state.always; state = journey.states[name]!) {
+      const taken = state.always.find((t) => t.guard === null || this.registry.guards[t.guard]!(context));
+      name = taken!.target;
+    }
+    return name;
   }
 
   private commit(journey: Journey, instance: Instance, event: string, target: string, context: JsonObject, channel: string): Instance {
@@ -274,7 +284,7 @@ export class Engine {
         if (!timer) return;
         const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
         const [next] = transition(journey.machine, snapshot, { type: timer.event });
-        this.commit(journey, instance, timer.event, next.value as string, instance.context, 'system');
+        this.commit(journey, instance, timer.event, this.decide(journey, next.value as string, instance.context), instance.context, 'system');
       });
     }
   }

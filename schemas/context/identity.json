@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Identity",
+  "description": "The person identified, from the BankID order's completion data.",
+  "type": "object",
+  "properties": {
+    "personalNumber": {
+      "type": "string",
+      "pattern": "^\\d{12}$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "givenName": {
+      "type": "string"
+    },
+    "surname": {
+      "type": "string"
+    }
+  }
+}

@@ -132,3 +132,41 @@ test('engine field errors and locales are turned into the user\'s language', () 
   assert.equal(pickLocale('de-DE, sv-SE;q=0.8, en;q=0.5'), 'sv');
   assert.equal(pickLocale(undefined), 'en');
 });
+
+test('a QR code gets its value from the context, and a waiting step its timing', () => {
+  const view: ViewNode = {
+    component: 'Waiting@1',
+    props: {
+      title: 'Identifiera dig med BankID',
+      message: 'Starta BankID-appen.',
+      action: 'collect',
+      interval: 2,
+      cancel: { component: 'Button', props: { label: 'Avbryt', action: 'cancel' } },
+    },
+    children: [{ component: 'QrCode@1', props: { value: 'bankid.qr', label: 'QR-kod' } }],
+  };
+  const html = renderNode(view, ctx({ actions: new Set(['collect', 'cancel']), context: { bankid: { qr: 'bankid.abc.0.def' } } }));
+  assert.equal(
+    html,
+    '<ds-waiting heading="Identifiera dig med BankID" message="Starta BankID-appen." action="collect" interval="2">' +
+      '<ds-button slot="cancel" action="cancel">Avbryt</ds-button>' +
+      '<ds-qr-code value="bankid.abc.0.def" label="QR-kod"></ds-qr-code></ds-waiting>',
+  );
+  const empty = renderNode({ component: 'QrCode', props: { value: 'bankid.qr', label: 'QR-kod' } }, ctx({ context: { bankid: { qr: null } } }));
+  assert.equal(empty, '<ds-qr-code label="QR-kod"></ds-qr-code>');
+});
+
+test('a form with no fields shows both its actions', () => {
+  const html = renderNode(
+    {
+      component: 'Form@3',
+      props: {
+        title: 'Choose',
+        submit: { component: 'Button', props: { label: 'Another device', action: 'other-device', variant: 'primary' } },
+        secondaryAction: { component: 'Button', props: { label: 'This device', action: 'this-device' } },
+      },
+    },
+    ctx({ actions: new Set(['other-device', 'this-device']) }),
+  );
+  assert.ok(html.includes('<ds-button slot="secondary-action" action="this-device">This device</ds-button>'));
+});

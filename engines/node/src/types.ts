@@ -42,6 +42,8 @@ export interface State {
   outcome: string | null;
   view: ViewNode | null;
   on: Record<string, Transition>;
+  /** A decision state's transitions, tried in order; null for every other state. */
+  always: Transition[] | null;
   inputs: Input[];
 }
 

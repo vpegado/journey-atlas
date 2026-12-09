@@ -3,6 +3,7 @@
   "common.next": { "en": "Next", "sv": "Nästa" },
   "common.edit": { "en": "Edit", "sv": "Redigera" },
   "common.retry": { "en": "Try again", "sv": "Försök igen" },
+  "common.cancel": { "en": "Cancel", "sv": "Avbryt" },
   "common.remove": { "en": "Remove", "sv": "Ta bort" },
 
   "j014.add-client.title": { "en": "Who is the invoice for?", "sv": "Vem är fakturan till?" },
@@ -33,5 +34,15 @@
   "j014.sent.message": {
     "en": "{amount} invoice sent to {client}",
     "sv": "Faktura på {amount} skickad till {client}"
-  }
+  },
+
+  "j015.title": { "en": "Identify yourself with BankID", "sv": "Identifiera dig med BankID" },
+  "j015.choose.description": { "en": "Choose where you have your BankID.", "sv": "Välj var du har ditt BankID." },
+  "j015.choose.other-device": { "en": "Mobile BankID on another device", "sv": "Mobilt BankID på annan enhet" },
+  "j015.choose.this-device": { "en": "BankID on this device", "sv": "BankID på den här enheten" },
+  "j015.waiting.qr": { "en": "{hint, select, userSign {Enter your security code in the BankID app and select Identify or Sign.} other {Start the BankID app on your phone and tap Scan QR code. Point the camera at the QR code below.}}", "sv": "{hint, select, userSign {Skriv in din säkerhetskod i BankID-appen och välj Identifiera eller Skriv under.} other {Starta BankID-appen i din mobil och tryck på Skanna QR-kod. Rikta kameran mot QR-koden här nedanför.}}" },
+  "j015.waiting.app": { "en": "{hint, select, userSign {Enter your security code in the BankID app and select Identify or Sign.} other {Start your BankID app.}}", "sv": "{hint, select, userSign {Skriv in din säkerhetskod i BankID-appen och välj Identifiera eller Skriv under.} other {Starta BankID-appen.}}" },
+  "j015.qr.label": { "en": "QR code for Mobile BankID", "sv": "QR-kod för Mobilt BankID" },
+  "j015.failed": { "en": "{hint, select, userCancel {Action cancelled.} expiredTransaction {The BankID app is not responding. Check that it is started and that you have internet access. If you don't have a valid BankID, you can get one from your bank. Then try again.} certificateErr {The BankID you are trying to use is too old or blocked. Use another BankID or get a new one from your bank.} startFailed {The QR code could not be read. Start the BankID app and scan the QR code. Check that the BankID app is up to date.} other {Unknown error. Please try again.}}", "sv": "{hint, select, userCancel {Åtgärden avbröts.} expiredTransaction {BankID-appen svarar inte. Kontrollera att den är startad och att du har internetanslutning. Om du inte har något giltigt BankID kan du skaffa ett hos din bank. Försök sedan igen.} certificateErr {Det BankID du försöker använda är för gammalt eller spärrat. Använd ett annat BankID eller skaffa ett nytt hos din bank.} startFailed {Misslyckad läsning av QR-koden. Starta BankID-appen och läs av QR-koden. Kontrollera att BankID-appen är uppdaterad.} other {Okänt fel. Försök igen.}}" },
+  "j015.identified": { "en": "You are identified as {name}", "sv": "Du är identifierad som {name}" }
 }

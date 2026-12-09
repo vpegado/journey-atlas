@@ -39,6 +39,8 @@ export const baseStyles: CSSResult = css`
 export interface ActionDetail {
   action: string;
   values?: Record<string, unknown>;
+  /** True when a component fired the action on its own, such as ds-waiting checking again. */
+  auto?: boolean;
 }
 
 declare global {

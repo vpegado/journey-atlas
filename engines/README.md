@@ -172,6 +172,84 @@ One JSON line per transition, including the start of an instance and fired timer
 
 `outcome` is `null` unless `to` is a final state.
 
+### Calling other services
+
+A journey fetches data from another service on a transition. The transition names a side effect with `invoke`, and each engine implements that name. The journey says what to call; the engines say how.
+
+**1. Name the side effect in the journey.** Add `invoke`, and usually `onError`, to the transition whose event should fetch:
+
+```json
+"enter-org-number": {
+  "view": { … },
+  "on": {
+    "next": { "target": "confirm-company", "invoke": "companies.lookup", "onError": "lookup-failed" }
+  }
+}
+```
+
+When `next` arrives, the engine validates the inputs and checks the guard, then calls `companies.lookup` with a copy of the context, which already holds the submitted values. What it returns is merged into the context, and the instance moves to `target`. If it fails, the instance moves to `onError`; without one, the event is answered `502 invoke-failed` and nothing is saved.
+
+**2. Implement it in every engine.** A journey whose `invoke` names a side effect an engine lacks fails validation there, so add it to all three. A side effect receives the context and returns only the part to merge, here `company`.
+
+In Node, add it to `services` in [`node/src/registry.ts`](node/src/registry.ts). It is an async function; throwing fails it. Pass the signal on, so the request stops when the engine stops waiting:
+
+```ts
+'companies.lookup': async (ctx, signal) => {
+  const org = encodeURIComponent(String(getPath(ctx, 'company.orgNumber') ?? ''));
+  const res = await fetch(`${COMPANIES_URL}/companies/${org}`, { signal });
+  if (!res.ok) throw new ServiceError(`companies service answered ${res.status}`);
+  const c = await res.json();
+  return { company: { name: c.name, address: c.address } };
+},
+```
+
+In Elixir, add it to `services/0` in [`JourneyAtlas.Handlers`](elixir/lib/journey_atlas/handlers.ex). It returns `{:ok, result}` or `{:error, reason}`. This uses [Req](https://hexdocs.pm/req), which would be a new dependency:
+
+```elixir
+"companies.lookup" => fn ctx ->
+  org = URI.encode_www_form(to_string(Util.get_path(ctx, "company.orgNumber") || ""))
+
+  case Req.get(companies_url() <> "/companies/" <> org, retry: false) do
+    {:ok, %{status: 200, body: c}} -> {:ok, %{"company" => %{"name" => c["name"], "address" => c["address"]}}}
+    {:ok, %{status: status}} -> {:error, "companies service answered #{status}"}
+    {:error, e} -> {:error, Exception.message(e)}
+  end
+end
+```
+
+In Java, add it to `SERVICES` in [`Handlers`](java/src/main/java/journeyatlas/engine/Handlers.java). It returns the result, or throws `ServiceException` to fail:
+
+```java
+"companies.lookup", ctx -> {
+    String org = URLEncoder.encode(String.valueOf(Json.getPath(ctx, "company.orgNumber")), StandardCharsets.UTF_8);
+    HttpRequest request = HttpRequest.newBuilder(URI.create(COMPANIES_URL + "/companies/" + org)).build();
+    try {
+        HttpResponse<String> res = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+        if (res.statusCode() != 200) throw new ServiceException("companies service answered " + res.statusCode());
+        Map<String, Object> c = Json.obj(Json.parse(res.body()));
+        return map("company", map("name", c.get("name"), "address", c.get("address")));
+    } catch (IOException | InterruptedException e) {
+        throw new ServiceException("companies service: " + e);
+    }
+},
+```
+
+In Node any exception fails the call. In Java only `ServiceException` does: another exception answers 500, so catch what the client throws, as above. In every engine a call that runs past `INVOKE_TIMEOUT_MS` fails too.
+
+**3. Use what it returned.** The result is ordinary context:
+
+- Views show it through message arguments, such as `"args": { "name": "company.name" }`.
+- Guards check it, so a later event can depend on it.
+- To branch on it at once, make `target` a decision state, whose `always` entries pick the next state from the result.
+- To wait on a slow service, poll it. J-015 does this: its `Waiting@1` view has `"action": "collect", "interval": 2`, so the client sends `collect` every two seconds. That event invokes `bankid.collect`, and the decision state `check-qr` either moves on or goes back to waiting.
+
+**Limits.**
+
+- Only a transition from an event can invoke. Entering a state, a timer and a decision state's `always` entries cannot. To have data ready when a state is shown, fetch it on the transition that leads there.
+- The call happens inside the request. The client waits for it, and so do other events on the same instance. Reads do not wait. `INVOKE_TIMEOUT_MS` bounds the wait. The engine then stops waiting and tries to cancel the call, but a request already sent may still take effect.
+- A failed call is not retried. The user can send the event again, or a timer can move the instance on.
+- A side effect runs once per event, before the save. If the save then fails, such as when the database cannot be reached, nothing is saved but the call has happened. Services that change something should therefore treat a repeated request as one, for example with an idempotency key from the context.
+
 ### Guards and side effects for J-014
 
 The journey file names guards and side effects; each engine implements them as named functions.

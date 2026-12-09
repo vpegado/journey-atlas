@@ -153,6 +153,35 @@ async function main() {
   const CLIENTS = Number(args.clients ?? (PIN ? PIN.client.split(',').length : Math.max(1, Math.floor(availableParallelism() / 4))));
   const CLK_TCK = Number(spawnSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }).stdout.trim() || 100);
 
+  // A Postgres of the benchmark's own, in the temporary folder as the engines' logs are, so on
+  // Linux usually in memory, where a commit does not wait for a disk. It runs on the engine's
+  // cores, and its CPU is measured with the engine's.
+  const PG = join(root, 'engines/postgres.sh');
+  const PG_PORT = 5498;
+  const pgData = mkdtempSync(join(tmpdir(), 'atlas-bench-postgres-'));
+  const pgEnv = { ...process.env, ATLAS_PGDATA: pgData, PGPORT: String(PG_PORT) };
+  const pg = (...a) => spawnSync(PIN ? 'taskset' : PG, PIN ? ['-c', PIN.engine, PG, ...a] : a, { env: pgEnv, stdio: ['ignore', 'ignore', 'inherit'] });
+  if (pg('start').status !== 0) throw new Error('engines/postgres.sh start failed');
+  const postmaster = Number(readFileSync(join(pgData, 'postmaster.pid'), 'utf8').split('\n')[0]);
+  let running = null; // the engine being measured
+  let runningWork = null; // and its folder
+  // Interrupted, the benchmark still stops the engine and its Postgres.
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.on(signal, () => {
+      if (running) {
+        try {
+          process.kill(-running.pid, 'SIGKILL');
+        } catch {
+          // Already gone.
+        }
+      }
+      pg('stop');
+      rmSync(pgData, { recursive: true, force: true });
+      if (runningWork) rmSync(runningWork, { recursive: true, force: true });
+      process.exit(130);
+    });
+  }
+
   const ENGINES = {
     node: { port: 4201, dir: 'engines/node', cmd: ['node', 'src/main.ts'] },
     elixir: {
@@ -200,6 +229,7 @@ async function main() {
       threads,
       clientBusiest: Math.max(...results.map((r) => r.cpuMs)) / DURATION,
       engineCpu: engineUse.cpu,
+      postgresCpu: engineUse.postgresCpu,
     };
   }
 
@@ -246,7 +276,8 @@ async function main() {
 
   /**
    * Summed over the process and its children: resident memory now and at its peak (the kernel's
-   * high-water mark, so nothing samples during a run), in MiB, and CPU seconds used so far.
+   * high-water mark, so nothing samples during a run), in MiB, and CPU seconds used so far, also by
+   * children that have ended.
    */
   function usage(pid) {
     let rss = 0;
@@ -255,7 +286,9 @@ async function main() {
     for (const p of tree(pid)) {
       try {
         const fields = readFileSync(`/proc/${p}/stat`, 'utf8').split(') ')[1].split(' ');
-        cpu += (Number(fields[11]) + Number(fields[12])) / CLK_TCK; // utime, stime
+        // utime and stime, plus cutime and cstime: the CPU of children that have ended, such as the
+        // Postgres backend of a connection that closed, which would otherwise drop out of the sum.
+        cpu += (Number(fields[11]) + Number(fields[12]) + Number(fields[13]) + Number(fields[14])) / CLK_TCK;
         const status = readFileSync(`/proc/${p}/status`, 'utf8');
         rss += Number(/^VmRSS:\s+(\d+)/m.exec(status)?.[1] ?? 0);
         peak += Number(/^VmHWM:\s+(\d+)/m.exec(status)?.[1] ?? 0);
@@ -287,7 +320,7 @@ async function main() {
         ...e.env,
         PORT: String(e.port),
         JOURNEY_DIRS: 'journeys',
-        DATABASE: join(work, 'atlas.db'),
+        DATABASE_URL: `postgres://atlas@localhost:${PG_PORT}/atlas_bench_${name}`,
         ANALYTICS_LOG: join(work, 'analytics.ndjson'),
       },
     });
@@ -325,15 +358,20 @@ async function main() {
     console.error(`${name}: building`);
     build(name, e);
     const work = mkdtempSync(join(tmpdir(), `atlas-bench-${name}-`));
+    runningWork = work;
+    const db = `atlas_bench_${name}`;
+    if (pg('createdb', db).status !== 0) throw new Error(`createdb ${db} failed`);
     try {
       const { child, startup } = await startEngine(name, e, work);
+      running = child;
       const idle = usage(child.pid).rss;
       console.error(`${name}: up in ${f(startup, 2)} s, ${f(idle, 0)} MiB`);
       const results = [];
-      // The engine's CPU over a measurement.
+      // The engine's and Postgres's CPU over a measurement.
       const sampleEngine = () => {
         const before = usage(child.pid);
-        return { stop: () => ({ cpu: usage(child.pid).cpu - before.cpu }) };
+        const postgresBefore = usage(postmaster);
+        return { stop: () => ({ cpu: usage(child.pid).cpu - before.cpu, postgresCpu: usage(postmaster).cpu - postgresBefore.cpu }) };
       };
       for (const w of args.workloads.split(',')) {
         const workload = WORKLOADS[w];
@@ -351,7 +389,8 @@ async function main() {
             p95: pct(r.latencies, 95),
             p99: pct(r.latencies, 99),
             engineCores: r.engineCpu / seconds,
-            cpuMsPerRequest: (r.engineCpu * 1000) / r.latencies.length,
+            postgresCores: r.postgresCpu / seconds,
+            cpuMsPerRequest: ((r.engineCpu + r.postgresCpu) * 1000) / r.latencies.length,
             clientThreads: r.threads,
             clientBusiestPercent: r.clientBusiest * 100,
             errors: r.errors,
@@ -359,7 +398,7 @@ async function main() {
           results.push(row);
           console.error(
             `${name}: ${w} ×${concurrency}: ${f(row.perSecond, 0)} req/s, p50 ${f(row.p50, 2)} ms, p99 ${f(row.p99, 2)} ms, ` +
-              `engine ${f(row.engineCores, 1)} cores, client busiest ${f(row.clientBusiestPercent, 0)} %`,
+              `engine ${f(row.engineCores, 1)} cores, postgres ${f(row.postgresCores, 1)}, client busiest ${f(row.clientBusiestPercent, 0)} %`,
           );
         }
       }
@@ -368,20 +407,26 @@ async function main() {
       return { engine: name, startup, idleMiB: idle, peakMiB: peak, results };
     } finally {
       rmSync(work, { recursive: true, force: true });
+      pg('dropdb', '--if-exists', db);
     }
   }
 
   const report = [];
-  for (const name of args.engines.split(',')) report.push(await benchEngine(name));
+  try {
+    for (const name of args.engines.split(',')) report.push(await benchEngine(name));
+  } finally {
+    pg('stop');
+    rmSync(pgData, { recursive: true, force: true });
+  }
 
   const lines = [];
   lines.push(`# Engine benchmark, ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`, '');
   lines.push(
     `${DURATION / 1000} s per run after ${WARMUP / 1000} s of warm-up, with up to ${CLIENTS} client threads. ` +
       (PIN
-        ? `The engine ran on ${PIN.engineCores} physical cores (CPUs ${PIN.engine}) and the client on the other ${PIN.clientCores} (CPUs ${PIN.client}). `
+        ? `The engine and Postgres ran on ${PIN.engineCores} physical cores (CPUs ${PIN.engine}) and the client on the other ${PIN.clientCores} (CPUs ${PIN.client}). `
         : `Engine and client shared ${availableParallelism()} CPUs, unpinned. `) +
-      'Latency in ms. Engine cores is the CPU the engine used, in cores; CPU ms/req is that per request. ' +
+      'Latency in ms. Engine cores and Postgres cores are the CPU each used, in cores; CPU ms/req is both together per request. ' +
       'Client busiest is the busiest client thread: near 100 % the client, not the engine, sets the pace.',
     '',
   );
@@ -390,15 +435,15 @@ async function main() {
   for (const w of args.workloads.split(',')) {
     lines.push('', `## ${w}: ${WORKLOADS[w].describe}`, '');
     lines.push(
-      '| Engine | Concurrency | Requests/s | p50 | p95 | p99 | Engine cores | CPU ms/req | Client busiest | Errors |',
-      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      '| Engine | Concurrency | Requests/s | p50 | p95 | p99 | Engine cores | Postgres cores | CPU ms/req | Client busiest | Errors |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     );
     for (const concurrency of LEVELS) {
       for (const r of report) {
         const x = r.results.find((y) => y.workload === w && y.concurrency === concurrency);
         lines.push(
           `| ${r.engine} | ${concurrency} | ${f(x.perSecond, 0)} | ${f(x.p50, 2)} | ${f(x.p95, 2)} | ${f(x.p99, 2)} | ` +
-            `${f(x.engineCores, 1)} | ${f(x.cpuMsPerRequest, 3)} | ${f(x.clientBusiestPercent, 0)} % | ${x.errors} |`,
+            `${f(x.engineCores, 1)} | ${f(x.postgresCores, 1)} | ${f(x.cpuMsPerRequest, 3)} | ${f(x.clientBusiestPercent, 0)} % | ${x.errors} |`,
         );
       }
     }

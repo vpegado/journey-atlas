@@ -38,7 +38,7 @@ function analyticsSink(target: string): (event: AnalyticsEvent) => void {
   return (event) => writeSync(fd, `${JSON.stringify(event)}\n`);
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const config = loadConfig();
   const { schemas, copy, journeys, errors } = loadJourneys(config);
   if (errors.length) {
@@ -51,13 +51,14 @@ function main(): void {
   }
 
   if (cluster.isPrimary) {
-    const store = new Store(config.database);
+    const store = new Store(config.databaseUrl, 1);
+    await store.migrate();
     for (const j of journeys.values()) {
-      if (store.saveDefinition(j.id, j.version, JSON.stringify(j.raw))) {
+      if (await store.saveDefinition(j.id, j.version, JSON.stringify(j.raw))) {
         console.warn(`${j.id} v${j.version} changed without a version bump; running instances now use the new file`);
       }
     }
-    store.close();
+    await store.close();
     const ready = `journey-atlas node engine on :${config.port} with ${[...journeys.keys()].join(', ')}`;
     if (config.workers > 1) return primary(config.workers, ready);
     return serve(config, { schemas, copy, journeys }, true, ready);
@@ -99,7 +100,7 @@ function primary(workers: number, ready: string): void {
 // Serves the journey API in this process, sweeping timers if `sweep`.
 function serve(config: Config, loaded: Pick<ReturnType<typeof loadJourneys>, 'schemas' | 'copy' | 'journeys'>, sweep: boolean, ready?: string): void {
   const { schemas, copy, journeys } = loaded;
-  const store = new Store(config.database);
+  const store = new Store(config.databaseUrl);
   const engine = new Engine({ journeys, store, schemas, copy, registry, analytics: analyticsSink(config.analyticsLog) });
 
   let sweeping = false;
@@ -124,8 +125,7 @@ function serve(config: Config, loaded: Pick<ReturnType<typeof loadJourneys>, 'sc
   const stop = () => {
     clearInterval(sweeper);
     server.close(() => {
-      store.close();
-      process.exit(0);
+      void store.close().finally(() => process.exit(0));
     });
     // Keep-alive connections would hold the server open.
     server.closeIdleConnections();
@@ -134,4 +134,9 @@ function serve(config: Config, loaded: Pick<ReturnType<typeof loadJourneys>, 'sc
   process.on('SIGTERM', stop);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}

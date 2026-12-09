@@ -17,7 +17,7 @@ defmodule JourneyAtlas.Application do
           System.halt(1)
       end
 
-    # The store starts first, so journeys are installed before the API takes requests.
+    # The store starts and creates its tables first, so journeys are installed before the API takes requests.
     rest = [
       {JourneyAtlas.Analytics, config.analytics_log},
       {Registry, keys: :unique, name: JourneyAtlas.InstanceRegistry},
@@ -27,7 +27,8 @@ defmodule JourneyAtlas.Application do
     ]
 
     with {:ok, pid} <-
-           Supervisor.start_link(JourneyAtlas.Store.child_specs(config.database), strategy: :one_for_one, name: JourneyAtlas.Supervisor),
+           Supervisor.start_link([{JourneyAtlas.Store, config.database_url}], strategy: :one_for_one, name: JourneyAtlas.Supervisor),
+         :ok <- JourneyAtlas.Store.migrate(),
          :ok <- Engine.install(runtime),
          :ok <- Enum.each(rest, &({:ok, _} = Supervisor.start_child(JourneyAtlas.Supervisor, &1))) do
       IO.puts("journey-atlas elixir engine on :#{config.port} with #{runtime.journeys |> Map.keys() |> Enum.join(", ")}")

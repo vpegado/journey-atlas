@@ -45,7 +45,7 @@ public class Application {
             return;
         }
 
-        Store store = new Store(config.database());
+        Store store = new Store(config.databaseUrl());
         for (Journey j : journeys.values()) {
             if (store.saveDefinition(j.id(), j.version(), Json.write(j.raw()))) {
                 System.err.println(j.id() + " v" + j.version() + " changed without a version bump; running instances now use the new file");

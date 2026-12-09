@@ -92,13 +92,13 @@ export function createApp(engine: Engine, { defaultLocale, coverageFiles = [] }:
   const startInstance: Handler = async (req, res, [id = '']) => {
     engine.journey(id);
     const body = await readJson(req);
-    const instance = engine.start(id, body, channelOf(req));
+    const instance = await engine.start(id, body, channelOf(req));
     instanceResponse(req, res, instance, 201, { Location: `/journeys/${id}/instances/${instance.id}` });
   };
 
-  const getInstance: Handler = (req, res, [id = '', iid = '']) => instanceResponse(req, res, engine.get(id, iid), 200);
+  const getInstance: Handler = async (req, res, [id = '', iid = '']) => instanceResponse(req, res, await engine.get(id, iid), 200);
 
-  const getHistory: Handler = (_req, res, [id = '', iid = '']) => send(res, 200, { entries: engine.history(id, iid) });
+  const getHistory: Handler = async (_req, res, [id = '', iid = '']) => send(res, 200, { entries: await engine.history(id, iid) });
 
   const fireEvent: Handler = async (req, res, [id = '', iid = '', event = '']) => {
     const body = (await readJson(req)) ?? {};
@@ -113,14 +113,14 @@ export function createApp(engine: Engine, { defaultLocale, coverageFiles = [] }:
   };
 
   // The health dashboard: HTML for browsers, JSON when asked for. See "Health dashboard" in engines/README.md.
-  const health = (req: IncomingMessage, res: ServerResponse, url: URL) => {
+  const health = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     if (req.method !== 'GET') throw new Problem(405, 'method-not-allowed', 'Method not allowed', `${req.method} is not allowed here`);
     const days = Number(url.searchParams.get('days') ?? '28');
     const min = Number(url.searchParams.get('min') ?? '20');
     if (!(days > 0) || !Number.isInteger(min) || min < 1) {
       throw new Problem(400, 'bad-request', 'Bad request', 'days must be above 0, and min a whole number of at least 1');
     }
-    const report = healthReport([...engine.journeys.values()], engine.healthRows(), readCoverage(coverageFiles), { now: engine.now(), days, minSample: min });
+    const report = healthReport([...engine.journeys.values()], await engine.healthRows(), readCoverage(coverageFiles), { now: engine.now(), days, minSample: min });
     const accept = (req.headers.accept ?? '').toLowerCase();
     const json = accept.includes('application/json') && !accept.includes('text/html');
     const body = json ? JSON.stringify(report) : healthHtml(report);
@@ -145,7 +145,7 @@ export function createApp(engine: Engine, { defaultLocale, coverageFiles = [] }:
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
-      if (url.pathname === '/health') return health(req, res, url);
+      if (url.pathname === '/health') return await health(req, res, url);
       if (!acceptable(req.headers.accept)) {
         throw new Problem(406, 'not-acceptable', 'Not acceptable', `This server serves ${MEDIA_TYPE}`);
       }

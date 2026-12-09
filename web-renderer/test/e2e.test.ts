@@ -1,8 +1,9 @@
-// Runs the Node engine on a throwaway database, puts the renderer in front of it, and walks J-014
+// Runs the Node engine on a throwaway database on the local Postgres (engines/postgres.sh), puts the
+// renderer in front of it, and walks J-014
 // the way htmx does: HX-Request, JSON bodies, and If-Match from the step's hx-headers.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,15 +18,25 @@ import { ASSETS } from '../src/main.ts';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const ENGINE_PORT = 4199;
 const work = mkdtempSync(join(tmpdir(), 'renderer-e2e-'));
+const postgres = (...args: string[]) => spawnSync(join(root, 'engines/postgres.sh'), args, { stdio: ['ignore', 'ignore', 'inherit'] });
+const database = `atlas_renderer_e2e_${process.pid}`;
 let engine: ChildProcess;
 let server: Server;
 let base: string;
 const logs: string[] = [];
 
 before(async () => {
+  assert.equal(postgres('start').status, 0, 'engines/postgres.sh start failed');
+  assert.equal(postgres('createdb', database).status, 0, `createdb ${database} failed`);
   engine = spawn(process.execPath, ['src/main.ts'], {
     cwd: join(root, 'engines/node'),
-    env: { ...process.env, PORT: String(ENGINE_PORT), DATABASE: join(work, 'atlas.db'), ANALYTICS_LOG: join(work, 'analytics.ndjson') },
+    env: {
+      ...process.env,
+      PORT: String(ENGINE_PORT),
+      WORKERS: '1',
+      DATABASE_URL: `postgres://atlas@localhost:${process.env.PGPORT ?? 5432}/${database}`,
+      ANALYTICS_LOG: join(work, 'analytics.ndjson'),
+    },
     stdio: 'ignore',
   });
   for (let i = 0; ; i++) {
@@ -48,6 +59,7 @@ after(() => {
   const analytics = join(work, 'analytics.ndjson');
   if (process.env.ANALYTICS_OUT && existsSync(analytics)) appendFileSync(process.env.ANALYTICS_OUT, readFileSync(analytics));
   rmSync(work, { recursive: true, force: true });
+  postgres('dropdb', '--force', '--if-exists', database);
 });
 
 const ifMatch = (html: string) => JSON.parse(decode(html.match(/hx-headers="([^"]*)"/)![1]!))['If-Match'] as string;

@@ -9,7 +9,7 @@ export interface Config {
   journeyDirs: string[];
   copyFiles: string[];
   schemaDir: string;
-  database: string;
+  databaseUrl: string;
   analyticsLog: string;
   timerPollMs: number;
   defaultLocale: string;
@@ -27,7 +27,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     journeyDirs: list(env.JOURNEY_DIRS ?? 'journeys'),
     copyFiles: list(env.COPY_FILES ?? 'copy/catalog.json'),
     schemaDir: fromRoot(env.SCHEMA_DIR ?? 'schemas/components'),
-    database: env.DATABASE === ':memory:' ? ':memory:' : fromRoot(env.DATABASE ?? 'engines/node/data/atlas.db'),
+    databaseUrl: env.DATABASE_URL ?? 'postgres://atlas@localhost:5432/atlas_node',
     analyticsLog: env.ANALYTICS_LOG === '-' ? '-' : fromRoot(env.ANALYTICS_LOG ?? 'engines/node/data/analytics.ndjson'),
     timerPollMs: Number(env.TIMER_POLL_MS ?? 1000),
     defaultLocale: env.DEFAULT_LOCALE ?? 'en',

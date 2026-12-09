@@ -20,7 +20,7 @@ defmodule JourneyAtlas.MixProject do
     [
       {:bandit, "~> 1.15"},
       {:plug, "~> 1.20"},
-      {:exqlite, "~> 0.44.0"}
+      {:postgrex, "~> 0.23.0"}
     ]
   end
 end

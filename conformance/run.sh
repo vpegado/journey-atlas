@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Starts one engine on a throwaway database and runs the conformance suite against it.
+# Starts one engine on a throwaway database, on the local Postgres (engines/postgres.sh), and runs
+# the conformance suite against it.
 # Usage: conformance/run.sh node|elixir|java
 # With ANALYTICS_OUT=<file>, the run's analytics events are appended there, so the health
 # dashboard can measure which transitions the suite covers; see conformance/coverage.sh.
@@ -8,7 +9,14 @@ set -euo pipefail
 engine="${1:?usage: conformance/run.sh node|elixir|java}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
-trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$work"' EXIT
+db="atlas_conformance_${engine}_$$"
+pid=""
+cleanup() {
+  if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  "$root/engines/postgres.sh" dropdb --if-exists "$db" 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
 
 case "$engine" in
   node)   port=4101; dir="$root/engines/node";   cmd=(node src/main.ts);  validate=(node src/main.ts --validate) ;;
@@ -42,7 +50,9 @@ done
 export PORT="$port"
 export JOURNEY_DIRS="journeys:conformance/journeys"
 export COPY_FILES="copy/catalog.json:conformance/copy.json"
-export DATABASE="$work/atlas.db"
+"$root/engines/postgres.sh" start > /dev/null
+"$root/engines/postgres.sh" createdb "$db"
+export DATABASE_URL="postgres://atlas@localhost:${PGPORT:-5432}/$db"
 export ANALYTICS_LOG="$work/analytics.ndjson"
 export TIMER_POLL_MS=200
 export COVERAGE_FILES="conformance/coverage-fixture.ndjson"

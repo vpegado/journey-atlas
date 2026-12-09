@@ -1,6 +1,6 @@
 # Java engine
 
-The Java/Spring option from [Architecture](../../docs/design/Architecture.md#runtime-engine): our own interpreter, written from scratch, in Spring Boot 4. Events on one instance apply one at a time under a lock striped by instance id, and saves also check the instance's version, as in the other engines. Writes go through one SQLite connection, one at a time; reads borrow one of a pool of read-only connections, one per CPU.
+The Java/Spring option from [Architecture](../../docs/design/Architecture.md#runtime-engine): our own interpreter, written from scratch, in Spring Boot 4. Events on one instance apply one at a time under a lock striped by instance id, and saves also check the instance's version, as in the other engines. Reads and saves borrow one of a pool of Postgres connections, one per CPU, and each save is one statement.
 
 ```sh
 mvn package                                    # builds target/journey-atlas-engine.jar and runs unit tests
@@ -8,7 +8,7 @@ java -jar target/journey-atlas-engine.jar      # http://localhost:4003
 java -jar target/journey-atlas-engine.jar --validate
 ```
 
-Run it from inside the repository, or set `ATLAS_ROOT` to the repository root, because the default paths are relative to the root. Requires Java 25. Dependencies: Spring Web MVC and sqlite-jdbc.
+Run it from inside the repository, or set `ATLAS_ROOT` to the repository root, because the default paths are relative to the root. Requires Java 25. Dependencies: Spring Web MVC and the PostgreSQL JDBC driver.
 
 | Class | Role |
 | --- | --- |
@@ -17,7 +17,7 @@ Run it from inside the repository, or set `ATLAS_ROOT` to the repository root, b
 | `Copy`, `Icu` | Copy catalog, locale negotiation, ICU message subset |
 | `Engine` | Transition rules, timers, representation, analytics |
 | `Handlers` | Guards and side effects that journeys name |
-| `Store` | SQLite tables shared by all engines |
+| `Store` | Postgres tables shared by all engines |
 | `JourneyController` | Journey API |
 | `Application` | Validates journeys before Spring starts, then starts the API and the timer sweeper |
 

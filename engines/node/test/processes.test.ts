@@ -1,9 +1,9 @@
-// Several processes on one database, as with WORKERS > 1: two engines share a SQLite file.
+// Several processes on one database, as with WORKERS > 1: two engines share a throwaway database
+// on the Postgres in DATABASE_URL (engines/postgres.sh start).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import pg from 'pg';
 import { loadConfig } from '../src/config.ts';
 import { Engine, Problem } from '../src/engine.ts';
 import { loadJourneys } from '../src/main.ts';
@@ -15,9 +15,19 @@ const CLIENT = { 'client.name': 'Acme AB', 'client.email': 'billing@acme.example
 const INVOICE = { 'invoice.lines': [{ description: 'Design work', amount: 12500 }], 'invoice.amount': 12500, 'invoice.dueDate': '2026-12-31' };
 const opts = { channel: 'test' };
 
-function twoProcesses() {
-  const dir = mkdtempSync(join(tmpdir(), 'atlas-processes-'));
-  const { schemas, copy, journeys } = loadJourneys(loadConfig({}));
+async function twoProcesses() {
+  const config = loadConfig();
+  const { schemas, copy, journeys } = loadJourneys(config);
+  const admin = new URL(config.databaseUrl);
+  admin.pathname = '/postgres';
+  const name = `atlas_test_${randomBytes(4).toString('hex')}`;
+  const url = new URL(admin);
+  url.pathname = `/${name}`;
+  const adminDb = new pg.Client({ connectionString: admin.href });
+  await adminDb.connect();
+  await adminDb.query(`CREATE DATABASE ${name}`);
+  const stores = [new Store(url.href), new Store(url.href)];
+  await stores[0]!.migrate();
   let sends = 0;
   const services = {
     ...registry.services,
@@ -27,34 +37,39 @@ function twoProcesses() {
       return registry.services['invoices.send']!(ctx);
     },
   };
-  const engines = [0, 1].map(
-    () => new Engine({ journeys, store: new Store(join(dir, 'atlas.db')), schemas, copy, registry: { ...registry, services }, analytics: () => {} }),
+  const engines = stores.map(
+    (store) => new Engine({ journeys, store, schemas, copy, registry: { ...registry, services }, analytics: () => {} }),
   ) as [Engine, Engine];
-  return { engines, sends: () => sends, done: () => rmSync(dir, { recursive: true, force: true }) };
+  const done = async () => {
+    await Promise.all(stores.map((s) => s.close()));
+    await adminDb.query(`DROP DATABASE ${name}`);
+    await adminDb.end();
+  };
+  return { engines, sends: () => sends, done };
 }
 
 test('an event racing in two processes applies once, as if they had queued', async () => {
-  const { engines: [a, b], done } = twoProcesses();
+  const { engines: [a, b], done } = await twoProcesses();
   try {
-    const id = a.start('J-014', undefined, 'test').id;
+    const id = (await a.start('J-014', undefined, 'test')).id;
     const results = await Promise.allSettled([a.fire('J-014', id, 'save', CLIENT, opts), b.fire('J-014', id, 'save', CLIENT, opts)]);
     const won = results.filter((r) => r.status === 'fulfilled');
     const lost = results.filter((r) => r.status === 'rejected');
     assert.equal(won.length, 1);
-    // The loser tried again on the new version, where "save" is no longer allowed: not a 412.
+    // The loser waited for the winner to commit, then found "save" no longer allowed: not a 412.
     assert.equal(lost.length, 1);
     assert.ok(lost[0]!.reason instanceof Problem);
     assert.equal((lost[0]!.reason as Problem).status, 409);
-    assert.equal(a.history('J-014', id).length, 2);
+    assert.equal((await a.history('J-014', id)).length, 2);
   } finally {
-    done();
+    await done();
   }
 });
 
 test('a side effect racing in two processes is called once', async () => {
-  const { engines: [a, b], sends, done } = twoProcesses();
+  const { engines: [a, b], sends, done } = await twoProcesses();
   try {
-    const id = a.start('J-014', undefined, 'test').id;
+    const id = (await a.start('J-014', undefined, 'test')).id;
     await a.fire('J-014', id, 'save', CLIENT, opts);
     await a.fire('J-014', id, 'next', INVOICE, opts);
     const results = await Promise.allSettled([a.fire('J-014', id, 'send', {}, opts), b.fire('J-014', id, 'send', {}, opts)]);
@@ -64,8 +79,8 @@ test('a side effect racing in two processes is called once', async () => {
     assert.equal(won[0]!.value.state, 'invoice-sent');
     const lost = results.find((r) => r.status === 'rejected')!;
     assert.equal((lost.reason as Problem).slug, 'journey-finished');
-    assert.deepEqual(b.history('J-014', id).map((e) => e.seq), [1, 2, 3, 4]);
+    assert.deepEqual((await b.history('J-014', id)).map((e) => e.seq), [1, 2, 3, 4]);
   } finally {
-    done();
+    await done();
   }
 });

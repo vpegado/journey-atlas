@@ -3,7 +3,7 @@ import { transition } from 'xstate';
 import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
 import type { Schemas } from './schemas.ts';
-import type { StoredEntry, Store } from './store.ts';
+import type { Save, StoredEntry, Store } from './store.ts';
 import type { AnalyticsEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, ViewNode } from './types.ts';
 import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
 
@@ -35,16 +35,6 @@ export class Problem extends Error {
 }
 
 // Thrown when If-Match does not match: the HTTP layer answers 412 with the current representation.
-// How long an event keeps trying when other processes save transitions to its instance first,
-// how long a side effect's lease lasts, and the pause between tries.
-const RETRY_MS = 30_000;
-const LEASE_MS = 60_000;
-const RETRY_PAUSE_MS = 2;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-// Thrown by an attempt that is about to call a side effect without holding a lease.
-class NeedsLease extends Error {}
-
 export class PreconditionFailed extends Error {
   readonly instance: Instance;
 
@@ -52,6 +42,13 @@ export class PreconditionFailed extends Error {
     super('precondition failed');
     this.instance = instance;
   }
+}
+
+// A saved transition, whose analytics event is written once its transaction commits.
+interface Saved {
+  journey: Journey;
+  instance: Instance;
+  entry: HistoryEntry;
 }
 
 export interface Representation {
@@ -124,14 +121,24 @@ export class Engine {
     return j;
   }
 
-  // The definition an instance runs on: the loaded file if the version matches, else the stored copy.
+  // The definition an instance runs on: the loaded file if the version matches, else the stored
+  // copy, which load() has read for every instance the engine hands out.
   definitionFor(instance: Instance): Journey {
+    const current = this.journeys.get(instance.journey);
+    if (current && current.version === instance.version) return current;
+    const journey = this.pinned.get(`${instance.journey}@${instance.version}`);
+    if (!journey) throw new Error(`definition ${instance.journey}@${instance.version} is not loaded`);
+    return journey;
+  }
+
+  // Reads and compiles the stored definition of an instance on an older version, once.
+  private async load(instance: Instance): Promise<Journey> {
     const current = this.journeys.get(instance.journey);
     if (current && current.version === instance.version) return current;
     const key = `${instance.journey}@${instance.version}`;
     let journey = this.pinned.get(key);
     if (!journey) {
-      const raw = this.store.definition(instance.journey, instance.version);
+      const raw = await this.store.definition(instance.journey, instance.version);
       if (!raw) throw new Error(`definition ${key} is missing from the database`);
       const result = compileJourney(raw, { schemas: this.schemas, copy: this.copy, registry: this.registry });
       if (!result.journey) throw new Error(`stored definition ${key} no longer validates: ${result.errors.join('; ')}`);
@@ -160,7 +167,7 @@ export class Engine {
     return { timerEvent: next.event, timerDue: now + next.after };
   }
 
-  start(journeyId: string, initialContext: Json | undefined, channel: string): Instance {
+  async start(journeyId: string, initialContext: Json | undefined, channel: string): Promise<Instance> {
     const journey = this.journey(journeyId);
     const context = initialContext ?? {};
     if (!isPlainObject(context)) throw new Problem(400, 'bad-request', 'Bad request', 'The initial context must be a JSON object');
@@ -185,13 +192,18 @@ export class Engine {
       updatedAt: at,
     };
     const entry: HistoryEntry = { event: 'start', from: null, to: instance.state, channel, at };
-    this.store.insert(instance, entry);
+    await this.store.insert(instance, entry);
     this.emit(journey, instance, entry);
     return instance;
   }
 
-  get(journeyId: string, id: string): Instance {
-    const instance = this.store.get(id);
+  async get(journeyId: string, id: string): Promise<Instance> {
+    const instance = this.found(journeyId, id, await this.store.get(id));
+    await this.load(instance);
+    return instance;
+  }
+
+  private found(journeyId: string, id: string, instance: Instance | null): Instance {
     if (!instance || instance.journey !== journeyId) throw new Problem(404, 'not-found', 'Instance not found', `No instance "${id}" of ${journeyId}`);
     return instance;
   }
@@ -205,61 +217,23 @@ export class Engine {
     return this.clock();
   }
 
-  history(journeyId: string, id: string): StoredEntry[] {
-    this.get(journeyId, id);
+  async history(journeyId: string, id: string): Promise<StoredEntry[]> {
+    await this.get(journeyId, id);
     return this.store.history(id);
   }
 
   async fire(journeyId: string, id: string, event: string, body: Json, opts: { ifMatch?: string; channel: string }): Promise<Instance> {
     this.journey(journeyId);
-    return this.withLock(id, async () => {
-      // With several processes on one database, another process can save a transition between
-      // this one's read and its update. A client that sent If-Match is told (412); otherwise the
-      // event is tried again on the new version, as if the two had queued. An event that calls
-      // a side effect first takes a lease on the instance, so it never calls it twice.
-      const deadline = Date.now() + RETRY_MS;
-      let lease: string | null = null;
-      try {
-        for (;;) {
-          try {
-            return await this.attempt(journeyId, id, event, body, opts, lease);
-          } catch (e) {
-            if (e instanceof NeedsLease) {
-              lease = await this.lease(id, deadline);
-              continue;
-            }
-            if (e instanceof PreconditionFailed && !opts.ifMatch && !lease && Date.now() < deadline) {
-              await sleep(RETRY_PAUSE_MS);
-              continue;
-            }
-            throw e;
-          }
-        }
-      } finally {
-        if (lease) this.store.releaseLease(id, lease);
-      }
-    });
+    // The lock here queues this process's events on the instance; the row lock in the store
+    // queues them against other processes', and holds while a side effect runs, so it runs once.
+    const saved = await this.withLock(id, () =>
+      this.store.locked(id, async (found, save) => this.attempt(this.found(journeyId, id, found), event, body, opts, save)));
+    this.emit(saved.journey, saved.instance, saved.entry);
+    return saved.instance;
   }
 
-  private async lease(id: string, deadline: number): Promise<string> {
-    const holder = `${process.pid}:${randomBytes(8).toString('hex')}`;
-    while (!this.store.acquireLease(id, holder, LEASE_MS)) {
-      if (Date.now() >= deadline) throw new PreconditionFailed(this.store.get(id)!);
-      await sleep(RETRY_PAUSE_MS);
-    }
-    return holder;
-  }
-
-  private async attempt(
-    journeyId: string,
-    id: string,
-    event: string,
-    body: Json,
-    opts: { ifMatch?: string; channel: string },
-    lease: string | null,
-  ): Promise<Instance> {
-    const instance = this.get(journeyId, id);
-    const journey = this.definitionFor(instance);
+  private async attempt(instance: Instance, event: string, body: Json, opts: { ifMatch?: string; channel: string }, save: Save): Promise<Saved> {
+    const journey = await this.load(instance);
     if (instance.final) throw new Problem(409, 'journey-finished', 'Journey finished', `The instance ended in "${instance.state}"`);
     if (opts.ifMatch && !etagMatches(opts.ifMatch, instance.etag)) throw new PreconditionFailed(instance);
 
@@ -293,7 +267,6 @@ export class Engine {
     let context = candidate;
     let firedEvent = event;
     if (tr.invoke) {
-      if (!lease) throw new NeedsLease();
       try {
         const result = await this.registry.services[tr.invoke]!(structuredClone(candidate));
         if (result !== undefined) context = deepMerge(candidate, result) as JsonObject;
@@ -303,7 +276,7 @@ export class Engine {
       }
     }
     const [next] = transition(journey.machine, snapshot, { type: firedEvent });
-    return this.commit(journey, instance, event, this.decide(journey, next.value as string, context), context, opts.channel, lease);
+    return this.commit(journey, instance, event, this.decide(journey, next.value as string, context), context, opts.channel, save);
   }
 
   // From a decision state, follows "always" to the state the instance rests in. Validation rules out loops.
@@ -316,15 +289,15 @@ export class Engine {
     return name;
   }
 
-  private commit(
+  private async commit(
     journey: Journey,
     instance: Instance,
     event: string,
     target: string,
     context: JsonObject,
     channel: string,
-    lease: string | null = null,
-  ): Instance {
+    save: Save,
+  ): Promise<Saved> {
     const now = this.clock();
     const at = new Date(now).toISOString();
     const targetState = journey.states[target]!;
@@ -339,30 +312,26 @@ export class Engine {
       updatedAt: at,
     };
     const entry: HistoryEntry = { event, from: instance.state, to: target, channel, at };
-    if (!this.store.update(updated, instance.etag, entry, lease)) throw new PreconditionFailed(this.store.get(instance.id)!);
-    this.emit(journey, updated, entry);
-    return updated;
+    await save(updated, entry);
+    return { journey, instance: updated, entry };
   }
 
   // Fires every due timer. Called by the sweeper; safe to call at any time.
   async sweep(): Promise<void> {
     const now = this.clock();
-    for (const id of this.store.dueTimers(now)) {
-      await this.withLock(id, async () => {
-        const instance = this.store.get(id);
-        if (!instance || instance.final || instance.timerDue === null || instance.timerDue > now) return;
-        const journey = this.definitionFor(instance);
-        const timer = journey.timers.find((t) => t.event === instance.timerEvent);
-        if (!timer) return;
-        const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
-        const [next] = transition(journey.machine, snapshot, { type: timer.event });
-        try {
-          this.commit(journey, instance, timer.event, this.decide(journey, next.value as string, instance.context), instance.context, 'system');
-        } catch (e) {
-          // Another process moved the instance first; the next sweep looks at it again.
-          if (!(e instanceof PreconditionFailed)) throw e;
-        }
-      });
+    for (const id of await this.store.dueTimers(now)) {
+      const saved = await this.withLock(id, () =>
+        this.store.locked(id, async (instance, save) => {
+          // Checked again under the lock: an event may have moved the instance since.
+          if (!instance || instance.final || instance.timerDue === null || instance.timerDue > now) return null;
+          const journey = await this.load(instance);
+          const timer = journey.timers.find((t) => t.event === instance.timerEvent);
+          if (!timer) return null;
+          const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
+          const [next] = transition(journey.machine, snapshot, { type: timer.event });
+          return this.commit(journey, instance, timer.event, this.decide(journey, next.value as string, instance.context), instance.context, 'system', save);
+        }));
+      if (saved) this.emit(saved.journey, saved.instance, saved.entry);
     }
   }
 

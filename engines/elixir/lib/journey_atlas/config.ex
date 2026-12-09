@@ -11,7 +11,7 @@ defmodule JourneyAtlas.Config do
       journey_dirs: env_list("JOURNEY_DIRS", "journeys"),
       copy_files: env_list("COPY_FILES", "copy/catalog.json"),
       schema_dir: from_root(System.get_env("SCHEMA_DIR", "schemas/components")),
-      database: from_root(System.get_env("DATABASE", "engines/elixir/data/atlas.db")),
+      database_url: System.get_env("DATABASE_URL", "postgres://atlas@localhost:5432/atlas_elixir"),
       analytics_log:
         case System.get_env("ANALYTICS_LOG", "engines/elixir/data/analytics.ndjson") do
           "-" -> "-"

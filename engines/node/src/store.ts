@@ -1,38 +1,54 @@
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import pg from 'pg';
+import type { PoolClient, QueryResultRow } from 'pg';
+import { createHash } from 'node:crypto';
 import type { InstanceRow as InstanceRowForHealth } from './health.ts';
 import type { HistoryEntry, Instance, Json, JsonObject } from './types.ts';
+
+// Deadlines are milliseconds since 1970, which fit a JavaScript number; pg returns bigint as text.
+pg.types.setTypeParser(pg.types.builtins.INT8, Number);
 
 // The same tables in every engine; see engines/README.md.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS definitions (
-  journey TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL,
+  journey text NOT NULL, version integer NOT NULL, body text NOT NULL,
   PRIMARY KEY (journey, version));
 CREATE TABLE IF NOT EXISTS instances (
-  id TEXT PRIMARY KEY, journey TEXT NOT NULL, version INTEGER NOT NULL,
-  state TEXT NOT NULL, context TEXT NOT NULL, etag INTEGER NOT NULL,
-  final INTEGER NOT NULL DEFAULT 0, outcome TEXT,
-  timer_event TEXT, timer_due INTEGER,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  id text PRIMARY KEY, journey text NOT NULL, version integer NOT NULL,
+  state text NOT NULL, context jsonb NOT NULL, etag integer NOT NULL,
+  final boolean NOT NULL DEFAULT false, outcome text,
+  timer_event text, timer_due bigint,
+  created_at text NOT NULL, updated_at text NOT NULL);
 CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL;
 CREATE TABLE IF NOT EXISTS history (
-  instance TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL,
-  from_state TEXT, to_state TEXT NOT NULL, channel TEXT NOT NULL, at TEXT NOT NULL,
+  instance text NOT NULL, seq integer NOT NULL, event text NOT NULL,
+  from_state text, to_state text NOT NULL, channel text NOT NULL, at text NOT NULL,
   PRIMARY KEY (instance, seq));
--- Node only: which process is calling a side effect for an instance. See Store.acquireLease.
-CREATE TABLE IF NOT EXISTS leases (
-  instance TEXT PRIMARY KEY, holder TEXT NOT NULL, until INTEGER NOT NULL);
 `;
+
+// The instance and its history entry are saved by one statement, so together and in one round
+// trip. An entry's seq is the etag its transition produced: every instance starts at etag 1 with
+// one entry, and every saved transition adds one entry and one to the etag.
+const INSERT = `
+WITH i AS (
+  INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12))
+INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES ($1, $6, $13, $14, $15, $16, $17)`;
+
+const UPDATE = `
+WITH u AS (
+  UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7, timer_event = $8, timer_due = $9, updated_at = $10
+  WHERE id = $1 AND etag = $2 RETURNING id)
+INSERT INTO history (instance, seq, event, from_state, to_state, channel, at)
+SELECT id, $5, $11, $12, $13, $14, $15 FROM u`;
 
 interface InstanceRow {
   id: string;
   journey: string;
   version: number;
   state: string;
-  context: string;
+  context: JsonObject;
   etag: number;
-  final: number;
+  final: boolean;
   outcome: string | null;
   timer_event: string | null;
   timer_due: number | null;
@@ -44,103 +60,103 @@ export interface StoredEntry extends HistoryEntry {
   seq: number;
 }
 
-export class Store {
-  private readonly db: DatabaseSync;
-  // Compiled statements, by SQL text, so each is prepared once.
-  private readonly statements = new Map<string, StatementSync>();
+/** Saves a transition of the locked instance, in the same transaction. */
+export type Save = (instance: Instance, entry: HistoryEntry) => Promise<void>;
 
-  constructor(path: string) {
-    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    this.db = new DatabaseSync(path);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
-    this.db.exec(SCHEMA);
+type Queryable = pg.Pool | PoolClient;
+
+export class Store {
+  private readonly pool: pg.Pool;
+
+  constructor(url: string, max = 10) {
+    this.pool = new pg.Pool({ connectionString: url, max });
+    // An idle connection that breaks, as when Postgres restarts, is dropped and replaced on demand.
+    this.pool.on('error', (e) => console.error('postgres connection lost:', e.message));
+  }
+
+  /** Creates the tables. Only one process should call it at a time. */
+  async migrate(): Promise<void> {
+    await this.pool.query(SCHEMA);
   }
 
   // Stores a journey version the first time it is seen. A changed file under the same version
   // replaces the stored copy, but the change should have bumped the version.
-  saveDefinition(journey: string, version: number, body: string): boolean {
-    const existing = this.prepare('SELECT body FROM definitions WHERE journey = ? AND version = ?').get(journey, version) as
-      | { body: string }
-      | undefined;
-    if (existing && existing.body === body) return false;
-    this.prepare('INSERT OR REPLACE INTO definitions (journey, version, body) VALUES (?, ?, ?)').run(journey, version, body);
-    return Boolean(existing);
+  async saveDefinition(journey: string, version: number, body: string): Promise<boolean> {
+    const existing = await this.definitionBody(journey, version);
+    if (existing === body) return false;
+    await this.query(this.pool, `INSERT INTO definitions (journey, version, body) VALUES ($1, $2, $3)
+      ON CONFLICT (journey, version) DO UPDATE SET body = excluded.body`, [journey, version, body]);
+    return existing !== null;
   }
 
-  definition(journey: string, version: number): Json | null {
-    const row = this.prepare('SELECT body FROM definitions WHERE journey = ? AND version = ?').get(journey, version) as
-      | { body: string }
-      | undefined;
-    return row ? (JSON.parse(row.body) as Json) : null;
+  async definition(journey: string, version: number): Promise<Json | null> {
+    const body = await this.definitionBody(journey, version);
+    return body === null ? null : (JSON.parse(body) as Json);
   }
 
-  insert(instance: Instance, entry: HistoryEntry): void {
-    this.transaction(() => {
-      this.prepare(`INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(instance.id, instance.journey, instance.version, instance.state, JSON.stringify(instance.context), instance.etag,
-          instance.final ? 1 : 0, instance.outcome, instance.timerEvent, instance.timerDue, instance.createdAt, instance.updatedAt);
-      this.addHistory(instance.id, instance.etag, entry);
-      return true;
-    });
+  private async definitionBody(journey: string, version: number): Promise<string | null> {
+    const rows = await this.query<{ body: string }>(this.pool, 'SELECT body FROM definitions WHERE journey = $1 AND version = $2', [journey, version]);
+    return rows[0]?.body ?? null;
   }
 
-  get(id: string): Instance | null {
-    const row = this.prepare('SELECT * FROM instances WHERE id = ?').get(id) as InstanceRow | undefined;
-    return row ? fromRow(row) : null;
+  async insert(i: Instance, h: HistoryEntry): Promise<void> {
+    await this.query(this.pool, INSERT, [i.id, i.journey, i.version, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome,
+      i.timerEvent, i.timerDue, i.createdAt, i.updatedAt, h.event, h.from, h.to, h.channel, h.at]);
   }
 
-  // Saves a transition if the instance is still at `expectedEtag` and no other process holds a
-  // lease on it. Returns false on a conflict. A lease the caller holds is released with it.
-  update(instance: Instance, expectedEtag: number, entry: HistoryEntry, lease: string | null = null): boolean {
-    return this.transaction(() => {
-      const res = this.prepare(`UPDATE instances SET state = ?, context = ?, etag = ?, final = ?, outcome = ?, timer_event = ?, timer_due = ?, updated_at = ?
-                  WHERE id = ? AND etag = ?
-                    AND NOT EXISTS (SELECT 1 FROM leases WHERE instance = ? AND holder <> ? AND until > ?)`)
-        .run(instance.state, JSON.stringify(instance.context), instance.etag, instance.final ? 1 : 0, instance.outcome,
-          instance.timerEvent, instance.timerDue, instance.updatedAt, instance.id, expectedEtag, instance.id, lease ?? '', Date.now());
-      if (res.changes !== 1) return false;
-      this.addHistory(instance.id, instance.etag, entry);
-      if (lease) this.releaseLease(instance.id, lease);
-      return true;
-    });
+  async get(id: string): Promise<Instance | null> {
+    const rows = await this.query<InstanceRow>(this.pool, 'SELECT * FROM instances WHERE id = $1', [id]);
+    return rows[0] ? fromRow(rows[0]) : null;
   }
 
-  // A lease lets one process call a side effect for an instance while other processes' updates
-  // to it wait, so an event never calls a side effect twice. It lapses after `ms` in case its
-  // holder dies. Returns whether `holder` got it.
-  acquireLease(id: string, holder: string, ms: number): boolean {
-    const now = Date.now();
-    const res = this.prepare(`INSERT INTO leases (instance, holder, until) VALUES (?, ?, ?)
-                  ON CONFLICT (instance) DO UPDATE SET holder = excluded.holder, until = excluded.until WHERE leases.until <= ?`)
-      .run(id, holder, now + ms, now);
-    return res.changes === 1;
+  // Runs work in a transaction that holds the instance's row lock, so an event on the instance
+  // in another process waits until this one commits. work gets the instance, or null when there
+  // is none, and a function that saves its transition. A throw rolls everything back.
+  async locked<T>(id: string, work: (instance: Instance | null, save: Save) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const rows = await this.query<InstanceRow>(client, 'SELECT * FROM instances WHERE id = $1 FOR UPDATE', [id]);
+      const instance = rows[0] ? fromRow(rows[0]) : null;
+      const result = await work(instance, async (i, h) => {
+        const res = await client.query({
+          name: statementName(UPDATE),
+          text: UPDATE,
+          values: [i.id, instance?.etag, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome, i.timerEvent, i.timerDue,
+            i.updatedAt, h.event, h.from, h.to, h.channel, h.at],
+        });
+        if (res.rowCount !== 1) throw new Error(`instance ${id} changed while locked`);
+      });
+      await client.query('COMMIT');
+      return result;
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
   }
 
-  releaseLease(id: string, holder: string): void {
-    this.prepare('DELETE FROM leases WHERE instance = ? AND holder = ?').run(id, holder);
-  }
-
-  history(id: string): StoredEntry[] {
-    const rows = this.prepare('SELECT seq, event, from_state, to_state, channel, at FROM history WHERE instance = ? ORDER BY seq')
-      .all(id) as { seq: number; event: string; from_state: string | null; to_state: string; channel: string; at: string }[];
+  async history(id: string): Promise<StoredEntry[]> {
+    const rows = await this.query<{ seq: number; event: string; from_state: string | null; to_state: string; channel: string; at: string }>(
+      this.pool, 'SELECT seq, event, from_state, to_state, channel, at FROM history WHERE instance = $1 ORDER BY seq', [id]);
     return rows.map((r) => ({ seq: r.seq, event: r.event, from: r.from_state, to: r.to_state, channel: r.channel, at: r.at }));
   }
 
-  dueTimers(now: number): string[] {
-    const rows = this.prepare('SELECT id FROM instances WHERE timer_due IS NOT NULL AND timer_due <= ? ORDER BY timer_due')
-      .all(now) as { id: string }[];
+  async dueTimers(now: number): Promise<string[]> {
+    const rows = await this.query<{ id: string }>(this.pool,
+      'SELECT id FROM instances WHERE timer_due IS NOT NULL AND timer_due <= $1 ORDER BY timer_due', [now]);
     return rows.map((r) => r.id);
   }
 
   /** Every instance with the channel that started it, for the health dashboard. */
-  healthRows(): InstanceRowForHealth[] {
-    const rows = this.prepare(`SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel
-                FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1`)
-      .all() as { journey: string; final: number; outcome: string | null; created_at: string; updated_at: string; channel: string | null }[];
+  async healthRows(): Promise<InstanceRowForHealth[]> {
+    const rows = await this.query<{ journey: string; final: boolean; outcome: string | null; created_at: string; updated_at: string; channel: string | null }>(
+      this.pool, `SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel
+                  FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1`, []);
     return rows.map((r) => ({
       journey: r.journey,
-      final: r.final === 1,
+      final: r.final,
       outcome: r.outcome,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
@@ -148,40 +164,24 @@ export class Store {
     }));
   }
 
-  close(): void {
-    this.db.close();
+  async close(): Promise<void> {
+    await this.pool.end();
   }
 
-  // An entry's seq is the etag its transition produced: every instance starts at etag 1 with one
-  // entry, and every saved transition adds one entry and one to the etag.
-  private addHistory(id: string, seq: number, h: HistoryEntry): void {
-    this.prepare('INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-      id, seq, h.event, h.from, h.to, h.channel, h.at);
+  // Named statements are prepared once per connection and reused.
+  private async query<R extends QueryResultRow>(db: Queryable, text: string, values: unknown[]): Promise<R[]> {
+    return (await db.query<R>({ name: statementName(text), text, values })).rows;
   }
+}
 
-  private prepare(sql: string): StatementSync {
-    let statement = this.statements.get(sql);
-    if (!statement) {
-      statement = this.db.prepare(sql);
-      this.statements.set(sql, statement);
-    }
-    return statement;
+const names = new Map<string, string>();
+function statementName(sql: string): string {
+  let name = names.get(sql);
+  if (!name) {
+    name = `s${createHash('sha1').update(sql).digest('hex').slice(0, 16)}`;
+    names.set(sql, name);
   }
-
-  // Runs work in a transaction; it commits when work returns true and rolls back otherwise.
-  // IMMEDIATE takes the write lock at the start, so with several processes a transaction waits
-  // for another to finish (busy_timeout) rather than failing when it first writes.
-  private transaction(work: () => boolean): boolean {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const ok = work();
-      this.db.exec(ok ? 'COMMIT' : 'ROLLBACK');
-      return ok;
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
-  }
+  return name;
 }
 
 function fromRow(r: InstanceRow): Instance {
@@ -190,9 +190,9 @@ function fromRow(r: InstanceRow): Instance {
     journey: r.journey,
     version: r.version,
     state: r.state,
-    context: JSON.parse(r.context) as JsonObject,
+    context: r.context,
     etag: r.etag,
-    final: r.final === 1,
+    final: r.final,
     outcome: r.outcome,
     timerEvent: r.timer_event,
     timerDue: r.timer_due,

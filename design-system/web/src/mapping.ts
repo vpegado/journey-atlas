@@ -77,9 +77,16 @@ export const WEB_MAPPING: Record<string, ComponentMapping> = {
   },
   SummaryList: {
     tag: 'ds-summary-list',
+    props: {},
+    children: true,
+  },
+  SummaryItem: {
+    tag: 'ds-summary-item',
     props: {
-      bind: { renderer: 'The context object whose fields the items show.' },
-      items: { renderer: 'One ds-summary-item per entry, valued from the bound object.' },
+      label: { attribute: 'label' },
+      value: { renderer: 'The value at this context path becomes the element\'s text, formatted by `format`.' },
+      format: { renderer: 'text, number, currency or date, formatted for the step\'s locale.' },
+      currency: { renderer: 'The currency code the currency format uses.' },
     },
   },
   Notice: {

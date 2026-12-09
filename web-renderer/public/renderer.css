@@ -1,0 +1,70 @@
+/* Page layout around the design system's elements. Every value comes from tokens.css. */
+html {
+  background: var(--ds-color-background);
+  color: var(--ds-color-text);
+  font-family: var(--ds-font-family-sans);
+  line-height: var(--ds-font-line-height-normal);
+}
+body {
+  margin: 0;
+}
+main {
+  box-sizing: border-box;
+  max-width: calc(var(--ds-content-width) + 2 * var(--ds-space-5));
+  margin: 0 auto;
+  padding: var(--ds-space-6) var(--ds-space-5);
+}
+#journey {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-5);
+}
+h1 {
+  font-size: var(--ds-font-size-xl);
+  margin: 0 0 var(--ds-space-5);
+}
+.journeys {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: var(--ds-space-3);
+}
+.journeys form {
+  display: flex;
+  gap: var(--ds-space-4);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--ds-space-4);
+  border: var(--ds-border-width) solid var(--ds-color-border);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-color-surface);
+}
+.journey-name {
+  font-weight: var(--ds-font-weight-medium);
+}
+.journey-id {
+  color: var(--ds-color-text-muted);
+  font-weight: normal;
+  font-family: var(--ds-font-family-mono);
+  font-size: var(--ds-font-size-sm);
+  margin-inline-start: var(--ds-space-2);
+}
+.journeys button {
+  min-height: var(--ds-control-height);
+  padding: 0 var(--ds-space-5);
+  border: 0;
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-color-accent);
+  color: var(--ds-color-on-accent);
+  font: inherit;
+  font-weight: var(--ds-font-weight-medium);
+  cursor: pointer;
+}
+.journeys button:hover {
+  background: var(--ds-color-accent-hover);
+}
+.journeys button:focus-visible {
+  outline: var(--ds-focus-width) solid var(--ds-color-focus);
+  outline-offset: var(--ds-focus-offset);
+}

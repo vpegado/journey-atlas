@@ -57,7 +57,7 @@ test('lists and describes journeys', async () => {
   const j = await call('GET', '/journeys/J-014');
   assert.equal(j.status, 200);
   assert.equal(j.body.id, 'J-014');
-  assert.equal(j.body.version, 8);
+  assert.equal(j.body.version, 9);
   assert.equal(j.body.initial, 'add-client');
   assert.deepEqual([...j.body.states].sort(), ['abandoned', 'add-client', 'confirm-details', 'create-invoice', 'invoice-sent', 'send-failed']);
   assert.deepEqual(j.body.links.instances, { href: '/journeys/J-014/instances', method: 'POST' });
@@ -86,7 +86,7 @@ test('starting an instance returns the initial step', async () => {
   assert.equal(res.headers.get('content-language'), 'en');
   assert.match(res.headers.get('vary'), /Accept-Language/i);
   assert.equal(rep.journey, 'J-014');
-  assert.equal(rep.version, 8);
+  assert.equal(rep.version, 9);
   assert.equal(rep.outcome, undefined);
   assert.deepEqual(rep.context, {});
   assert.equal(rep.view.component, 'Form@3');
@@ -186,7 +186,16 @@ test('the happy path ends in invoice-sent', async () => {
   assert.deepEqual(Object.keys(d.body.actions).sort(), ['edit', 'send']);
   assert.equal(d.body.view.props.title, 'Check your invoice');
   assert.equal(d.body.view.props.primaryAction.props.label, 'Send invoice');
-  assert.deepEqual(d.body.view.children[0].props.items, ['client', 'amount', 'dueDate']);
+  const summary = d.body.view.children[0];
+  assert.equal(summary.component, 'SummaryList@2');
+  assert.deepEqual(
+    summary.children.map((c) => c.props),
+    [
+      { label: 'Client', value: 'client.name' },
+      { label: 'Amount', value: 'invoice.amount', format: 'currency', currency: 'SEK' },
+      { label: 'Due date', value: 'invoice.dueDate', format: 'date' },
+    ],
+  );
 
   const e = await fire(d.body, 'send', {}, { 'If-Match': '"v3"', 'Journey-Channel': 'web' });
   expectState(e, 200, 'invoice-sent');
@@ -347,10 +356,10 @@ test('one analytics event per transition', { skip: !process.env.ANALYTICS_FILE &
   assert.deepEqual(
     events.map(({ name, journey, journeyVersion, event, from, to, outcome, channel }) => ({ name, journey, journeyVersion, event, from, to, outcome, channel })),
     [
-      { name: 'J-014.add-client.start', journey: 'J-014', journeyVersion: 8, event: 'start', from: null, to: 'add-client', outcome: null, channel: 'ios' },
-      { name: 'J-014.add-client.save', journey: 'J-014', journeyVersion: 8, event: 'save', from: 'add-client', to: 'create-invoice', outcome: null, channel: 'ios' },
-      { name: 'J-014.create-invoice.next', journey: 'J-014', journeyVersion: 8, event: 'next', from: 'create-invoice', to: 'confirm-details', outcome: null, channel: 'ios' },
-      { name: 'J-014.confirm-details.send', journey: 'J-014', journeyVersion: 8, event: 'send', from: 'confirm-details', to: 'invoice-sent', outcome: 'success', channel: 'ios' },
+      { name: 'J-014.add-client.start', journey: 'J-014', journeyVersion: 9, event: 'start', from: null, to: 'add-client', outcome: null, channel: 'ios' },
+      { name: 'J-014.add-client.save', journey: 'J-014', journeyVersion: 9, event: 'save', from: 'add-client', to: 'create-invoice', outcome: null, channel: 'ios' },
+      { name: 'J-014.create-invoice.next', journey: 'J-014', journeyVersion: 9, event: 'next', from: 'create-invoice', to: 'confirm-details', outcome: null, channel: 'ios' },
+      { name: 'J-014.confirm-details.send', journey: 'J-014', journeyVersion: 9, event: 'send', from: 'confirm-details', to: 'invoice-sent', outcome: 'success', channel: 'ios' },
     ],
   );
   for (const e of events) assert.ok(!Number.isNaN(Date.parse(e.at)), e.at);

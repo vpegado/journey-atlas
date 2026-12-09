@@ -20,6 +20,10 @@
     "sv": "Vi kunde inte skicka fakturan. Ditt utkast är sparat."
   },
 
+  "j014.summary.client": { "en": "Client", "sv": "Kund" },
+  "j014.summary.amount": { "en": "Amount", "sv": "Belopp" },
+  "j014.summary.due": { "en": "Due date", "sv": "Förfallodag" },
+
   "invoice.confirm.title": { "en": "Check your invoice", "sv": "Kontrollera din faktura" },
   "invoice.confirm.send": {
     "en": "Send invoice", "sv": "Skicka faktura",

@@ -33,6 +33,10 @@ export class DsTextField extends DsField<string> {
     this.requestUpdate();
   }
 
+  protected parseValue(text: string): string | null {
+    return text === '' ? null : text;
+  }
+
   protected formValue(): string | null {
     return this.current;
   }

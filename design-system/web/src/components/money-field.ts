@@ -62,6 +62,10 @@ export class DsMoneyField extends DsField<number> {
     this.requestUpdate();
   }
 
+  protected parseValue(text: string): number | null {
+    return parseAmount(text);
+  }
+
   protected formValue(): string | null {
     const v = this.value;
     return v === null ? null : String(v);

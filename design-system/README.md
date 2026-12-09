@@ -49,6 +49,7 @@ To rebrand, change the values in `tokens.json`; the contrast test tells you if a
 
 - **Actions.** A button fires `ds-action` with `{ action }`. A surrounding `ds-form` adds `values`: each field's typed value, keyed by its `name`, which is the step's `bind` path. That object is the body the journey API expects for an event.
 - **Validation.** For the button in its `submit` slot, a form checks its fields first. If one is invalid, the event stops at the form, the field shows its message, and focus moves to it. Messages come from the browser, so they are already in the user's language. Field errors returned by the API can be shown with each field's `error` attribute.
+- **Starting values.** A field's `value` attribute sets the value it starts from, in the same form it submits: text, a number, `YYYY-MM-DD`, or JSON for LineItems.
 - **Native forms.** Input components are form-associated custom elements, so they also submit inside a plain `<form>`, as htmx expects. LineItems submits its lines as JSON.
 - **Focus.** After showing a new step, call `focusHeading()` on its top-level element so screen readers announce it.
 - **First paint.** `tokens.css` gives undefined elements a readable block layout until the script loads.
@@ -78,6 +79,4 @@ A new component follows the same steps, plus a new schema file, an element regis
 ## Open items
 
 - **Native channels.** SwiftUI and Compose libraries, with models generated from the schemas, as Architecture describes. They need a macOS build machine and the Android SDK.
-- **SummaryList labels.** `items` names context fields but gives them no labels, so a renderer cannot label the rows in the user's language. Fixing it needs an array-of-objects prop type, such as `items: [{ "label": { "key": … }, "value": "amount" }]`, and a major version of SummaryList.
-- **Value formatting.** Amounts and dates in summaries and messages are shown as stored. Locale-aware number, currency and date formatting belongs in the renderer, or as ICU `number` and `date` arguments in the copy catalog.
-- **Web renderer.** No engine serves HTML yet. When one does, it builds these elements from each step by following `mapping.ts`.
+- **Messages with numbers and dates.** The [web renderer](../web-renderer/README.md) formats summary values for the locale, but values inside a message are shown as stored until the copy resolver supports ICU `number` and `date` arguments.

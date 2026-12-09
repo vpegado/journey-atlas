@@ -41,6 +41,10 @@ export class DsDateField extends DsField<string> {
     this.requestUpdate();
   }
 
+  protected parseValue(text: string): string | null {
+    return text === '' ? null : text;
+  }
+
   protected formValue(): string | null {
     return this.current;
   }

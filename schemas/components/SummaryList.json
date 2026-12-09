@@ -1,15 +1,10 @@
 {
   "component": "SummaryList",
-  "version": "1.2.0",
-  "description": "Label and value pairs read from the journey context.",
-  "props": {
-    "bind": {
-      "type": "string"
-    },
-    "items": {
-      "type": "array",
-      "items": "string",
-      "required": true
-    }
+  "version": "2.0.0",
+  "description": "Label and value pairs, such as the details to check before sending. Each pair is a SummaryItem.",
+  "props": {},
+  "children": {
+    "allowed": ["SummaryItem"],
+    "min": 1
   }
 }

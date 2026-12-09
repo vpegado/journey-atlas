@@ -131,6 +131,15 @@ export class DsLineItems extends DsField<Line[]> {
       : [this.emptyRow()];
   }
 
+  protected parseValue(text: string): Line[] | null {
+    try {
+      const lines: unknown = JSON.parse(text);
+      return Array.isArray(lines) ? (lines as Line[]) : null;
+    } catch {
+      return null;
+    }
+  }
+
   protected formValue(): string | null {
     const v = this.value;
     return v === null ? null : JSON.stringify(v);

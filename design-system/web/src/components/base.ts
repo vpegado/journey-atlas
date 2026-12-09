@@ -132,6 +132,7 @@ export abstract class DsField<V> extends LitElement {
     required: { type: Boolean, reflect: true },
     disabled: { type: Boolean, reflect: true },
     error: { type: String, reflect: true },
+    initialValue: { type: String, attribute: 'value' },
     shownError: { state: true },
   };
 
@@ -141,6 +142,8 @@ export abstract class DsField<V> extends LitElement {
   declare required: boolean;
   declare disabled: boolean;
   declare error: string;
+  /** The `value` attribute: a value to start from, such as one the user entered before. */
+  declare initialValue: string | null;
   protected declare shownError: string;
 
   protected readonly internals: ElementInternals;
@@ -154,6 +157,7 @@ export abstract class DsField<V> extends LitElement {
     this.required = false;
     this.disabled = false;
     this.error = '';
+    this.initialValue = null;
     this.shownError = '';
     this.internals = this.attachInternals();
   }
@@ -161,6 +165,9 @@ export abstract class DsField<V> extends LitElement {
   /** The typed value, as sent in an event body: null when empty. */
   abstract get value(): V | null;
   abstract set value(value: V | null);
+
+  /** Reads the `value` attribute: the same text a native form would submit. */
+  protected abstract parseValue(text: string): V | null;
 
   /** The value as a native form submits it. */
   protected abstract formValue(): string | null;
@@ -212,6 +219,11 @@ export abstract class DsField<V> extends LitElement {
     this.syncValidity();
     if (this.shownError && this.checkValidity()) this.shownError = '';
     this.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  protected override willUpdate(changed: PropertyValues): void {
+    super.willUpdate(changed);
+    if (changed.has('initialValue') && this.initialValue !== null) this.value = this.parseValue(this.initialValue);
   }
 
   protected override updated(changed: PropertyValues): void {

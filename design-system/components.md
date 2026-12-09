@@ -14,7 +14,8 @@ Every component a step specification can use. The schema is the contract: journe
 | [MoneyField](#moneyfield) | 1.0.0 | `<ds-money-field>` | An amount of money in a fixed currency. |
 | [Notice](#notice) | 1.3.0 | `<ds-notice>` | A message with a tone, inline or as a whole step, with an optional action. |
 | [ReviewAndConfirm](#reviewandconfirm) | 2.1.0 | `<ds-review-and-confirm>` | A step where the user checks a summary before committing, with a way back to edit. |
-| [SummaryList](#summarylist) | 1.2.0 | `<ds-summary-list>` | Label and value pairs read from the journey context. |
+| [SummaryItem](#summaryitem) | 1.0.0 | `<ds-summary-item>` | One label and value in a SummaryList. The value is read from the journey context and formatted for the user's locale. |
+| [SummaryList](#summarylist) | 2.0.0 | `<ds-summary-list>` | Label and value pairs, such as the details to check before sending. Each pair is a SummaryItem. |
 | [TextField](#textfield) | 2.3.0 | `<ds-text-field>` | A single line of text, such as a name or an email address. |
 
 ## Button
@@ -113,14 +114,25 @@ A step where the user checks a summary before committing, with a way back to edi
 
 Children: [SummaryList](#summarylist), [Notice](#notice) (at least 1), in the element's default slot.
 
-## SummaryList
+## SummaryItem
 
-Label and value pairs read from the journey context. Version 1.2.0, `<ds-summary-list>` on the web.
+One label and value in a SummaryList. The value is read from the journey context and formatted for the user's locale. Version 1.0.0, `<ds-summary-item>` on the web.
 
 | Prop | Type | Required | Web | Notes |
 | --- | --- | --- | --- | --- |
-| `bind` | string |  | Renderer: The context object whose fields the items show. |  |
-| `items` | array of strings | Yes | Renderer: One ds-summary-item per entry, valued from the bound object. |  |
+| `label` | copy key | Yes | `label` attribute |  |
+| `value` | string | Yes | Renderer: The value at this context path becomes the element's text, formatted by `format`. | Context path of the value, such as invoice.amount. |
+| `format` | `text` \| `number` \| `currency` \| `date` |  | Renderer: text, number, currency or date, formatted for the step's locale. | How to show the value. Defaults to text. |
+| `currency` | string |  | Renderer: The currency code the currency format uses. | ISO 4217 code, required by the currency format. |
+
+## SummaryList
+
+Label and value pairs, such as the details to check before sending. Each pair is a SummaryItem. Version 2.0.0, `<ds-summary-list>` on the web.
+
+| Prop | Type | Required | Web | Notes |
+| --- | --- | --- | --- | --- |
+
+Children: [SummaryItem](#summaryitem) (at least 1), in the element's default slot.
 
 ## TextField
 

@@ -205,3 +205,21 @@ test('step headings take focus for screen readers', async () => {
     cleanup();
   }
 });
+
+test('fields start from their value attribute', async () => {
+  const form = await mount<DsForm>(`
+    <ds-form heading="Edit">
+      <ds-text-field name="client.name" label="Name" value="Acme AB"></ds-text-field>
+      <ds-money-field name="invoice.amount" label="Amount" value="12500"></ds-money-field>
+      <ds-date-field name="invoice.dueDate" label="Due" value="2026-12-31"></ds-date-field>
+      <ds-line-items name="invoice.lines" label="Lines" value='[{"description":"Design","amount":100}]'></ds-line-items>
+    </ds-form>`);
+  assert.deepEqual(form.values(), {
+    'client.name': 'Acme AB',
+    'invoice.amount': 12500,
+    'invoice.dueDate': '2026-12-31',
+    'invoice.lines': [{ description: 'Design', amount: 100 }],
+  });
+  assert.equal(shadow(form.querySelector('ds-text-field')!).querySelector('input')!.value, 'Acme AB');
+  assert.equal(shadow(form.querySelector('ds-line-items')!).querySelectorAll('li').length, 1);
+});

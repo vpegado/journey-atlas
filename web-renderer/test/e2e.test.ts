@@ -1,0 +1,178 @@
+// Runs the Node engine on a throwaway database, puts the renderer in front of it, and walks J-014
+// the way htmx does: HX-Request, JSON bodies, and If-Match from the step's hx-headers.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { EngineClient } from '../src/engine.ts';
+import { createRenderer } from '../src/server.ts';
+import { ASSETS } from '../src/main.ts';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const ENGINE_PORT = 4199;
+const work = mkdtempSync(join(tmpdir(), 'renderer-e2e-'));
+let engine: ChildProcess;
+let server: Server;
+let base: string;
+const logs: string[] = [];
+
+before(async () => {
+  engine = spawn(process.execPath, ['src/main.ts'], {
+    cwd: join(root, 'engines/node'),
+    env: { ...process.env, PORT: String(ENGINE_PORT), DATABASE: join(work, 'atlas.db'), ANALYTICS_LOG: join(work, 'analytics.ndjson') },
+    stdio: 'ignore',
+  });
+  for (let i = 0; ; i++) {
+    try {
+      if ((await fetch(`http://localhost:${ENGINE_PORT}/journeys`, { headers: { Accept: 'application/json' } })).ok) break;
+    } catch {
+      if (i > 100) throw new Error('engine did not start');
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  server = createRenderer({ engine: new EngineClient(`http://localhost:${ENGINE_PORT}`), assets: ASSETS, log: (l) => logs.push(l) });
+  await new Promise<void>((r) => server.listen(0, r));
+  base = `http://localhost:${(server.address() as AddressInfo).port}`;
+});
+
+after(() => {
+  server?.close();
+  engine?.kill();
+  rmSync(work, { recursive: true, force: true });
+});
+
+const ifMatch = (html: string) => JSON.parse(decode(html.match(/hx-headers="([^"]*)"/)![1]!))['If-Match'] as string;
+const actions = (html: string) => JSON.parse(decode(html.match(/data-actions="([^"]*)"/)![1]!)) as Record<string, string>;
+const decode = (s: string) => s.replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+
+async function start(lang: string): Promise<{ path: string; html: string }> {
+  const res = await fetch(`${base}/journeys/J-014/instances`, { method: 'POST', redirect: 'manual', headers: { 'Accept-Language': lang } });
+  assert.equal(res.status, 303);
+  const path = res.headers.get('location')!;
+  const page = await fetch(`${base}${path}`, { headers: { 'Accept-Language': lang } });
+  assert.equal(page.status, 200);
+  return { path, html: await page.text() };
+}
+
+async function act(html: string, action: string, values: object, lang: string, etag = ifMatch(html)) {
+  const href = actions(html)[action];
+  assert.ok(href, `action ${action} is offered`);
+  const res = await fetch(`${base}${href}`, {
+    method: 'POST',
+    headers: { 'HX-Request': 'true', 'Content-Type': 'application/json', 'If-Match': etag, 'Accept-Language': lang },
+    body: JSON.stringify(values),
+  });
+  return { status: res.status, html: await res.text(), headers: res.headers };
+}
+
+test('the start page lists the journeys, and serves the assets', async () => {
+  const res = await fetch(base, { headers: { 'Accept-Language': 'sv' } });
+  const html = await res.text();
+  assert.equal(res.status, 200);
+  assert.match(html, /<html lang="sv">/);
+  assert.ok(html.includes('action="/journeys/J-014/instances"'));
+  for (const name of ['tokens.css', 'ds.js', 'htmx.min.js', 'journey.js', 'renderer.css']) {
+    const asset = await fetch(`${base}/assets/${name}`);
+    assert.equal(asset.status, 200, name);
+    assert.match(asset.headers.get('content-type')!, name.endsWith('.css') ? /text\/css/ : /text\/javascript/);
+  }
+  assert.equal((await fetch(`${base}/assets/../package.json`)).status, 404);
+});
+
+test('J-014 from start to sent, in Swedish', async () => {
+  const lang = 'sv-SE';
+  const { path, html: first } = await start(lang);
+  assert.match(first, /<!doctype html>/);
+  assert.match(first, /<title>[^<]+<\/title>/);
+  assert.ok(first.includes('data-state="add-client"'));
+  assert.ok(first.includes('<ds-text-field name="client.name"'));
+  assert.ok(first.includes('slot="submit" action="save"'));
+
+  const created = await act(first, 'save', { 'client.name': 'Acme AB', 'client.email': 'billing@acme.example' }, lang);
+  assert.equal(created.status, 200);
+  assert.ok(!created.html.startsWith('<!doctype'), 'htmx gets the section alone');
+  assert.equal(created.headers.get('hx-replace-url'), path);
+  assert.ok(created.html.includes('data-state="create-invoice"'));
+  assert.ok(created.html.includes('add-label="Lägg till rad"'));
+
+  const lines = [{ description: 'Design, november', amount: 12500 }];
+  const confirm = await act(created.html, 'next', { 'invoice.lines': lines, 'invoice.amount': 12500, 'invoice.dueDate': '2026-12-31' }, lang);
+  assert.ok(confirm.html.includes('data-state="confirm-details"'));
+  assert.ok(confirm.html.includes('<ds-summary-item label="Kund">Acme AB</ds-summary-item>'));
+  assert.ok(confirm.html.includes('<ds-summary-item label="Belopp">12 500 kr</ds-summary-item>'));
+  assert.ok(confirm.html.includes('<ds-summary-item label="Förfallodag">31 december 2026</ds-summary-item>'));
+
+  // Going back to edit shows the values entered before.
+  const edit = await act(confirm.html, 'edit', {}, lang);
+  assert.ok(edit.html.includes('value="12500"'));
+  assert.ok(edit.html.includes('value="2026-12-31"'));
+  const again = await act(edit.html, 'next', {}, lang);
+
+  const sent = await act(again.html, 'send', {}, lang);
+  assert.ok(sent.html.includes('data-outcome'));
+  assert.ok(sent.html.includes('<ds-confirmation data-step>'));
+  assert.equal(Object.keys(actions(sent.html)).length, 0);
+
+  // A full page load of the finished instance still works.
+  const reload = await fetch(`${base}${path}`);
+  assert.ok((await reload.text()).includes('<ds-confirmation data-step>'));
+});
+
+test('invalid input shows the step again with field errors and the values entered', async () => {
+  const { html } = await start('en');
+  const res = await act(html, 'save', { 'client.name': '', 'client.email': 'not-an-email' }, 'en');
+  assert.equal(res.status, 200);
+  assert.ok(res.html.includes('data-state="add-client"'));
+  assert.ok(res.html.includes('<ds-notice tone="critical" data-renderer-notice>Check the highlighted fields.</ds-notice>'));
+  assert.match(res.html, /<ds-text-field name="client\.name"[^>]* error="Fill in this field\."/);
+  assert.ok(res.html.includes('value="not-an-email"'));
+});
+
+test('a failed guard keeps the values and says why', async () => {
+  const { html } = await start('en');
+  const res = await act(html, 'save', { 'client.name': 'Acme AB', 'client.email': 'not-an-email' }, 'en');
+  assert.ok(res.html.includes('data-renderer-notice>Some details are missing or not valid.'));
+  assert.ok(res.html.includes('value="Acme AB"'));
+});
+
+test('a stale ETag shows the current step with a conflict notice', async () => {
+  const { html } = await start('en');
+  const moved = await act(html, 'save', { 'client.name': 'Acme AB', 'client.email': 'a@b.example' }, 'en');
+  assert.ok(moved.html.includes('data-state="create-invoice"'));
+  // The first tab still shows add-client and posts with its old ETag.
+  const stale = await act(html, 'save', { 'client.name': 'Other', 'client.email': 'o@b.example' }, 'en');
+  assert.equal(stale.status, 200);
+  assert.ok(stale.html.includes('data-state="create-invoice"'));
+  assert.ok(stale.html.includes('changed in another window or tab'));
+  assert.notEqual(ifMatch(stale.html), ifMatch(html));
+});
+
+test('a failed send leads to the retry step', async () => {
+  let { html } = await start('en');
+  html = (await act(html, 'save', { 'client.name': 'Acme AB', 'client.email': 'x@fail.example' }, 'en')).html;
+  html = (await act(html, 'next', { 'invoice.lines': [{ description: 'Work', amount: 10 }], 'invoice.amount': 10, 'invoice.dueDate': '2026-12-31' }, 'en')).html;
+  html = (await act(html, 'send', {}, 'en')).html;
+  assert.ok(html.includes('data-state="send-failed"'));
+  assert.ok(html.includes('<ds-notice data-step tone="critical">'));
+  assert.ok(html.includes('slot="action" action="retry"'));
+});
+
+test('unknown pages and instances get a not-found page', async () => {
+  const res = await fetch(`${base}/journeys/J-014/instances/nope`, { headers: { 'Accept-Language': 'sv' } });
+  assert.equal(res.status, 404);
+  assert.ok((await res.text()).includes('Vi hittade inte sidan.'));
+  assert.equal((await fetch(`${base}/nothing-here`)).status, 404);
+  const htmx = await fetch(`${base}/journeys/J-014/instances/nope`, { headers: { 'HX-Request': 'true' } });
+  assert.equal(htmx.status, 200);
+  assert.equal(htmx.headers.get('hx-retarget'), '#journey');
+});
+
+test('no rendering warnings for J-014', () => {
+  assert.deepEqual(logs.filter((l) => l.startsWith('warning')), []);
+});

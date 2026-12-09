@@ -1,0 +1,132 @@
+{
+  "args": {
+    "workloads": "journey",
+    "engines": "node,elixir,java",
+    "duration": "10",
+    "warmup": "5",
+    "concurrency": "1,16",
+    "pin": true
+  },
+  "report": [
+    {
+      "engine": "node",
+      "startup": 0.3050456519999999,
+      "idleMiB": 908.23046875,
+      "peakMiB": 2052.796875,
+      "results": [
+        {
+          "workload": "journey",
+          "concurrency": 1,
+          "requests": 26560,
+          "perSecond": 2656,
+          "iterationsPerSecond": 664,
+          "p50": 0.40380859375,
+          "p95": 0.494140625,
+          "p99": 0.561767578125,
+          "engineCores": 0.5460000000000002,
+          "postgresCores": 0.23599999999999993,
+          "cpuMsPerRequest": 0.29442771084337355,
+          "clientThreads": 1,
+          "clientBusiestPercent": 20.95658,
+          "errors": 0
+        },
+        {
+          "workload": "journey",
+          "concurrency": 16,
+          "requests": 153609,
+          "perSecond": 15360.9,
+          "iterationsPerSecond": 3839.8,
+          "p50": 1.041015625,
+          "p95": 1.6318359375,
+          "p99": 2.24853515625,
+          "engineCores": 4.938999999999998,
+          "postgresCores": 2.1809999999999996,
+          "cpuMsPerRequest": 0.4635145076134861,
+          "clientThreads": 8,
+          "clientBusiestPercent": 20.08604,
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "engine": "elixir",
+      "startup": 0.45613732999999773,
+      "idleMiB": 146.44921875,
+      "peakMiB": 154.80078125,
+      "results": [
+        {
+          "workload": "journey",
+          "concurrency": 1,
+          "requests": 24198,
+          "perSecond": 2419.8,
+          "iterationsPerSecond": 604.9,
+          "p50": 0.410400390625,
+          "p95": 0.564208984375,
+          "p99": 0.612548828125,
+          "engineCores": 1.3250000000000002,
+          "postgresCores": 0.20800000000000124,
+          "cpuMsPerRequest": 0.63352343168857,
+          "clientThreads": 1,
+          "clientBusiestPercent": 18.56178,
+          "errors": 0
+        },
+        {
+          "workload": "journey",
+          "concurrency": 16,
+          "requests": 143359,
+          "perSecond": 14335.9,
+          "iterationsPerSecond": 3583.4,
+          "p50": 1.00439453125,
+          "p95": 2.005126953125,
+          "p99": 2.35791015625,
+          "engineCores": 5.766,
+          "postgresCores": 1.6669999999999987,
+          "cpuMsPerRequest": 0.5184885497248166,
+          "clientThreads": 8,
+          "clientBusiestPercent": 17.37135,
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "engine": "java",
+      "startup": 1.2999036810000033,
+      "idleMiB": 224.47265625,
+      "peakMiB": 471.2890625,
+      "results": [
+        {
+          "workload": "journey",
+          "concurrency": 1,
+          "requests": 36610,
+          "perSecond": 3661,
+          "iterationsPerSecond": 915.2,
+          "p50": 0.273681640625,
+          "p95": 0.323974609375,
+          "p99": 0.67236328125,
+          "engineCores": 0.5029999999999999,
+          "postgresCores": 0.3139999999999972,
+          "cpuMsPerRequest": 0.2231630701993983,
+          "clientThreads": 1,
+          "clientBusiestPercent": 29.09684,
+          "errors": 0
+        },
+        {
+          "workload": "journey",
+          "concurrency": 16,
+          "requests": 313538,
+          "perSecond": 31353.8,
+          "iterationsPerSecond": 7837.6,
+          "p50": 0.47802734375,
+          "p95": 0.79833984375,
+          "p99": 1.10888671875,
+          "engineCores": 3.8379999999999996,
+          "postgresCores": 3.028,
+          "cpuMsPerRequest": 0.21898462068393623,
+          "clientThreads": 8,
+          "clientBusiestPercent": 35.97183,
+          "errors": 0
+        }
+      ]
+    }
+  ]
+}

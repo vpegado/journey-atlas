@@ -27,7 +27,7 @@ defmodule JourneyAtlas.Application do
     ]
 
     with {:ok, pid} <-
-           Supervisor.start_link([{JourneyAtlas.Store, config.database}], strategy: :one_for_one, name: JourneyAtlas.Supervisor),
+           Supervisor.start_link(JourneyAtlas.Store.child_specs(config.database), strategy: :one_for_one, name: JourneyAtlas.Supervisor),
          :ok <- Engine.install(runtime),
          :ok <- Enum.each(rest, &({:ok, _} = Supervisor.start_child(JourneyAtlas.Supervisor, &1))) do
       IO.puts("journey-atlas elixir engine on :#{config.port} with #{runtime.journeys |> Map.keys() |> Enum.join(", ")}")

@@ -35,6 +35,16 @@ export class Problem extends Error {
 }
 
 // Thrown when If-Match does not match: the HTTP layer answers 412 with the current representation.
+// How long an event keeps trying when other processes save transitions to its instance first,
+// how long a side effect's lease lasts, and the pause between tries.
+const RETRY_MS = 30_000;
+const LEASE_MS = 60_000;
+const RETRY_PAUSE_MS = 2;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Thrown by an attempt that is about to call a side effect without holding a lease.
+class NeedsLease extends Error {}
+
 export class PreconditionFailed extends Error {
   readonly instance: Instance;
 
@@ -203,52 +213,97 @@ export class Engine {
   async fire(journeyId: string, id: string, event: string, body: Json, opts: { ifMatch?: string; channel: string }): Promise<Instance> {
     this.journey(journeyId);
     return this.withLock(id, async () => {
-      const instance = this.get(journeyId, id);
-      const journey = this.definitionFor(instance);
-      if (instance.final) throw new Problem(409, 'journey-finished', 'Journey finished', `The instance ended in "${instance.state}"`);
-      if (opts.ifMatch && !etagMatches(opts.ifMatch, instance.etag)) throw new PreconditionFailed(instance);
-
-      const state = journey.states[instance.state]!;
-      const tr = state.on[event] ?? journey.anyEvents[event];
-      if (!tr) throw new Problem(409, 'event-not-allowed', 'Event not allowed', `"${event}" is not allowed in "${instance.state}"`);
-
-      // Inputs: only the current step's fields, of the right type, required ones non-empty.
-      if (!isPlainObject(body)) throw new Problem(400, 'bad-request', 'Bad request', 'The event body must be a JSON object');
-      const inputs = new Map(state.inputs.map((i) => [i.bind, i]));
-      const errors: { field: string; message: string }[] = [];
-      const candidate = structuredClone(instance.context);
-      for (const [field, value] of Object.entries(body)) {
-        const input = inputs.get(field);
-        const problem = input ? checkInput(input.type, value) : 'is not a field of this step';
-        if (problem) errors.push({ field, message: problem });
-        else setPath(candidate, field, value);
-      }
-      for (const input of state.inputs) {
-        if (input.required && !errors.some((e) => e.field === input.bind) && isBlank(getPath(candidate, input.bind))) {
-          errors.push({ field: input.bind, message: 'is required' });
+      // With several processes on one database, another process can save a transition between
+      // this one's read and its update. A client that sent If-Match is told (412); otherwise the
+      // event is tried again on the new version, as if the two had queued. An event that calls
+      // a side effect first takes a lease on the instance, so it never calls it twice.
+      const deadline = Date.now() + RETRY_MS;
+      let lease: string | null = null;
+      try {
+        for (;;) {
+          try {
+            return await this.attempt(journeyId, id, event, body, opts, lease);
+          } catch (e) {
+            if (e instanceof NeedsLease) {
+              lease = await this.lease(id, deadline);
+              continue;
+            }
+            if (e instanceof PreconditionFailed && !opts.ifMatch && !lease && Date.now() < deadline) {
+              await sleep(RETRY_PAUSE_MS);
+              continue;
+            }
+            throw e;
+          }
         }
+      } finally {
+        if (lease) this.store.releaseLease(id, lease);
       }
-      if (errors.length) throw new Problem(422, 'invalid-input', 'Invalid input', 'Some fields are not valid', { errors });
-
-      const snapshot = journey.machine.resolveState({ value: instance.state, context: candidate });
-      if (!snapshot.can({ type: event })) {
-        throw new Problem(422, 'guard-failed', 'Guard failed', `"${tr.guard}" does not hold, so "${event}" cannot happen`, { guard: tr.guard });
-      }
-
-      let context = candidate;
-      let firedEvent = event;
-      if (tr.invoke) {
-        try {
-          const result = await this.registry.services[tr.invoke]!(structuredClone(candidate));
-          if (result !== undefined) context = deepMerge(candidate, result) as JsonObject;
-        } catch (e) {
-          if (!tr.onError) throw new Problem(502, 'invoke-failed', 'Side effect failed', `${tr.invoke}: ${(e as Error).message}`);
-          firedEvent = `${event}:error`;
-        }
-      }
-      const [next] = transition(journey.machine, snapshot, { type: firedEvent });
-      return this.commit(journey, instance, event, this.decide(journey, next.value as string, context), context, opts.channel);
     });
+  }
+
+  private async lease(id: string, deadline: number): Promise<string> {
+    const holder = `${process.pid}:${randomBytes(8).toString('hex')}`;
+    while (!this.store.acquireLease(id, holder, LEASE_MS)) {
+      if (Date.now() >= deadline) throw new PreconditionFailed(this.store.get(id)!);
+      await sleep(RETRY_PAUSE_MS);
+    }
+    return holder;
+  }
+
+  private async attempt(
+    journeyId: string,
+    id: string,
+    event: string,
+    body: Json,
+    opts: { ifMatch?: string; channel: string },
+    lease: string | null,
+  ): Promise<Instance> {
+    const instance = this.get(journeyId, id);
+    const journey = this.definitionFor(instance);
+    if (instance.final) throw new Problem(409, 'journey-finished', 'Journey finished', `The instance ended in "${instance.state}"`);
+    if (opts.ifMatch && !etagMatches(opts.ifMatch, instance.etag)) throw new PreconditionFailed(instance);
+
+    const state = journey.states[instance.state]!;
+    const tr = state.on[event] ?? journey.anyEvents[event];
+    if (!tr) throw new Problem(409, 'event-not-allowed', 'Event not allowed', `"${event}" is not allowed in "${instance.state}"`);
+
+    // Inputs: only the current step's fields, of the right type, required ones non-empty.
+    if (!isPlainObject(body)) throw new Problem(400, 'bad-request', 'Bad request', 'The event body must be a JSON object');
+    const inputs = new Map(state.inputs.map((i) => [i.bind, i]));
+    const errors: { field: string; message: string }[] = [];
+    const candidate = structuredClone(instance.context);
+    for (const [field, value] of Object.entries(body)) {
+      const input = inputs.get(field);
+      const problem = input ? checkInput(input.type, value) : 'is not a field of this step';
+      if (problem) errors.push({ field, message: problem });
+      else setPath(candidate, field, value);
+    }
+    for (const input of state.inputs) {
+      if (input.required && !errors.some((e) => e.field === input.bind) && isBlank(getPath(candidate, input.bind))) {
+        errors.push({ field: input.bind, message: 'is required' });
+      }
+    }
+    if (errors.length) throw new Problem(422, 'invalid-input', 'Invalid input', 'Some fields are not valid', { errors });
+
+    const snapshot = journey.machine.resolveState({ value: instance.state, context: candidate });
+    if (!snapshot.can({ type: event })) {
+      throw new Problem(422, 'guard-failed', 'Guard failed', `"${tr.guard}" does not hold, so "${event}" cannot happen`, { guard: tr.guard });
+    }
+
+    let context = candidate;
+    let firedEvent = event;
+    if (tr.invoke) {
+      if (!lease) throw new NeedsLease();
+      try {
+        const result = await this.registry.services[tr.invoke]!(structuredClone(candidate));
+        if (result !== undefined) context = deepMerge(candidate, result) as JsonObject;
+      } catch (e) {
+        if (!tr.onError) throw new Problem(502, 'invoke-failed', 'Side effect failed', `${tr.invoke}: ${(e as Error).message}`);
+        firedEvent = `${event}:error`;
+      }
+    }
+    const [next] = transition(journey.machine, snapshot, { type: firedEvent });
+    return this.commit(journey, instance, event, this.decide(journey, next.value as string, context), context, opts.channel, lease);
   }
 
   // From a decision state, follows "always" to the state the instance rests in. Validation rules out loops.
@@ -261,7 +316,15 @@ export class Engine {
     return name;
   }
 
-  private commit(journey: Journey, instance: Instance, event: string, target: string, context: JsonObject, channel: string): Instance {
+  private commit(
+    journey: Journey,
+    instance: Instance,
+    event: string,
+    target: string,
+    context: JsonObject,
+    channel: string,
+    lease: string | null = null,
+  ): Instance {
     const now = this.clock();
     const at = new Date(now).toISOString();
     const targetState = journey.states[target]!;
@@ -276,7 +339,7 @@ export class Engine {
       updatedAt: at,
     };
     const entry: HistoryEntry = { event, from: instance.state, to: target, channel, at };
-    if (!this.store.update(updated, instance.etag, entry)) throw new PreconditionFailed(this.store.get(instance.id)!);
+    if (!this.store.update(updated, instance.etag, entry, lease)) throw new PreconditionFailed(this.store.get(instance.id)!);
     this.emit(journey, updated, entry);
     return updated;
   }
@@ -293,7 +356,12 @@ export class Engine {
         if (!timer) return;
         const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
         const [next] = transition(journey.machine, snapshot, { type: timer.event });
-        this.commit(journey, instance, timer.event, this.decide(journey, next.value as string, instance.context), instance.context, 'system');
+        try {
+          this.commit(journey, instance, timer.event, this.decide(journey, next.value as string, instance.context), instance.context, 'system');
+        } catch (e) {
+          // Another process moved the instance first; the next sweep looks at it again.
+          if (!(e instanceof PreconditionFailed)) throw e;
+        }
       });
     }
   }

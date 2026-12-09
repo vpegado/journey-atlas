@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS history (
   instance TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL,
   from_state TEXT, to_state TEXT NOT NULL, channel TEXT NOT NULL, at TEXT NOT NULL,
   PRIMARY KEY (instance, seq));
+-- Node only: which process is calling a side effect for an instance. See Store.acquireLease.
+CREATE TABLE IF NOT EXISTS leases (
+  instance TEXT PRIMARY KEY, holder TEXT NOT NULL, until INTEGER NOT NULL);
 `;
 
 interface InstanceRow {
@@ -87,17 +90,35 @@ export class Store {
     return row ? fromRow(row) : null;
   }
 
-  // Saves a transition if the instance is still at `expectedEtag`. Returns false on a conflict.
-  update(instance: Instance, expectedEtag: number, entry: HistoryEntry): boolean {
+  // Saves a transition if the instance is still at `expectedEtag` and no other process holds a
+  // lease on it. Returns false on a conflict. A lease the caller holds is released with it.
+  update(instance: Instance, expectedEtag: number, entry: HistoryEntry, lease: string | null = null): boolean {
     return this.transaction(() => {
       const res = this.prepare(`UPDATE instances SET state = ?, context = ?, etag = ?, final = ?, outcome = ?, timer_event = ?, timer_due = ?, updated_at = ?
-                  WHERE id = ? AND etag = ?`)
+                  WHERE id = ? AND etag = ?
+                    AND NOT EXISTS (SELECT 1 FROM leases WHERE instance = ? AND holder <> ? AND until > ?)`)
         .run(instance.state, JSON.stringify(instance.context), instance.etag, instance.final ? 1 : 0, instance.outcome,
-          instance.timerEvent, instance.timerDue, instance.updatedAt, instance.id, expectedEtag);
+          instance.timerEvent, instance.timerDue, instance.updatedAt, instance.id, expectedEtag, instance.id, lease ?? '', Date.now());
       if (res.changes !== 1) return false;
       this.addHistory(instance.id, instance.etag, entry);
+      if (lease) this.releaseLease(instance.id, lease);
       return true;
     });
+  }
+
+  // A lease lets one process call a side effect for an instance while other processes' updates
+  // to it wait, so an event never calls a side effect twice. It lapses after `ms` in case its
+  // holder dies. Returns whether `holder` got it.
+  acquireLease(id: string, holder: string, ms: number): boolean {
+    const now = Date.now();
+    const res = this.prepare(`INSERT INTO leases (instance, holder, until) VALUES (?, ?, ?)
+                  ON CONFLICT (instance) DO UPDATE SET holder = excluded.holder, until = excluded.until WHERE leases.until <= ?`)
+      .run(id, holder, now + ms, now);
+    return res.changes === 1;
+  }
+
+  releaseLease(id: string, holder: string): void {
+    this.prepare('DELETE FROM leases WHERE instance = ? AND holder = ?').run(id, holder);
   }
 
   history(id: string): StoredEntry[] {
@@ -148,8 +169,10 @@ export class Store {
   }
 
   // Runs work in a transaction; it commits when work returns true and rolls back otherwise.
+  // IMMEDIATE takes the write lock at the start, so with several processes a transaction waits
+  // for another to finish (busy_timeout) rather than failing when it first writes.
   private transaction(work: () => boolean): boolean {
-    this.db.exec('BEGIN');
+    this.db.exec('BEGIN IMMEDIATE');
     try {
       const ok = work();
       this.db.exec(ok ? 'COMMIT' : 'ROLLBACK');

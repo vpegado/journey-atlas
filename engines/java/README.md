@@ -1,6 +1,6 @@
 # Java engine
 
-The Java/Spring option from [Architecture](../../docs/design/Architecture.md#runtime-engine): our own interpreter, written from scratch, in Spring Boot 4. Events on one instance apply one at a time under a lock striped by instance id, and saves also check the instance's version, as in the other engines.
+The Java/Spring option from [Architecture](../../docs/design/Architecture.md#runtime-engine): our own interpreter, written from scratch, in Spring Boot 4. Events on one instance apply one at a time under a lock striped by instance id, and saves also check the instance's version, as in the other engines. Writes go through one SQLite connection, one at a time; reads borrow one of a pool of read-only connections, one per CPU.
 
 ```sh
 mvn package                                    # builds target/journey-atlas-engine.jar and runs unit tests

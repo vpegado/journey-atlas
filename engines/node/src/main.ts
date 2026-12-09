@@ -1,3 +1,4 @@
+import cluster from 'node:cluster';
 import { mkdirSync, openSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,35 +50,85 @@ function main(): void {
     return;
   }
 
-  const store = new Store(config.database);
-  for (const j of journeys.values()) {
-    if (store.saveDefinition(j.id, j.version, JSON.stringify(j.raw))) {
-      console.warn(`${j.id} v${j.version} changed without a version bump; running instances now use the new file`);
+  if (cluster.isPrimary) {
+    const store = new Store(config.database);
+    for (const j of journeys.values()) {
+      if (store.saveDefinition(j.id, j.version, JSON.stringify(j.raw))) {
+        console.warn(`${j.id} v${j.version} changed without a version bump; running instances now use the new file`);
+      }
     }
+    store.close();
+    const ready = `journey-atlas node engine on :${config.port} with ${[...journeys.keys()].join(', ')}`;
+    if (config.workers > 1) return primary(config.workers, ready);
+    return serve(config, { schemas, copy, journeys }, true, ready);
   }
+  serve(config, { schemas, copy, journeys }, process.env.ATLAS_SWEEPER === '1');
+}
+
+// Starts the workers, which share the port, and replaces any that dies. Exactly one runs the
+// timer sweeper.
+function primary(workers: number, ready: string): void {
+  const sweepers = new Set<number>();
+  let stopping = false;
+  let listening = 0;
+  const fork = (sweeper: boolean) => {
+    const worker = cluster.fork({ ATLAS_SWEEPER: sweeper ? '1' : '0' });
+    if (sweeper) sweepers.add(worker.id);
+  };
+  cluster.on('listening', () => {
+    if (++listening === workers) console.log(`${ready} (${workers} workers)`);
+  });
+  cluster.on('exit', (worker, code, signal) => {
+    const sweeper = sweepers.delete(worker.id);
+    if (stopping) {
+      if (Object.keys(cluster.workers ?? {}).length === 0) process.exit(0);
+      return;
+    }
+    console.error(`worker ${worker.process.pid} exited (${signal ?? code}); starting another`);
+    fork(sweeper);
+  });
+  for (let i = 0; i < workers; i++) fork(i === 0);
+  const stop = () => {
+    stopping = true;
+    for (const worker of Object.values(cluster.workers ?? {})) worker?.process.kill('SIGTERM');
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
+
+// Serves the journey API in this process, sweeping timers if `sweep`.
+function serve(config: Config, loaded: Pick<ReturnType<typeof loadJourneys>, 'schemas' | 'copy' | 'journeys'>, sweep: boolean, ready?: string): void {
+  const { schemas, copy, journeys } = loaded;
+  const store = new Store(config.database);
   const engine = new Engine({ journeys, store, schemas, copy, registry, analytics: analyticsSink(config.analyticsLog) });
 
   let sweeping = false;
-  const sweeper = setInterval(async () => {
-    if (sweeping) return;
-    sweeping = true;
-    try {
-      await engine.sweep();
-    } catch (e) {
-      console.error('timer sweep failed', e);
-    } finally {
-      sweeping = false;
-    }
-  }, config.timerPollMs);
+  const sweeper = sweep
+    ? setInterval(async () => {
+        if (sweeping) return;
+        sweeping = true;
+        try {
+          await engine.sweep();
+        } catch (e) {
+          console.error('timer sweep failed', e);
+        } finally {
+          sweeping = false;
+        }
+      }, config.timerPollMs)
+    : undefined;
 
   const server = createApp(engine, config);
-  server.listen(config.port, () => console.log(`journey-atlas node engine on :${config.port} with ${[...journeys.keys()].join(', ')}`));
+  server.listen(config.port, () => {
+    if (ready) console.log(ready);
+  });
   const stop = () => {
     clearInterval(sweeper);
     server.close(() => {
       store.close();
       process.exit(0);
     });
+    // Keep-alive connections would hold the server open.
+    server.closeIdleConnections();
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);

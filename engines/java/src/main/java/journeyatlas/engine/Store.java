@@ -14,8 +14,15 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 
-/** SQLite persistence, with the same tables as the other engines. One connection, used one call at a time. */
+/**
+ * SQLite persistence, with the same tables as the other engines. Writes go through one connection,
+ * one call at a time. Reads borrow one of several read-only connections, so they run alongside
+ * the writer and each other. SQLite's write-ahead log shows a reader every committed write, and a
+ * write commits before it returns.
+ */
 final class Store implements AutoCloseable {
     record Entry(String event, String from, String to, String channel, String at) {}
 
@@ -39,19 +46,75 @@ final class Store implements AutoCloseable {
           PRIMARY KEY (instance, seq))"""
     };
 
-    private final Connection db;
-    // Compiled statements, by SQL text, so each is prepared once. Safe because every method is
-    // synchronized and nothing else uses the connection.
-    private final Map<String, PreparedStatement> statements = new HashMap<>();
+    /** A connection with its compiled statements, by SQL text, so each is prepared once. Used by one thread at a time. */
+    private static final class Conn implements AutoCloseable {
+        final Connection db;
+        private final Map<String, PreparedStatement> statements = new HashMap<>();
+
+        Conn(Path path, String... pragmas) throws SQLException {
+            db = DriverManager.getConnection("jdbc:sqlite:" + path);
+            try (Statement st = db.createStatement()) {
+                for (String pragma : pragmas) st.execute(pragma);
+            }
+        }
+
+        PreparedStatement prepare(String sql) throws SQLException {
+            PreparedStatement ps = statements.get(sql);
+            if (ps == null) {
+                ps = db.prepareStatement(sql);
+                statements.put(sql, ps);
+            }
+            return ps;
+        }
+
+        @Override
+        public void close() throws SQLException {
+            for (PreparedStatement ps : statements.values()) ps.close();
+            db.close();
+        }
+    }
+
+    private final Conn writer;
+    private final BlockingQueue<Conn> readers;
+    private final List<Conn> allReaders = new ArrayList<>();
 
     Store(Path path) throws Exception {
         Files.createDirectories(path.toAbsolutePath().getParent());
-        db = DriverManager.getConnection("jdbc:sqlite:" + path);
-        try (Statement st = db.createStatement()) {
-            st.execute("PRAGMA journal_mode = WAL");
-            st.execute("PRAGMA busy_timeout = 5000");
+        writer = new Conn(path, "PRAGMA journal_mode = WAL", "PRAGMA busy_timeout = 5000");
+        try (Statement st = writer.db.createStatement()) {
             for (String sql : SCHEMA) st.execute(sql);
         }
+        int n = Runtime.getRuntime().availableProcessors();
+        readers = new ArrayBlockingQueue<>(n);
+        for (int i = 0; i < n; i++) {
+            Conn reader = new Conn(path, "PRAGMA busy_timeout = 5000", "PRAGMA query_only = ON");
+            allReaders.add(reader);
+            readers.add(reader);
+        }
+    }
+
+    private interface Read<T> {
+        T run(Conn c) throws SQLException;
+    }
+
+    /** Runs a read on a free read-only connection, waiting for one if all are busy. */
+    private <T> T read(Read<T> work) throws SQLException {
+        Conn c;
+        try {
+            c = readers.take();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SQLException("interrupted while waiting for a connection", e);
+        }
+        try {
+            return work.run(c);
+        } finally {
+            readers.add(c);
+        }
+    }
+
+    private PreparedStatement prepare(String sql) throws SQLException {
+        return writer.prepare(sql);
     }
 
     /** Stores a journey version; returns true when it replaced a different body under the same version. */
@@ -66,13 +129,15 @@ final class Store implements AutoCloseable {
         return existing != null;
     }
 
-    synchronized String definitionBody(String journey, int version) throws SQLException {
-        PreparedStatement ps = prepare("SELECT body FROM definitions WHERE journey = ? AND version = ?");
-        ps.setString(1, journey);
-        ps.setInt(2, version);
-        try (ResultSet rs = ps.executeQuery()) {
-            return rs.next() ? rs.getString(1) : null;
-        }
+    String definitionBody(String journey, int version) throws SQLException {
+        return read(c -> {
+            PreparedStatement ps = c.prepare("SELECT body FROM definitions WHERE journey = ? AND version = ?");
+            ps.setString(1, journey);
+            ps.setInt(2, version);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        });
     }
 
     synchronized void insert(Instance i, Entry entry) throws SQLException {
@@ -98,27 +163,29 @@ final class Store implements AutoCloseable {
         });
     }
 
-    synchronized Instance get(String id) throws SQLException {
-        PreparedStatement ps = prepare("SELECT * FROM instances WHERE id = ?");
-        ps.setString(1, id);
-        try (ResultSet rs = ps.executeQuery()) {
-            if (!rs.next()) return null;
-            long due = rs.getLong("timer_due");
-            Long timerDue = rs.wasNull() ? null : due;
-            return new Instance(
-                    rs.getString("id"),
-                    rs.getString("journey"),
-                    rs.getInt("version"),
-                    rs.getString("state"),
-                    Json.obj(Json.parse(rs.getString("context"))),
-                    rs.getInt("etag"),
-                    rs.getInt("final") == 1,
-                    rs.getString("outcome"),
-                    rs.getString("timer_event"),
-                    timerDue,
-                    rs.getString("created_at"),
-                    rs.getString("updated_at"));
-        }
+    Instance get(String id) throws SQLException {
+        return read(c -> {
+            PreparedStatement ps = c.prepare("SELECT * FROM instances WHERE id = ?");
+            ps.setString(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                long due = rs.getLong("timer_due");
+                Long timerDue = rs.wasNull() ? null : due;
+                return new Instance(
+                        rs.getString("id"),
+                        rs.getString("journey"),
+                        rs.getInt("version"),
+                        rs.getString("state"),
+                        Json.obj(Json.parse(rs.getString("context"))),
+                        rs.getInt("etag"),
+                        rs.getInt("final") == 1,
+                        rs.getString("outcome"),
+                        rs.getString("timer_event"),
+                        timerDue,
+                        rs.getString("created_at"),
+                        rs.getString("updated_at"));
+            }
+        });
     }
 
     /** Saves a transition if the instance is still at expectedEtag; returns false on a conflict. */
@@ -144,50 +211,56 @@ final class Store implements AutoCloseable {
         });
     }
 
-    synchronized List<Map<String, Object>> history(String id) throws SQLException {
-        List<Map<String, Object>> entries = new ArrayList<>();
-        PreparedStatement ps = prepare(
-                "SELECT seq, event, from_state, to_state, channel, at FROM history WHERE instance = ? ORDER BY seq");
-        ps.setString(1, id);
-        try (ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                Map<String, Object> e = new LinkedHashMap<>();
-                e.put("seq", rs.getInt(1));
-                e.put("event", rs.getString(2));
-                e.put("from", rs.getString(3));
-                e.put("to", rs.getString(4));
-                e.put("channel", rs.getString(5));
-                e.put("at", rs.getString(6));
-                entries.add(e);
+    List<Map<String, Object>> history(String id) throws SQLException {
+        return read(c -> {
+            List<Map<String, Object>> entries = new ArrayList<>();
+            PreparedStatement ps = c.prepare(
+                    "SELECT seq, event, from_state, to_state, channel, at FROM history WHERE instance = ? ORDER BY seq");
+            ps.setString(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> e = new LinkedHashMap<>();
+                    e.put("seq", rs.getInt(1));
+                    e.put("event", rs.getString(2));
+                    e.put("from", rs.getString(3));
+                    e.put("to", rs.getString(4));
+                    e.put("channel", rs.getString(5));
+                    e.put("at", rs.getString(6));
+                    entries.add(e);
+                }
             }
-        }
-        return entries;
+            return entries;
+        });
     }
 
     /** Every instance with the channel that started it, for the health dashboard. */
-    synchronized List<Health.Row> healthRows() throws SQLException {
-        List<Health.Row> out = new ArrayList<>();
-        try (ResultSet rs = prepare("""
-                SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel
-                FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1""").executeQuery()) {
-            while (rs.next()) {
-                String channel = rs.getString("channel");
-                out.add(new Health.Row(rs.getString("journey"), rs.getInt("final") == 1, rs.getString("outcome"),
-                        rs.getString("created_at"), rs.getString("updated_at"), channel == null ? "unknown" : channel));
+    List<Health.Row> healthRows() throws SQLException {
+        return read(c -> {
+            List<Health.Row> out = new ArrayList<>();
+            try (ResultSet rs = c.prepare("""
+                    SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel
+                    FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1""").executeQuery()) {
+                while (rs.next()) {
+                    String channel = rs.getString("channel");
+                    out.add(new Health.Row(rs.getString("journey"), rs.getInt("final") == 1, rs.getString("outcome"),
+                            rs.getString("created_at"), rs.getString("updated_at"), channel == null ? "unknown" : channel));
+                }
             }
-        }
-        return out;
+            return out;
+        });
     }
 
-    synchronized List<String> dueTimers(long now) throws SQLException {
-        List<String> ids = new ArrayList<>();
-        PreparedStatement ps = prepare(
-                "SELECT id FROM instances WHERE timer_due IS NOT NULL AND timer_due <= ? ORDER BY timer_due");
-        ps.setLong(1, now);
-        try (ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) ids.add(rs.getString(1));
-        }
-        return ids;
+    List<String> dueTimers(long now) throws SQLException {
+        return read(c -> {
+            List<String> ids = new ArrayList<>();
+            PreparedStatement ps = c.prepare(
+                    "SELECT id FROM instances WHERE timer_due IS NOT NULL AND timer_due <= ? ORDER BY timer_due");
+            ps.setLong(1, now);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) ids.add(rs.getString(1));
+            }
+            return ids;
+        });
     }
 
     // An entry's seq is the etag its transition produced: every instance starts at etag 1 with one
@@ -205,31 +278,22 @@ final class Store implements AutoCloseable {
         ps.executeUpdate();
     }
 
-    private PreparedStatement prepare(String sql) throws SQLException {
-        PreparedStatement ps = statements.get(sql);
-        if (ps == null) {
-            ps = db.prepareStatement(sql);
-            statements.put(sql, ps);
-        }
-        return ps;
-    }
-
     private interface Work {
         boolean run() throws SQLException;
     }
 
     private boolean inTransaction(Work work) throws SQLException {
-        db.setAutoCommit(false);
+        writer.db.setAutoCommit(false);
         try {
             boolean ok = work.run();
-            if (ok) db.commit();
-            else db.rollback();
+            if (ok) writer.db.commit();
+            else writer.db.rollback();
             return ok;
         } catch (SQLException | RuntimeException e) {
-            db.rollback();
+            writer.db.rollback();
             throw e;
         } finally {
-            db.setAutoCommit(true);
+            writer.db.setAutoCommit(true);
         }
     }
 
@@ -240,7 +304,7 @@ final class Store implements AutoCloseable {
 
     @Override
     public synchronized void close() throws SQLException {
-        for (PreparedStatement ps : statements.values()) ps.close();
-        db.close();
+        for (Conn reader : allReaders) reader.close();
+        writer.close();
     }
 }

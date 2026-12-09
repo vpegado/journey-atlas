@@ -1,5 +1,10 @@
 defmodule JourneyAtlas.Store do
-  @moduledoc "SQLite persistence, with the same tables as the other engines. One connection, owned by this process."
+  @moduledoc """
+  SQLite persistence, with the same tables as the other engines. The writer process owns the one
+  connection that writes. Reads go to one of several reader processes, one per scheduler, each
+  with its own read-only connection, so they run alongside the writer and each other. SQLite's
+  write-ahead log shows a reader every committed write, and a write commits before it replies.
+  """
   use GenServer
   alias Exqlite.Sqlite3
 
@@ -20,25 +25,46 @@ defmodule JourneyAtlas.Store do
     PRIMARY KEY (instance, seq));
   """
 
-  def start_link(path), do: GenServer.start_link(__MODULE__, path, name: __MODULE__)
+  @doc "The writer, then the readers, in the order they must start: the writer creates the tables."
+  def child_specs(path) do
+    readers = for i <- 1..System.schedulers_online(), do: Module.concat(__MODULE__, "Reader#{i}")
+    :persistent_term.put({__MODULE__, :readers}, List.to_tuple(readers))
+    writer = %{id: __MODULE__, start: {GenServer, :start_link, [__MODULE__, {path, :writer}, [name: __MODULE__]]}}
+    [writer | for(name <- readers, do: %{id: name, start: {GenServer, :start_link, [__MODULE__, {path, :reader}, [name: name]]}})]
+  end
 
+  # Writes
   @doc "Stores a journey version; returns true when it replaced a different body under the same version."
   def save_definition(journey, version, body), do: GenServer.call(__MODULE__, {:save_definition, journey, version, body})
-  def definition(journey, version), do: GenServer.call(__MODULE__, {:definition, journey, version})
   def insert(instance, entry), do: GenServer.call(__MODULE__, {:insert, instance, entry})
-  def get(id), do: GenServer.call(__MODULE__, {:get, id})
   @doc "Saves a transition if the instance is still at expected_etag; returns false on a conflict."
   def update(instance, expected_etag, entry), do: GenServer.call(__MODULE__, {:update, instance, expected_etag, entry})
-  def history(id), do: GenServer.call(__MODULE__, {:history, id})
-  def due_timers(now), do: GenServer.call(__MODULE__, {:due_timers, now})
-  def health_rows, do: GenServer.call(__MODULE__, :health_rows)
+
+  # Reads
+  def definition(journey, version), do: GenServer.call(reader(), {:definition, journey, version})
+  def get(id), do: GenServer.call(reader(), {:get, id})
+  def history(id), do: GenServer.call(reader(), {:history, id})
+  def due_timers(now), do: GenServer.call(reader(), {:due_timers, now})
+  def health_rows, do: GenServer.call(reader(), :health_rows)
+
+  # The reader for the caller's scheduler, so concurrent callers spread over the readers.
+  defp reader do
+    readers = :persistent_term.get({__MODULE__, :readers})
+    elem(readers, rem(:erlang.system_info(:scheduler_id) - 1, tuple_size(readers)))
+  end
 
   @impl true
-  def init(path) do
+  def init({path, :writer}) do
     File.mkdir_p!(Path.dirname(path))
     {:ok, db} = Sqlite3.open(path)
     :ok = Sqlite3.execute(db, "PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;")
     :ok = Sqlite3.execute(db, @schema)
+    {:ok, db}
+  end
+
+  def init({path, :reader}) do
+    {:ok, db} = Sqlite3.open(path)
+    :ok = Sqlite3.execute(db, "PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;")
     {:ok, db}
   end
 

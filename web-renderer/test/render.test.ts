@@ -118,10 +118,11 @@ test('the step section carries the actions, the ETag and the htmx wiring', () =>
     links: { self: { href: '/journeys/J-014/instances/i1' } },
   };
   const html = stepSection(rep, { locale: 'en', etag: '"v1"' });
-  assert.match(html, /^<section id="journey" lang="en" data-journey="J-014" data-state="add-client" data-title="Who\?"/);
+  assert.match(html, /^<section id="journey" lang="en" data-journey="J-014" data-state="add-client" data-etag="&quot;v1&quot;" data-title="Who\?"/);
   assert.ok(html.includes(`data-actions="{&quot;save&quot;:&quot;/journeys/J-014/instances/i1/events/save&quot;}"`));
   assert.ok(html.includes('hx-trigger="ds-action"'));
   assert.ok(html.includes('hx-headers="{&quot;If-Match&quot;:&quot;\\&quot;v1\\&quot;&quot;}"'));
+  assert.ok(html.includes('data-etag="&quot;v1&quot;"'));
   assert.ok(html.includes('<ds-form data-step heading="Who?"></ds-form>'));
 });
 

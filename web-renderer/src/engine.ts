@@ -43,6 +43,18 @@ export class EngineClient {
     return this.result(this.call('POST', path, { ...opts, body }));
   }
 
+  /**
+   * Opens an instance's change stream. The answer is the engine's response, to pass on as it is;
+   * aborting the signal closes it. There is no time limit: the stream stays open until then.
+   */
+  async changes(path: string, signal: AbortSignal): Promise<Response> {
+    try {
+      return await this.fetch(`${this.base}${path}`, { headers: { Accept: 'text/event-stream', 'Journey-Channel': 'web' }, signal });
+    } catch (err) {
+      throw new EngineUnavailable(`GET ${path}: ${(err as Error).message}`);
+    }
+  }
+
   private async call(
     method: string,
     path: string,

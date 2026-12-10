@@ -21,9 +21,10 @@ Dependencies: Plug on Bandit for HTTP, and Postgrex for Postgres. JSON uses Elix
 | `JourneyAtlas.Timers` | Sweeper that fires due timers through each instance's process |
 | `JourneyAtlas.Handlers` | Guards and side effects that journeys name |
 | `JourneyAtlas.Store` | Postgres tables shared by all engines |
+| `JourneyAtlas.Changes` | Change streams: announces saved transitions, and listens for those of any engine process |
 | `JourneyAtlas.Router` | Journey API |
 
 **Differences from the design:**
 
-- **Plug instead of Phoenix.** The JSON API needs only a router. Phoenix becomes worth adding with real-time push to open channels, through Phoenix PubSub and channels.
+- **Plug instead of Phoenix.** The JSON API needs only a router. Changes reach open channels as server-sent events, through Postgres notifications that every engine shares, so they need neither Phoenix PubSub nor channels.
 - **A timer sweeper instead of Oban.** Deadlines live in the `instances` table and a sweeper fires them, so long timers survive restarts and stopped processes. Now that the engine uses Postgres, Oban can take this over.

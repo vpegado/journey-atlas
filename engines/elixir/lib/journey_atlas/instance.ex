@@ -79,7 +79,7 @@ defmodule JourneyAtlas.Instance do
   @impl true
   def handle_event({:call, from}, {:fire, event, body, opts}, _state, instance) do
     case Engine.apply_event(instance, event, body, opts) do
-      {:ok, updated} -> reply(updated, from, {:ok, updated})
+      {:ok, updated} -> reply(updated, from, {:ok, updated}, true)
       {:precondition_failed, current} -> reply(current, from, {:precondition_failed, current})
       {:error, problem} -> reply(instance, from, {:error, problem})
     end
@@ -87,16 +87,19 @@ defmodule JourneyAtlas.Instance do
 
   def handle_event({:call, from}, :timer, _state, instance) do
     case Engine.fire_timer(instance) do
-      {:ok, updated} -> reply(updated, from, :fired)
+      {:ok, updated} -> reply(updated, from, :fired, true)
       :noop -> reply(instance, from, :noop)
     end
   end
 
   def handle_event(:timeout, :idle, _state, _instance), do: {:stop, :normal}
 
-  # A finished journey takes no more events, so its process replies and stops.
-  defp reply(instance, from, answer) do
+  # A finished journey takes no more events, so its process replies and stops. A saved transition
+  # is announced to change streams after it is published, so a client that hears of it reads the
+  # new version.
+  defp reply(instance, from, answer, announce \\ false) do
     publish(instance)
+    if announce, do: JourneyAtlas.Changes.announce(instance.id, instance.etag)
 
     if instance.final,
       do: {:stop_and_reply, :normal, [{:reply, from, answer}]},

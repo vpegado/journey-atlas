@@ -3,6 +3,7 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { createHash } from 'node:crypto';
 import type { InstanceRow as InstanceRowForHealth } from './health.ts';
 import type { HistoryEntry, Instance, Json, JsonObject } from './types.ts';
+import { CHANNEL } from './changes.ts';
 
 // Deadlines are milliseconds since 1970, which fit a JavaScript number; pg returns bigint as text.
 pg.types.setTypeParser(pg.types.builtins.INT8, Number);
@@ -113,9 +114,11 @@ export class Store {
 
   // Runs work in a transaction that holds the instance's row lock, so an event on the instance
   // in another process waits until this one commits. work gets the instance, or null when there
-  // is none, and a function that saves its transition. A throw rolls everything back.
+  // is none, and a function that saves its transition. A throw rolls everything back. A saved
+  // transition is announced to change streams once it is committed.
   async locked<T>(id: string, work: (instance: Instance | null, save: Save) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
+    let saved: number | null = null;
     try {
       await client.query('BEGIN');
       const rows = await this.query<InstanceRow>(client, `${SELECT} FOR UPDATE`, [id]);
@@ -128,8 +131,9 @@ export class Store {
             h.event, h.from, h.to, h.channel, h.at],
         });
         if (res.rowCount !== 1) throw new Error(`instance ${id} changed while locked`);
+        saved = i.etag;
       });
-      await client.query('COMMIT');
+      await client.query(saved === null ? 'COMMIT' : `COMMIT; ${announcement(client, id, saved)}`);
       return result;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => undefined);
@@ -174,6 +178,15 @@ export class Store {
   private async query<R extends QueryResultRow>(db: Queryable, text: string, values: unknown[]): Promise<R[]> {
     return (await db.query<R>({ name: statementName(text), text, values })).rows;
   }
+}
+
+// Tells change streams in every engine process on this database, in the same round trip as the
+// COMMIT before it but as a transaction of its own: a NOTIFY inside the transaction would make
+// Postgres commit every notifying transaction one at a time. See "Changes" in engines/README.md.
+// pg_notify fails only when Postgres's notification queue is full, which takes listeners that
+// stop reading while gigabytes of notifications pile up.
+function announcement(client: PoolClient, id: string, etag: number): string {
+  return `SELECT pg_notify('${CHANNEL}', ${client.escapeLiteral(`${id} ${etag}`)})`;
 }
 
 const names = new Map<string, string>();

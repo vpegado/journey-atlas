@@ -6,7 +6,7 @@
 
   var shownState = null; // the state on screen when the last request was sent
   var pending = null; // a user action that arrived while a request was in flight
-  var behind = 0; // a newer version another window announced while a request was in flight
+  var behind = 0; // a newer version the engine announced while a request was in flight
 
   htmx.defineExtension('ds-journey', {
     onEvent: function (name, evt) {
@@ -31,7 +31,7 @@
         if (incoming && target && target.dataset && incoming[1] === target.dataset.state && !evt.detail.swapOverride) {
           evt.detail.swapOverride = 'morph';
         }
-        // A check for changes that finds the version already on screen changes nothing, so a
+        // A fetch after a change that finds the version already on screen changes nothing, so a
         // notice the renderer showed, or what the person was typing, stays.
         if (evt.detail.requestConfig && evt.detail.requestConfig.headers['Journey-Sync'] && target && target.dataset) {
           var etag = /data-etag="([^"]*)"/.exec(evt.detail.serverResponse || '');
@@ -68,10 +68,14 @@
     (source || section).dispatchEvent(new CustomEvent('ds-action', { detail: { action: action }, bubbles: true, composed: true }));
   }
 
-  // Every window of this browser that shows the same instance follows it: after a step is shown,
-  // a window announces the instance's version, and a window that shows an older one fetches the
-  // current step. ETags are "v<n>", where n grows by one with each transition.
-  var channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('journey-atlas') : null;
+  // Every window that shows an instance follows it, wherever it changes: in another window, on
+  // another device or by a timer. While the window is visible it listens to the instance's change
+  // stream, whose first event is the current version, and fetches the current step whenever the
+  // stream is ahead of the step on screen. ETags are "v<n>", where n grows by one with each
+  // transition. A hidden window closes its stream, so it holds no connection, and opens it again
+  // when it is shown, which also catches it up.
+  var source = null;
+  var sourceUrl = null;
 
   function version(etag) {
     var m = /v(\d+)/.exec(etag || '');
@@ -88,22 +92,33 @@
     htmx.ajax('GET', instanceOf(section), { source: section, target: section, swap: 'outerHTML', headers: { 'Journey-Sync': '1' } });
   }
 
-  if (channel) {
-    channel.onmessage = function (e) {
-      var section = document.getElementById('journey');
-      if (!section || !e.data || e.data.instance !== instanceOf(section)) return;
-      var announced = version(e.data.etag);
-      if (announced <= version(section.dataset.etag)) return;
-      if (section.classList.contains('htmx-request')) behind = Math.max(behind, announced);
-      else sync(section);
-    };
+  function changed(url, e) {
+    var section = document.getElementById('journey');
+    if (!section || instanceOf(section) + '/changes' !== url) return;
+    var announced = version(JSON.parse(e.data).etag);
+    if (announced <= version(section.dataset.etag)) return;
+    if (section.classList.contains('htmx-request')) behind = Math.max(behind, announced);
+    else sync(section);
   }
 
-  // Changes from elsewhere, such as another device or a timer, show when the person comes back.
-  document.addEventListener('visibilitychange', function () {
+  // Opens, keeps or closes the stream for what is on screen. A finished journey needs none.
+  function follow() {
     var section = document.getElementById('journey');
-    if (document.visibilityState === 'visible' && section && !section.classList.contains('htmx-request')) sync(section);
-  });
+    var instance = section && !section.dataset.outcome && instanceOf(section);
+    var url = instance && document.visibilityState === 'visible' ? instance + '/changes' : null;
+    if (url === sourceUrl) return;
+    if (source) source.close();
+    source = null;
+    sourceUrl = url;
+    if (!url || typeof EventSource !== 'function') return;
+    source = new EventSource(url);
+    source.addEventListener('change', function (e) {
+      changed(url, e);
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', follow);
+  document.addEventListener('visibilitychange', follow);
 
   function focusStep(step) {
     customElements
@@ -129,7 +144,7 @@
     var notice = section.querySelector('[data-renderer-notice]');
     var step = notice || section.querySelector('[data-step]');
     if (step && (notice || section.dataset.state !== shownState)) focusStep(step);
-    if (channel && instanceOf(section)) channel.postMessage({ instance: instanceOf(section), etag: section.dataset.etag });
+    follow();
     if (pending) {
       var action = pending;
       pending = null;

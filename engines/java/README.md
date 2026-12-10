@@ -18,6 +18,7 @@ Run it from inside the repository, or set `ATLAS_ROOT` to the repository root, b
 | `Engine` | Transition rules, timers, representation, analytics |
 | `Handlers` | Guards and side effects that journeys name |
 | `Store` | Postgres tables shared by all engines |
+| `Changes` | Change streams, with Spring's `SseEmitter`: announces saved transitions, and listens for those of any engine process |
 | `JourneyController` | Journey API |
 | `Application` | Validates journeys before Spring starts, then starts the API and the timer sweeper |
 

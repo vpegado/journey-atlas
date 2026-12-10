@@ -28,6 +28,7 @@ Written in TypeScript that Node runs directly by stripping the types, so there i
 | `src/engine.ts` | Transition rules, timers, representation, analytics |
 | `src/registry.ts` | Guards and side effects that journeys name |
 | `src/store.ts` | Postgres tables shared by all engines, and the instance lock |
+| `src/changes.ts` | Change streams: listens for transitions saved by any engine process |
 | `src/http.ts`, `src/main.ts` | Journey API, startup and the worker processes |
 
 **Not yet:** Restate. Version one keeps state in Postgres, so idle journeys cost only storage already. Restate's XState integration can replace `store.ts`, the locks and the timer sweeper when durable retries are needed.

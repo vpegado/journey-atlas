@@ -21,6 +21,9 @@ defmodule JourneyAtlas.Application do
     rest = [
       {JourneyAtlas.Analytics, config.analytics_log},
       {Registry, keys: :unique, name: JourneyAtlas.InstanceRegistry},
+      {Registry, keys: :duplicate, name: JourneyAtlas.Changes, partitions: System.schedulers_online()},
+      {JourneyAtlas.Changes.Listener, config.database_url},
+      JourneyAtlas.Changes.Announcer,
       {DynamicSupervisor, name: JourneyAtlas.InstanceSupervisor, strategy: :one_for_one},
       {JourneyAtlas.Timers, config.timer_poll_ms},
       {Bandit, plug: JourneyAtlas.Router, port: config.port, startup_log: false}

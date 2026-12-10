@@ -465,6 +465,124 @@ test('a transition resets the timer', async () => {
   expectState(await call('GET', rep.links.self.href), 200, 'expired');
 });
 
+// Opens an instance's change stream. next() resolves with the next event's type and data, and
+// rejects if none arrives in time; comments() counts the comment lines seen so far.
+async function changes(rep, headers = {}) {
+  const controller = new AbortController();
+  const res = await fetch(`${BASE}/journeys/${rep.journey}/instances/${rep.instance}/changes`, {
+    headers: { Accept: 'text/event-stream', ...headers },
+    signal: controller.signal,
+  });
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  let comments = 0;
+  const events = [];
+  const next = async (ms = 3000) => {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      const end = buffer.indexOf('\n\n');
+      if (end >= 0) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const lines = block.split('\n');
+        comments += lines.filter((l) => l.startsWith(':')).length;
+        const fields = lines.filter((l) => !l.startsWith(':'));
+        if (!fields.length) continue;
+        const field = (name) => fields.filter((l) => l.startsWith(`${name}:`)).map((l) => l.slice(name.length + 1).replace(/^ /, '')).join('\n');
+        const event = { type: field('event') || 'message', data: JSON.parse(field('data')) };
+        events.push(event);
+        return event;
+      }
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error('no event in time');
+      let timer;
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('no event in time')), left); }),
+      ]).finally(() => clearTimeout(timer));
+      if (chunk.done) throw new Error('the stream ended');
+      buffer += chunk.value.replaceAll('\r\n', '\n');
+    }
+  };
+  return { res, next, comments: () => comments, close: () => controller.abort() };
+}
+
+test('the change stream starts with the current version', async () => {
+  const { body: rep } = await start('J-014');
+  const stream = await changes(rep);
+  try {
+    assert.equal(stream.res.status, 200);
+    assert.match(stream.res.headers.get('content-type'), /^text\/event-stream/);
+    assert.deepEqual(await stream.next(), { type: 'change', data: { etag: '"v1"' } });
+  } finally {
+    stream.close();
+  }
+});
+
+test('the change stream follows every transition, from any client', async () => {
+  const { body: rep } = await start('J-014');
+  const stream = await changes(rep);
+  try {
+    assert.deepEqual((await stream.next()).data, { etag: '"v1"' });
+    const created = await fire(rep, 'save', CLIENT);
+    expectState(created, 200, 'create-invoice');
+    assert.deepEqual(await stream.next(), { type: 'change', data: { etag: created.headers.get('etag') } });
+    const confirm = await fire(created.body, 'next', INVOICE);
+    assert.deepEqual((await stream.next()).data, { etag: confirm.headers.get('etag') });
+    // A refused event saves nothing, so the stream stays quiet.
+    expectProblem(await fire(confirm.body, 'save', CLIENT), 409, 'event-not-allowed');
+    await assert.rejects(stream.next(500), /no event in time/);
+  } finally {
+    stream.close();
+  }
+});
+
+test('two streams on one instance both see a change', async () => {
+  const { body: rep } = await start('J-014');
+  const a = await changes(rep);
+  const b = await changes(rep);
+  try {
+    await a.next();
+    await b.next();
+    const created = await fire(rep, 'save', CLIENT);
+    assert.equal((await a.next()).data.etag, created.headers.get('etag'));
+    assert.equal((await b.next()).data.etag, created.headers.get('etag'));
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test('the change stream reports a fired timer', async () => {
+  const { body: rep } = await start('J-900', { count: 1 });
+  const stream = await changes(rep);
+  try {
+    assert.deepEqual((await stream.next()).data, { etag: '"v1"' });
+    // J-900 expires after 2 s without events.
+    assert.deepEqual((await stream.next(5000)).data, { etag: '"v2"' });
+    expectState(await call('GET', rep.links.self.href), 200, 'expired');
+  } finally {
+    stream.close();
+  }
+});
+
+test('the change stream negotiates and checks the instance', async () => {
+  const { body: rep } = await start('J-014');
+  for (const accept of ['*/*', 'text/*', 'text/event-stream;q=0.5, application/json']) {
+    const stream = await changes(rep, { Accept: accept });
+    stream.close();
+    assert.equal(stream.res.status, 200, accept);
+  }
+  const plain = await fetch(`${BASE}/journeys/J-014/instances/${rep.instance}/changes`);
+  assert.equal(plain.status, 200);
+  await plain.body.cancel();
+  expectProblem(await call('GET', `/journeys/J-014/instances/${rep.instance}/changes`), 406, 'not-acceptable');
+  const missing = (path) => call('GET', path, { headers: { Accept: 'text/event-stream' } });
+  expectProblem(await missing('/journeys/J-014/instances/nope/changes'), 404, 'not-found');
+  expectProblem(await missing(`/journeys/J-900/instances/${rep.instance}/changes`), 404, 'not-found');
+  expectProblem(await call('POST', `/journeys/J-014/instances/${rep.instance}/changes`, { body: {} }), 405, 'method-not-allowed');
+});
+
 test('one analytics event per transition', { skip: !process.env.ANALYTICS_FILE && 'ANALYTICS_FILE not set' }, async () => {
   const { readFileSync } = await import('node:fs');
   const d = await toConfirm(CLIENT, { 'Journey-Channel': 'ios' });

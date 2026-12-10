@@ -1,5 +1,7 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { acceptsEventStream, KEEP_ALIVE_MS } from './changes.ts';
+import type { Changes } from './changes.ts';
 import { negotiateLocale } from './copy.ts';
 import { etagOf, PreconditionFailed, Problem } from './engine.ts';
 import type { Engine } from './engine.ts';
@@ -52,7 +54,12 @@ function sendProblem(res: ServerResponse, problem: Problem): void {
 
 const channelOf = (req: IncomingMessage) => (req.headers['journey-channel'] as string | undefined) || 'unknown';
 
-export function createApp(engine: Engine, { defaultLocale, coverageFiles = [] }: { defaultLocale: string; coverageFiles?: string[] }): Server {
+const CHANGES = /^\/journeys\/([^/]+)\/instances\/([^/]+)\/changes$/;
+
+export function createApp(
+  engine: Engine,
+  { defaultLocale, coverageFiles = [], changes }: { defaultLocale: string; coverageFiles?: string[]; changes?: Changes },
+): Server {
   const instanceResponse = (req: IncomingMessage, res: ServerResponse, instance: Instance, status: number, extra: Record<string, string> = {}) => {
     const journey = engine.definitionFor(instance);
     const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
@@ -112,6 +119,54 @@ export function createApp(engine: Engine, { defaultLocale, coverageFiles = [] }:
     }
   };
 
+  // The instance's versions as server-sent events: the current one first, then each newer one,
+  // with a keep-alive comment that also reads the version again. See "Changes" in engines/README.md.
+  const streamChanges = async (req: IncomingMessage, res: ServerResponse, [id = '', iid = '']: string[]) => {
+    if (!changes) throw new Problem(404, 'not-found', 'Not found', 'This server streams no changes');
+    if (!acceptsEventStream(req.headers.accept)) {
+      throw new Problem(406, 'not-acceptable', 'Not acceptable', 'This resource is served as text/event-stream');
+    }
+    let last = 0;
+    let open = false;
+    let early = 0;
+    const send = (etag: number) => {
+      if (!open) return void (early = Math.max(early, etag));
+      if (etag <= last) return;
+      last = etag;
+      res.write(`event: change\ndata: ${JSON.stringify({ etag: `"v${etag}"` })}\n\n`);
+    };
+    // Cleaned up when the client goes, even while the stream is still opening.
+    let gone = false;
+    let cleanup = () => {};
+    res.on('close', () => {
+      gone = true;
+      cleanup();
+    });
+    // Subscribed before the read, so a change saved in between is not missed.
+    const unsubscribe = await changes.subscribe(iid, { change: send, end: () => res.end() });
+    cleanup = unsubscribe;
+    if (gone) return unsubscribe();
+    let instance: Instance;
+    try {
+      instance = await engine.get(id, iid);
+    } catch (e) {
+      unsubscribe();
+      throw e;
+    }
+    if (gone) return;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    open = true;
+    send(Math.max(instance.etag, early));
+    const keepAlive = setInterval(() => {
+      res.write(': keep-alive\n\n');
+      engine.get(id, iid).then((i) => send(i.etag), () => undefined);
+    }, KEEP_ALIVE_MS);
+    cleanup = () => {
+      clearInterval(keepAlive);
+      unsubscribe();
+    };
+  };
+
   // The health dashboard: HTML for browsers, JSON when asked for. See "Health dashboard" in engines/README.md.
   const health = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     if (req.method !== 'GET') throw new Problem(405, 'method-not-allowed', 'Method not allowed', `${req.method} is not allowed here`);
@@ -139,6 +194,8 @@ export function createApp(engine: Engine, { defaultLocale, coverageFiles = [] }:
     ['POST', /^\/journeys\/([^/]+)\/instances$/, startInstance],
     ['GET', /^\/journeys\/([^/]+)\/instances\/([^/]+)$/, getInstance],
     ['GET', /^\/journeys\/([^/]+)\/instances\/([^/]+)\/history$/, getHistory],
+    // Only to answer 405 for other methods: GET is handled above, before the media type check.
+    ['GET', CHANGES, () => undefined],
     ['POST', /^\/journeys\/([^/]+)\/instances\/([^/]+)\/events\/([^/]+)$/, fireEvent],
   ];
 
@@ -146,6 +203,8 @@ export function createApp(engine: Engine, { defaultLocale, coverageFiles = [] }:
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
       if (url.pathname === '/health') return await health(req, res, url);
+      const stream = CHANGES.exec(url.pathname);
+      if (stream && req.method === 'GET') return await streamChanges(req, res, stream.slice(1).map((s) => decodeURIComponent(s ?? '')));
       if (!acceptable(req.headers.accept)) {
         throw new Problem(406, 'not-acceptable', 'Not acceptable', `This server serves ${MEDIA_TYPE}`);
       }

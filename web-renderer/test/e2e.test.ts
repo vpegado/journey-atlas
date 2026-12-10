@@ -223,6 +223,39 @@ test('J-015: cancelling goes back to the device choice', async () => {
   assert.ok(back.html.includes('data-state="choose-device"'));
 });
 
+test('the change stream passes the engine versions on to the browser', async () => {
+  const { path, html } = await start('en');
+  const controller = new AbortController();
+  const res = await fetch(`${base}${path}/changes`, { signal: controller.signal });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type')!, /^text\/event-stream/);
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let text = '';
+  const until = async (etag: string) => {
+    while (!text.includes(JSON.stringify({ etag }))) {
+      const chunk = await reader.read();
+      assert.ok(!chunk.done, `the stream ended before ${etag}`);
+      text += chunk.value;
+    }
+  };
+  try {
+    await until('"v1"');
+    // Another browser, through another renderer: an event straight to the engine.
+    const engineRes = await fetch(`http://localhost:${ENGINE_PORT}${actions(html).save}`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'If-Match': ifMatch(html), 'Journey-Channel': 'web' },
+      body: JSON.stringify({ 'client.name': 'Acme AB', 'client.email': 'billing@acme.example' }),
+    });
+    assert.equal(engineRes.status, 200);
+    await until('"v2"');
+    assert.match(text, /event: ?change/);
+  } finally {
+    controller.abort();
+  }
+  const missing = await fetch(`${base}/journeys/J-014/instances/nope/changes`);
+  assert.equal(missing.status, 404);
+});
+
 test('unknown pages and instances get a not-found page', async () => {
   const res = await fetch(`${base}/journeys/J-014/instances/nope`, { headers: { 'Accept-Language': 'sv' } });
   assert.equal(res.status, 404);

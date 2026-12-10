@@ -14,6 +14,7 @@ The renderer mirrors the engine's URL space, so every link the engine returns is
 | `POST /journeys/{id}/instances` | Starts an instance on the engine and redirects (`303`) to it |
 | `GET /journeys/{id}/instances/{iid}` | The current step as a full page, or as its `<section>` alone for htmx (`HX-Request: true`) |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Forwards the JSON body and `If-Match` to the engine and returns the next step |
+| `GET /journeys/{id}/instances/{iid}/changes` | Passes the engine's change stream on, and closes it when the browser goes |
 | `GET /assets/…` | `tokens.css` and `ds.js` from the design system build, htmx, and the files in `public/` |
 | `GET /healthz` | `ok` |
 
@@ -42,7 +43,7 @@ The step for a Swedish user at Confirm details:
 - **Summaries** read each `SummaryItem`'s context path and format it for the locale: `number`, `currency` or `date`.
 - **Focus.** After each swap, focus moves to the new step's heading, or to the renderer's notice when there is one, and the page title follows the step.
 - **Waiting steps.** A `ds-waiting` element fires its action on its own, such as `collect` every two seconds in [J-015](../journeys/J-015.md). When the answer is the same step again, the section is updated in place with [idiomorph](https://github.com/bigskysoftware/idiomorph) instead of replaced, so the status message is announced through its live region, focus stays where it was, and the QR code changes without a flash. A new step always replaces the old one, so no field carries over from one step to another.
-- **Several windows.** Windows of one browser that show the same instance follow each other. After a step is shown, its window announces the instance's `ETag` on a `BroadcastChannel`, and any window that shows an older version fetches the current step, so moving on in one window moves all of them. A change made elsewhere, such as on another device or by a timer, shows when the person comes back to the window: it checks for a newer version when it becomes visible again. A check that finds the version already shown changes nothing, so a notice or what the person was typing stays. Windows in other browsers or on other devices are not updated while they are open: that needs the engines to announce changes, which they do not yet.
+- **Several windows and devices.** Every window that shows an instance follows it, wherever it changes: in another window or browser, on another device, through another renderer, or by a timer. While the window is visible, [`public/journey.js`](public/journey.js) listens to the instance's change stream, which the renderer passes on from the engine (see [Changes](../engines/README.md#changes)). Whenever the stream is ahead of the step on screen, the window fetches the current step. A fetch that finds the version already shown changes nothing, so a notice or what the person was typing stays. A hidden window closes its stream and opens it again when it is shown. The stream's first event is the current version, so the window catches up at once. A finished journey needs no stream.
 - **Clicks during a request.** htmx drops a request while another is in flight. An automatic check can be dropped, but a click, such as Cancel during a check, is kept and sent once the step is updated, if the action is still offered.
 
 ### When an event fails
@@ -80,6 +81,8 @@ npm run typecheck
 | `PORT` | `4000` | The renderer's port |
 
 For development, run the Node engine with `npm run dev` too, so both restart on their own: the engine when a journey, schema or copy file changes, and the renderer when its code or [`mapping.ts`](../design-system/web/src/mapping.ts) changes. The engine's dev script watches the default `journeys`, `schemas` and `copy` folders, not other `JOURNEY_DIRS` or `COPY_FILES`. The renderer serves `ds.js` and `tokens.css` from the design system's `dist/` on each request, so after changing a component or a token, run `npm run build` in `design-system/web` and reload the page.
+
+Each visible window holds one change stream open. Browsers allow only six connections to one server over HTTP/1.1, so with more than six visible windows on the renderer, new requests wait. Hidden tabs hold none. Behind a gateway that speaks HTTP/2, the streams share one connection, so the limit goes away.
 
 ## Compared with Architecture
 

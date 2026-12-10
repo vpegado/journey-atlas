@@ -52,13 +52,17 @@ public class Application {
             }
         }
         Engine engine = new Engine(journeys, store, schemas, copy, config);
+        Changes changes = new Changes(store);
 
         SpringApplication app = new SpringApplication(Application.class);
         app.setDefaultProperties(Map.of(
                 "server.port", config.port(),
                 "spring.main.banner-mode", "off",
                 "logging.level.root", "WARN"));
-        app.addInitializers(ctx -> ((GenericApplicationContext) ctx).registerBean(Engine.class, () -> engine));
+        app.addInitializers(ctx -> {
+            ((GenericApplicationContext) ctx).registerBean(Engine.class, () -> engine);
+            ((GenericApplicationContext) ctx).registerBean(Changes.class, () -> changes);
+        });
         app.run(args);
 
         ScheduledExecutorService sweeper = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -75,6 +79,7 @@ public class Application {
         }, config.timerPollMs(), config.timerPollMs(), TimeUnit.MILLISECONDS);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             sweeper.shutdown();
+            changes.close();
             try {
                 store.close();
             } catch (Exception ignored) {

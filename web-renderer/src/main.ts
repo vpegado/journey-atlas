@@ -27,5 +27,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const server = createRenderer({ engine: new EngineClient(engineUrl), assets: ASSETS });
   server.listen(port, () => console.log(`Web renderer on http://localhost:${port}, engine ${engineUrl}`));
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => server.close(() => process.exit(0)));
+  // Change streams stay open until the browser closes them, so close every connection.
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(signal, () => {
+      server.close(() => process.exit(0));
+      server.closeAllConnections();
+    });
+  }
 }

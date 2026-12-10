@@ -4,6 +4,8 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { Readable } from 'node:stream';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { extname } from 'node:path';
 import { EngineClient, EngineUnavailable } from './engine.ts';
 import type { EngineResult } from './engine.ts';
@@ -23,6 +25,7 @@ export interface RendererOptions {
 const INSTANCE = /^\/journeys\/([^/]+)\/instances\/([^/]+)$/;
 const EVENT = /^\/journeys\/([^/]+)\/instances\/([^/]+)\/events\/([^/]+)$/;
 const START = /^\/journeys\/([^/]+)\/instances$/;
+const CHANGES = /^\/journeys\/([^/]+)\/instances\/([^/]+)\/changes$/;
 
 const CONTENT_TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
@@ -146,6 +149,32 @@ export function createRenderer(opts: RendererOptions): Server {
     sendStep(res, htmx, rep, { locale: current.locale, etag: current.etag, notice: { key: notice, tone }, errors }, result.status);
   }
 
+  // Passes the engine's change stream on to the browser, and closes it when the browser goes.
+  async function changes(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    const upstream = new AbortController();
+    const closed = () => upstream.abort();
+    req.on('close', closed);
+    let answer: Response;
+    try {
+      answer = await engine.changes(path, upstream.signal);
+    } catch (err) {
+      req.off('close', closed);
+      if (upstream.signal.aborted) return void res.end();
+      throw err;
+    }
+    if (!answer.ok || !answer.body || !(answer.headers.get('content-type') ?? '').startsWith('text/event-stream')) {
+      req.off('close', closed);
+      await answer.body?.cancel();
+      const status = answer.status === 404 ? 404 : 502;
+      return void res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end(status === 404 ? 'not found\n' : 'engine unavailable\n');
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    const body = Readable.fromWeb(answer.body as WebReadableStream<Uint8Array>);
+    body.on('error', () => res.end());
+    body.pipe(res);
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://renderer');
     const path = url.pathname;
@@ -176,6 +205,8 @@ export function createRenderer(opts: RendererOptions): Server {
     }
 
     if (method === 'POST' && (match = path.match(EVENT))) return event(req, res, path, htmx, acceptLanguage);
+
+    if (method === 'GET' && (match = path.match(CHANGES))) return changes(req, res, path);
 
     sendError(res, htmx, 404, 'notFound', pickLocale(acceptLanguage));
   }

@@ -118,10 +118,33 @@ Headers: `ETag: "v<n>"` where `n` starts at 1 and grows by one per transition, `
 | `POST /journeys/{id}/instances` | Starts an instance. Optional body: initial context, whose top-level keys must be declared in the journey's `context`. `201`, `Location`, representation |
 | `GET /journeys/{id}/instances/{iid}` | Representation |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Applies an event, as above |
+| `GET /journeys/{id}/instances/{iid}/changes` | The instance's versions as they change, as server-sent events. See below |
 | `GET /journeys/{id}/instances/{iid}/history` | `{ "entries": [ { "seq", "event", "from", "to", "channel", "at" } ] }`, starting with `start`. An entry's `seq` is the version its transition produced, so `start` is 1 |
 | `GET /health` | The health dashboard: an HTML table, or JSON for `Accept: application/json`. See below |
 
 Errors are `application/problem+json`: `{ "type": "https://atlas.example.com/problems/<slug>", "title", "status", "detail" }`, plus `errors` for `invalid-input` and `guard` for `guard-failed`. The slugs are `not-found`, `method-not-allowed`, `not-acceptable`, `bad-request`, `invalid-context`, `journey-finished`, `event-not-allowed`, `invalid-input`, `guard-failed` and `invoke-failed`.
+
+### Changes
+
+`GET /journeys/{id}/instances/{iid}/changes` streams the instance's versions as [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html), so a client can show a change made somewhere else: in another window, on another device, through another engine process, or by a timer. It answers `text/event-stream`. An `Accept` header must allow that (`text/event-stream`, `text/*` or `*/*`), or the answer is `406 not-acceptable`. An unknown instance is `404 not-found`, as for the representation.
+
+The first event carries the instance's current version, and each later one a newer version, so a client compares it with the `ETag` it holds and fetches the representation when the stream is ahead:
+
+```
+event: change
+data: {"etag":"\"v3\""}
+
+```
+
+Versions only grow within a stream, and when several transitions come close together a client may see only the last. Every 15 seconds the engine sends a comment line, `: keep-alive`, so proxies keep the connection open and the engine notices a client that has gone. The stream does not end when the journey finishes: a client closes it when it no longer needs it. A client that reconnects gets the current version first, so it catches up on anything it missed.
+
+Changes travel through Postgres, so streams follow transitions saved by any process on the same database, even one of another engine:
+
+- **Announcing.** After a transition is committed, the process that saved it sends `pg_notify('instance_changes', '<instance id> <etag>')` in a transaction of its own. A notification inside the transition's transaction would make Postgres commit notifying transactions one at a time: on the local Postgres, 32 connections went from about 2,700 commits a second to 190. On its own, it writes nothing to disk and cost nothing measurable. Node sends it in the same round trip as the `COMMIT`. Elixir and Java hand it to one announcer, which sends whatever has piled up as one statement, so under load many transitions share one.
+- **Listening.** A process listens on `instance_changes` only while it has a stream open, because Postgres delivers every notification to every listening connection. With one Node worker per CPU always listening, the journey benchmark ran about a tenth slower with no stream open.
+- **Catching up.** A process that stops between the commit and the notification leaves the change unannounced, so each stream also reads the instance's version when it sends a keep-alive: a change reaches a client within 15 seconds at the latest.
+
+On the journey benchmark, with 1 and 16 connections, throughput moved by between −8 % and +3 % per engine, where two runs of the same code differ by about 4 %.
 
 ### Health dashboard
 

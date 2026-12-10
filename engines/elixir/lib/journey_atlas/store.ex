@@ -32,6 +32,12 @@ defmodule JourneyAtlas.Store do
   starts with `/` names the folder of a Unix socket file, which then replaces the URL's host.
   """
   def child_spec(url) do
+    opts = [name: __MODULE__, pool_size: System.schedulers_online()] ++ connect_opts(url)
+    %{id: __MODULE__, start: {Postgrex, :start_link, [opts]}}
+  end
+
+  @doc "Postgrex's options to connect to the database at a postgres:// URL."
+  def connect_opts(url) do
     uri = URI.parse(url)
     [user | password] = String.split(uri.userinfo || "", ":", parts: 2)
 
@@ -42,18 +48,10 @@ defmodule JourneyAtlas.Store do
         _ -> [hostname: uri.host || "localhost"]
       end
 
-    opts =
-      host ++
-        [
-          name: __MODULE__,
-          port: uri.port || 5432,
-          database: String.trim_leading(uri.path || "", "/"),
-          pool_size: System.schedulers_online()
-        ] ++
-        if(user != "", do: [username: URI.decode(user)], else: []) ++
-        Enum.map(password, &{:password, URI.decode(&1)})
-
-    %{id: __MODULE__, start: {Postgrex, :start_link, [opts]}}
+    host ++
+      [port: uri.port || 5432, database: String.trim_leading(uri.path || "", "/")] ++
+      if(user != "", do: [username: URI.decode(user)], else: []) ++
+      Enum.map(password, &{:password, URI.decode(&1)})
   end
 
   @doc "Creates the tables."
@@ -138,6 +136,21 @@ defmodule JourneyAtlas.Store do
       )
 
     n == 1
+  end
+
+  @doc "Sends notifications on the change channel, in order, in one statement; see JourneyAtlas.Changes.Announcer."
+  def announce(payloads) do
+    execute("SELECT pg_notify($1, p) FROM unnest($2::text[]) WITH ORDINALITY AS a(p, n) ORDER BY n", [
+      JourneyAtlas.Changes.channel(),
+      payloads
+    ])
+
+    :ok
+  rescue
+    e ->
+      require Logger
+      Logger.error("could not announce #{length(payloads)} changes: #{Exception.message(e)}")
+      :error
   end
 
   def history(id) do

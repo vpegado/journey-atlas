@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import tools.jackson.core.JacksonException;
 
 /**
@@ -28,6 +29,7 @@ class JourneyController {
     static final String MEDIA_TYPE = "application/vnd.journey-atlas+json; version=1";
     private static final List<String> ACCEPTED =
             List.of("application/vnd.journey-atlas+json", "application/json", "application/*", "*/*");
+    private static final List<String> EVENT_STREAM = List.of("text/event-stream", "text/*", "*/*");
     private static final int MAX_BODY = 1024 * 1024;
     private static final List<Pattern> KNOWN = List.of(
             Pattern.compile("^/health$"),
@@ -36,12 +38,15 @@ class JourneyController {
             Pattern.compile("^/journeys/[^/]+/instances$"),
             Pattern.compile("^/journeys/[^/]+/instances/[^/]+$"),
             Pattern.compile("^/journeys/[^/]+/instances/[^/]+/history$"),
+            Pattern.compile("^/journeys/[^/]+/instances/[^/]+/changes$"),
             Pattern.compile("^/journeys/[^/]+/instances/[^/]+/events/[^/]+$"));
 
     private final Engine engine;
+    private final Changes changes;
 
-    JourneyController(Engine engine) {
+    JourneyController(Engine engine, Changes changes) {
         this.engine = engine;
+        this.changes = changes;
     }
 
     @GetMapping("/journeys")
@@ -117,6 +122,18 @@ class JourneyController {
         sendJson(res, 200, Map.of("entries", engine.history(id, iid)));
     }
 
+    /** The instance's versions as server-sent events. See "Changes" in engines/README.md. */
+    @GetMapping("/journeys/{id}/instances/{iid}/changes")
+    SseEmitter streamChanges(@PathVariable String id, @PathVariable String iid, HttpServletRequest req, HttpServletResponse res)
+            throws Exception {
+        if (!accepts(req, EVENT_STREAM)) {
+            throw new Problem(406, "not-acceptable", "Not acceptable", "This resource is served as text/event-stream");
+        }
+        SseEmitter emitter = changes.open(iid, () -> engine.get(id, iid).etag());
+        res.setHeader("Cache-Control", "no-store");
+        return emitter;
+    }
+
     @PostMapping("/journeys/{id}/instances/{iid}/events/{event}")
     void fireEvent(@PathVariable String id, @PathVariable String iid, @PathVariable String event, HttpServletRequest req,
             HttpServletResponse res) throws Exception {
@@ -153,8 +170,14 @@ class JourneyController {
     }
 
     private static void checkAccept(HttpServletRequest req) {
+        if (!accepts(req, ACCEPTED)) {
+            throw new Problem(406, "not-acceptable", "Not acceptable", "This server serves " + MEDIA_TYPE);
+        }
+    }
+
+    private static boolean accepts(HttpServletRequest req, List<String> types) {
         String header = req.getHeader("Accept");
-        if (header == null || header.isBlank()) return;
+        if (header == null || header.isBlank()) return true;
         for (String range : header.split(",")) {
             String[] parts = range.trim().split(";");
             String type = parts[0].trim().toLowerCase();
@@ -169,9 +192,9 @@ class JourneyController {
                     }
                 }
             }
-            if (ACCEPTED.contains(type) && q > 0) return;
+            if (types.contains(type) && q > 0) return true;
         }
-        throw new Problem(406, "not-acceptable", "Not acceptable", "This server serves " + MEDIA_TYPE);
+        return false;
     }
 
     private static Object readJson(HttpServletRequest req) throws IOException {

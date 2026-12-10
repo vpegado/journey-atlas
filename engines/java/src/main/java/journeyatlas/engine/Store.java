@@ -73,6 +73,9 @@ final class Store implements AutoCloseable {
 
     private final BlockingQueue<Conn> pool;
     private final List<Conn> all = new ArrayList<>();
+    private final String jdbc;
+    private final Properties props;
+    private final Changes.Announcer announcer;
 
     /**
      * Opens the pool for a postgres:// URL and creates the tables. As in libpq, a {@code host} query
@@ -95,7 +98,7 @@ final class Store implements AutoCloseable {
                 host = value;
             }
         }
-        String jdbc = "jdbc:postgresql://" + host + ":" + port + uri.getRawPath();
+        jdbc = "jdbc:postgresql://" + host + ":" + port + uri.getRawPath();
         if (uri.getRawUserInfo() != null) {
             String[] user = uri.getRawUserInfo().split(":", 2);
             props.setProperty("user", URLDecoder.decode(user[0], StandardCharsets.UTF_8));
@@ -103,6 +106,7 @@ final class Store implements AutoCloseable {
         }
         // Server-side prepared statements from the first use, not the fifth.
         props.setProperty("prepareThreshold", "1");
+        this.props = props;
         int n = Runtime.getRuntime().availableProcessors();
         pool = new ArrayBlockingQueue<>(n);
         for (int i = 0; i < n; i++) {
@@ -113,6 +117,12 @@ final class Store implements AutoCloseable {
         try (Statement st = all.getFirst().db.createStatement()) {
             for (String sql : SCHEMA) st.execute(sql);
         }
+        announcer = new Changes.Announcer(this);
+    }
+
+    /** A new connection of its own, outside the pool, such as one that listens for notifications. */
+    Connection connect() throws SQLException {
+        return DriverManager.getConnection(jdbc, props);
     }
 
     private interface Work<T> {
@@ -243,7 +253,9 @@ final class Store implements AutoCloseable {
             ps.setString(14, e.to());
             ps.setString(15, e.channel());
             ps.setString(16, e.at());
-            return ps.executeUpdate() == 1;
+            if (ps.executeUpdate() != 1) return false;
+            announcer.announce(i.id(), i.etag());
+            return true;
         });
     }
 
@@ -316,6 +328,7 @@ final class Store implements AutoCloseable {
 
     @Override
     public void close() throws SQLException {
+        announcer.close();
         for (Conn c : all) c.close();
     }
 }

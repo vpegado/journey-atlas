@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.ts';
 import type { Config } from './config.ts';
+import { Changes } from './changes.ts';
 import { Copy, loadCatalog } from './copy.ts';
 import { Engine } from './engine.ts';
 import { createApp } from './http.ts';
@@ -118,12 +119,15 @@ function serve(config: Config, loaded: Pick<ReturnType<typeof loadJourneys>, 'sc
       }, config.timerPollMs)
     : undefined;
 
-  const server = createApp(engine, config);
+  const changes = new Changes(config.databaseUrl);
+  const server = createApp(engine, { ...config, changes });
   server.listen(config.port, () => {
     if (ready) console.log(ready);
   });
   const stop = () => {
     clearInterval(sweeper);
+    // Open change streams would hold the server open.
+    void changes.close();
     server.close(() => {
       void store.close().finally(() => process.exit(0));
     });

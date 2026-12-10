@@ -2,11 +2,14 @@ defmodule JourneyAtlas.Router do
   @moduledoc "The journey API: the same endpoints, media type and problems as the other engines."
   use Plug.Router
   require Logger
-  alias JourneyAtlas.{Copy, Engine, Problem}
+  alias JourneyAtlas.{Changes, Copy, Engine, Problem}
 
   @media_type "application/vnd.journey-atlas+json; version=1"
   @accepted ["application/vnd.journey-atlas+json", "application/json", "application/*", "*/*"]
   @max_body 1_048_576
+  @event_stream ["text/event-stream", "text/*", "*/*"]
+  @changes ~r{^/journeys/[^/]+/instances/[^/]+/changes$}
+  @keep_alive_ms 15_000
 
   plug :check_accept
   plug :match
@@ -93,6 +96,13 @@ defmodule JourneyAtlas.Router do
     end)
   end
 
+  get "/journeys/:id/instances/:iid/changes" do
+    case respond(conn, fn -> open_changes(conn, id, iid) end) do
+      {conn, etag} -> stream_changes(conn, id, iid, 0, etag)
+      conn -> conn
+    end
+  end
+
   get "/journeys/:id/instances/:iid/history" do
     respond(conn, fn -> send_json(conn, 200, %{"entries" => Engine.history(id, iid)}) end)
   end
@@ -117,6 +127,7 @@ defmodule JourneyAtlas.Router do
     ~r{^/journeys/[^/]+/instances$},
     ~r{^/journeys/[^/]+/instances/[^/]+$},
     ~r{^/journeys/[^/]+/instances/[^/]+/history$},
+    @changes,
     ~r{^/journeys/[^/]+/instances/[^/]+/events/[^/]+$}
   ]
 
@@ -126,29 +137,97 @@ defmodule JourneyAtlas.Router do
       else: send_problem(conn, Problem.new(404, "not-found", "Not found", "No resource at #{conn.request_path}"))
   end
 
-  # The health dashboard serves HTML as well as JSON, so it does its own negotiation.
+  # The health dashboard serves HTML as well as JSON, and change streams serve events, so they do
+  # their own negotiation.
   defp check_accept(%{request_path: "/health"} = conn, _opts), do: conn
 
   defp check_accept(conn, _opts) do
-    case get_req_header(conn, "accept") do
-      [] ->
+    cond do
+      conn.method == "GET" and Regex.match?(@changes, conn.request_path) ->
         conn
 
-      headers ->
-        if Enum.any?(headers, &acceptable?/1),
-          do: conn,
-          else: conn |> send_problem(Problem.new(406, "not-acceptable", "Not acceptable", "This server serves #{@media_type}")) |> halt()
+      accepts?(conn, @accepted) ->
+        conn
+
+      true ->
+        conn |> send_problem(Problem.new(406, "not-acceptable", "Not acceptable", "This server serves #{@media_type}")) |> halt()
     end
   end
 
-  defp acceptable?(header) do
+  defp accepts?(conn, types) do
+    case get_req_header(conn, "accept") do
+      [] -> true
+      headers -> Enum.any?(headers, &acceptable?(&1, types))
+    end
+  end
+
+  defp acceptable?(header, types) do
     header
     |> String.split(",")
     |> Enum.any?(fn range ->
       [type | params] = range |> String.split(";") |> Enum.map(&String.trim/1)
       q = Enum.find_value(params, fn p -> if String.starts_with?(p, "q="), do: String.slice(p, 2..-1//1) end)
-      String.downcase(type) in @accepted and (q == nil or match?({n, _} when n > 0, Float.parse(q)))
+      String.downcase(type) in types and (q == nil or match?({n, _} when n > 0, Float.parse(q)))
     end)
+  end
+
+  # The instance's versions as server-sent events: the current one first, then each newer one, with
+  # a keep-alive comment that also reads the version again. See "Changes" in engines/README.md.
+  # Subscribed before the read, so a change saved in between is not missed.
+  defp open_changes(conn, id, iid) do
+    unless accepts?(conn, @event_stream),
+      do: raise(Problem.new(406, "not-acceptable", "Not acceptable", "This resource is served as text/event-stream"))
+
+    Changes.subscribe(iid)
+
+    instance =
+      try do
+        Engine.get!(id, iid)
+      rescue
+        e ->
+          Changes.unsubscribe(iid)
+          reraise e, __STACKTRACE__
+      end
+
+    conn =
+      conn
+      |> put_resp_header("content-type", "text/event-stream")
+      |> put_resp_header("cache-control", "no-store")
+      |> send_chunked(200)
+
+    {conn, instance.etag}
+  end
+
+  # Ends when a write fails, which means the client has gone.
+  defp stream_changes(conn, id, iid, last, etag) when etag > last do
+    case chunk(conn, "event: change\ndata: #{JSON.encode!(%{"etag" => "\"v#{etag}\""})}\n\n") do
+      {:ok, conn} -> stream_changes(conn, id, iid, etag, etag)
+      {:error, _} -> done_streaming(conn, iid)
+    end
+  end
+
+  defp stream_changes(conn, id, iid, last, _etag) do
+    receive do
+      {:instance_changed, ^iid, etag} ->
+        stream_changes(conn, id, iid, last, etag)
+    after
+      @keep_alive_ms ->
+        case chunk(conn, ": keep-alive\n\n") do
+          {:ok, conn} -> stream_changes(conn, id, iid, last, current_etag(id, iid, last))
+          {:error, _} -> done_streaming(conn, iid)
+        end
+    end
+  end
+
+  defp current_etag(id, iid, last) do
+    Engine.get!(id, iid).etag
+  rescue
+    _ -> last
+  end
+
+  defp done_streaming(conn, iid) do
+    Changes.unsubscribe(iid)
+    conn
   end
 
   defp respond(conn, fun) do

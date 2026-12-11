@@ -17,6 +17,7 @@ export interface Config {
   invokeTimeoutMs: number;
   defaultLocale: string;
   coverageFiles: string[];
+  inspector: boolean;
   /** Node only: how many processes serve requests. */
   workers: number;
 }
@@ -37,6 +38,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     invokeTimeoutMs: Number(env.INVOKE_TIMEOUT_MS ?? 10_000),
     defaultLocale: env.DEFAULT_LOCALE ?? 'en',
     coverageFiles: list(env.COVERAGE_FILES ?? 'conformance/coverage.ndjson'),
+    inspector: env.INSPECTOR === 'true',
     workers: Math.max(1, Number(env.WORKERS ?? availableParallelism())),
   };
 }

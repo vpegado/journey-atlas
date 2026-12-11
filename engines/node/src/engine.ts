@@ -4,7 +4,7 @@ import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
 import type { Schemas } from './schemas.ts';
 import type { Save, StoredEntry, Store } from './store.ts';
-import type { AnalyticsEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, Service, ViewNode } from './types.ts';
+import type { AnalyticsEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, Service, Transition, ViewNode } from './types.ts';
 import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
 
 export class Problem extends Error {
@@ -61,6 +61,28 @@ export interface Representation {
   context: JsonObject;
   actions: Record<string, { method: 'POST'; href: string }>;
   links: Record<'self' | 'journey' | 'history', { href: string }>;
+}
+
+/** Where a transition leads, and whether its guard holds on the context given. */
+export interface PreviewTransition {
+  target: string;
+  guard: string | null;
+  passes: boolean;
+}
+
+/** A state drawn without an instance. See "Inspector" in engines/README.md. */
+export interface Preview {
+  journey: string;
+  version: number;
+  state: string;
+  outcome?: string | null;
+  view: ViewNode | null;
+  context: JsonObject;
+  actions: Record<string, PreviewTransition>;
+  /** A decision state's entries, in order, and the state it would rest in. */
+  always?: PreviewTransition[];
+  next?: string;
+  links: Record<'journey' | 'definition', { href: string }>;
 }
 
 export interface EngineDeps {
@@ -197,12 +219,7 @@ export class Engine {
 
   async start(journeyId: string, initialContext: Json | undefined, channel: string): Promise<Instance> {
     const journey = this.journey(journeyId);
-    const context = initialContext ?? {};
-    if (!isPlainObject(context)) throw new Problem(400, 'bad-request', 'Bad request', 'The initial context must be a JSON object');
-    const undeclared = Object.keys(context).filter((k) => !journey.contextKeys.includes(k));
-    if (undeclared.length) {
-      throw new Problem(422, 'invalid-context', 'Invalid initial context', `Not declared in the journey's context: ${undeclared.join(', ')}`);
-    }
+    const context = checkContext(journey, initialContext, 'initial context');
     const arrived = await this.arrive(journey, journey.initial, context);
     const now = this.clock();
     const at = new Date(now).toISOString();
@@ -339,10 +356,11 @@ export class Engine {
   }
 
   // From a decision state, follows "always" to the state the instance rests in. Validation rules out loops.
-  private decide(journey: Journey, target: string, context: JsonObject): string {
+  private decide(journey: Journey, target: string, context: JsonObject, preview = false): string {
     let name = target;
     for (let state = journey.states[name]!; state.always; state = journey.states[name]!) {
-      const taken = state.always.find((t) => t.guard === null || this.registry.guards[t.guard]!(context));
+      const holds = (t: Transition) => (preview ? this.guardHolds(t, context) : t.guard === null || this.registry.guards[t.guard]!(context));
+      const taken = state.always.find(holds);
       name = taken!.target;
     }
     return name;
@@ -445,6 +463,56 @@ export class Engine {
       },
     };
   }
+
+  /**
+   * A state of a journey's current version, drawn on the given context without an instance:
+   * nothing is saved, and no side effect, provider or timer runs. Guards do run, on that context.
+   */
+  preview(journeyId: string, stateName: string, context: Json | undefined, { locale, channel }: { locale: string; channel: string }): Preview {
+    const journey = this.journey(journeyId);
+    const state = journey.states[stateName];
+    if (!state) throw new Problem(404, 'not-found', 'State not found', `No state "${stateName}" in ${journey.id}`);
+    const ctx = checkContext(journey, context, 'context');
+    const passes = (tr: Transition): PreviewTransition => ({ target: tr.target, guard: tr.guard, passes: this.guardHolds(tr, ctx) });
+    const actions: Preview['actions'] = {};
+    if (!state.final && !state.always) {
+      for (const [event, tr] of Object.entries(state.on)) actions[event] = passes(tr);
+      for (const [event, tr] of Object.entries(journey.anyEvents)) if (!(event in state.on)) actions[event] = passes(tr);
+    }
+    const journeyHref = `${this.basePath}/journeys/${journey.id}`;
+    return {
+      journey: journey.id,
+      version: journey.version,
+      state: state.name,
+      ...(state.final ? { outcome: state.outcome } : {}),
+      view: state.view ? this.copy.resolveView(state.view, this.schemas, { locale, channel, context: ctx }) : null,
+      context: ctx,
+      actions,
+      ...(state.always ? { always: state.always.map(passes), next: this.decide(journey, state.name, ctx, true) } : {}),
+      links: { journey: { href: journeyHref }, definition: { href: `${journeyHref}/definition` } },
+    };
+  }
+
+  // A guard that fails with an error does not hold. Only previews ask, on a context someone wrote.
+  private guardHolds(tr: Transition, context: JsonObject): boolean {
+    if (tr.guard === null) return true;
+    try {
+      return this.registry.guards[tr.guard]!(context) === true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+// A context sent to the engine: a JSON object with only the top-level keys the journey declares.
+function checkContext(journey: Journey, context: Json | undefined, what: string): JsonObject {
+  const ctx = context ?? {};
+  if (!isPlainObject(ctx)) throw new Problem(400, 'bad-request', 'Bad request', `The ${what} must be a JSON object`);
+  const undeclared = Object.keys(ctx).filter((k) => !journey.contextKeys.includes(k));
+  if (undeclared.length) {
+    throw new Problem(422, 'invalid-context', `Invalid ${what}`, `Not declared in the journey's context: ${undeclared.join(', ')}`);
+  }
+  return ctx;
 }
 
 export function etagOf(instance: Instance): string {

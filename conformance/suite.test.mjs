@@ -760,3 +760,129 @@ test('the health dashboard checks its parameters', async () => {
   }
   expectProblem(await call('POST', '/health', { headers: { Accept: 'application/json' } }), 405, 'method-not-allowed');
 });
+
+// The inspector's endpoints; run.sh starts the engine with INSPECTOR=true. See "Inspector" in engines/README.md.
+const preview = (journey, state, body, headers) => call('POST', `/journeys/${journey}/states/${state}/preview`, { body, headers });
+
+// A journey file as the definition endpoint gives it back: every transition in object form.
+async function fileDefinition(path) {
+  const { readFileSync } = await import('node:fs');
+  const def = JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'));
+  const asTransition = (t) => (typeof t === 'string' ? { target: t } : t);
+  for (const state of Object.values(def.machine.states)) {
+    if (state.on) for (const event of Object.keys(state.on)) state.on[event] = asTransition(state.on[event]);
+    if (state.always) state.always = state.always.map(asTransition);
+  }
+  for (const event of Object.keys(def.machine.anyState ?? {})) def.machine.anyState[event] = asTransition(def.machine.anyState[event]);
+  return def;
+}
+
+test('the definition is the journey file, with every transition in object form', async () => {
+  for (const [id, path] of [['J-014', 'journeys/J-014.json'], ['J-015', 'journeys/J-015.json'], ['J-902', 'conformance/journeys/J-902.json'], ['J-903', 'conformance/journeys/J-903.json']]) {
+    const res = await call('GET', `/journeys/${id}/definition`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.match(res.headers.get('content-type'), /^application\/vnd\.journey-atlas\+json/);
+    assert.deepEqual(res.body, await fileDefinition(path));
+  }
+  const j015 = (await call('GET', '/journeys/J-015/definition')).body;
+  assert.deepEqual(j015.machine.states.failed.on.retry, { target: 'choose-device' });
+  assert.deepEqual(j015.examples['cancelled-in-app'].bankid.hintCode, 'userCancel');
+  expectProblem(await call('GET', '/journeys/J-404/definition'), 404, 'not-found');
+  expectProblem(await call('POST', '/journeys/J-014/definition', { body: {} }), 405, 'method-not-allowed');
+});
+
+test('a preview draws a step on the context given, in the language asked for', async () => {
+  const { examples } = (await call('GET', '/journeys/J-014/definition')).body;
+  const res = await preview('J-014', 'confirm-details', examples['filled-in'], { 'Accept-Language': 'sv' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.match(res.headers.get('content-type'), /^application\/vnd\.journey-atlas\+json/);
+  assert.equal(res.headers.get('content-language'), 'sv');
+  assert.match(res.headers.get('vary'), /Accept-Language/i);
+  assert.equal(res.headers.get('etag'), null);
+  const p = res.body;
+  assert.equal(p.journey, 'J-014');
+  assert.equal(p.version, 10);
+  assert.equal(p.state, 'confirm-details');
+  assert.equal(p.outcome, undefined);
+  assert.equal(p.instance, undefined);
+  assert.equal(p.view.component, 'ReviewAndConfirm@2');
+  assert.equal(p.view.props.title, 'Kontrollera din faktura');
+  assert.equal(p.view.props.primaryAction.props.label, 'Skicka faktura');
+  assert.deepEqual(p.context, examples['filled-in']);
+  assert.deepEqual(p.actions, {
+    send: { target: 'invoice-sent', guard: 'invoiceIsComplete', passes: true },
+    edit: { target: 'create-invoice', guard: null, passes: true },
+    'edit-client': { target: 'add-client', guard: null, passes: true },
+  });
+  assert.equal(p.always, undefined);
+  assert.equal(p.next, undefined);
+  assert.deepEqual(p.links, { journey: { href: '/journeys/J-014' }, definition: { href: '/journeys/J-014/definition' } });
+});
+
+test('a preview lists every action, with whether its guard holds', async () => {
+  const empty = await preview('J-014', 'confirm-details');
+  assert.equal(empty.status, 200, JSON.stringify(empty.body));
+  assert.deepEqual(empty.body.context, {});
+  assert.deepEqual(empty.body.actions.send, { target: 'invoice-sent', guard: 'invoiceIsComplete', passes: false });
+  // anyState events are actions of every step that does not have its own.
+  const ask = await preview('J-903', 'ask');
+  assert.deepEqual(ask.body.actions, {
+    next: { target: 'done', guard: null, passes: true },
+    back: { target: 'start', guard: null, passes: true },
+    stay: { target: 'ask', guard: null, passes: true },
+    quit: { target: 'quit', guard: null, passes: true },
+  });
+  const voice = await preview('J-014', 'confirm-details', {}, { 'Journey-Channel': 'voice' });
+  assert.equal(voice.body.view.props.primaryAction.props.label, 'Say send to send the invoice');
+});
+
+test('a preview of a final step has its outcome and no actions', async () => {
+  const { examples } = (await call('GET', '/journeys/J-014/definition')).body;
+  const sent = await preview('J-014', 'invoice-sent', examples['filled-in']);
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.body.outcome, 'success');
+  assert.deepEqual(sent.body.actions, {});
+  assert.equal(sent.body.view.component, 'Confirmation@1');
+  assert.match(sent.body.view.props.message, /Acme AB/);
+  const abandoned = await preview('J-014', 'abandoned');
+  assert.equal(abandoned.body.outcome, 'abandoned');
+  assert.equal(abandoned.body.view, null);
+});
+
+test('a preview of a decision state shows where each entry leads and which is taken', async () => {
+  const { examples } = (await call('GET', '/journeys/J-015/definition')).body;
+  const done = await preview('J-015', 'check-qr', examples.identified);
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.view, null);
+  assert.deepEqual(done.body.actions, {});
+  assert.deepEqual(done.body.always, [
+    { target: 'identified', guard: 'bankidComplete', passes: true },
+    { target: 'failed', guard: 'bankidFailed', passes: false },
+    { target: 'waiting-qr', guard: null, passes: true },
+  ]);
+  assert.equal(done.body.next, 'identified');
+  assert.equal((await preview('J-015', 'check-qr', examples['scan-qr'])).body.next, 'waiting-qr');
+  assert.equal((await preview('J-015', 'check-app', examples.expired)).body.next, 'failed');
+});
+
+test('a preview saves nothing and runs no side effect or provider', { skip: !process.env.ANALYTICS_FILE && 'ANALYTICS_FILE not set' }, async () => {
+  const { readFileSync } = await import('node:fs');
+  const lines = () => readFileSync(process.env.ANALYTICS_FILE, 'utf8').split('\n').filter(Boolean).length;
+  const before = lines();
+  // ready loads conformance.count and conformance.check whenever an instance comes to rest there.
+  const ready = await preview('J-902', 'ready');
+  assert.equal(ready.status, 200, JSON.stringify(ready.body));
+  assert.deepEqual(ready.body.context, {});
+  await preview('J-014', 'confirm-details', { client: { email: 'x@fail.example' } });
+  assert.equal(lines(), before);
+});
+
+test('a preview checks its journey, state and context', async () => {
+  expectProblem(await preview('J-404', 'add-client'), 404, 'not-found');
+  expectProblem(await preview('J-014', 'nowhere'), 404, 'not-found');
+  expectProblem(await preview('J-014', 'add-client', { secret: true }), 422, 'invalid-context');
+  expectProblem(await preview('J-014', 'add-client', [1, 2]), 400, 'bad-request');
+  expectProblem(await preview('J-014', 'add-client', '{not json'), 400, 'bad-request');
+  expectProblem(await call('GET', '/journeys/J-014/states/add-client/preview'), 405, 'method-not-allowed');
+  expectProblem(await preview('J-014', 'add-client', {}, { Accept: 'text/html' }), 406, 'not-acceptable');
+});

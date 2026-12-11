@@ -36,7 +36,9 @@ final class Engine {
             String basePath,
             String defaultLocale,
             Consumer<Map<String, Object>> analytics,
-            Supplier<? extends Iterable<?>> coverage) {}
+            Supplier<? extends Iterable<?>> coverage,
+            /** Whether the definition and preview endpoints are served. */
+            boolean inspector) {}
 
     final Map<String, Journey> journeys;
     final Options options;
@@ -89,16 +91,8 @@ final class Engine {
 
     Instance start(String journeyId, Object initialContext, String channel) throws SQLException {
         Journey journey = journey(journeyId);
-        Object ctx = initialContext == null ? new LinkedHashMap<String, Object>() : initialContext;
-        if (!(ctx instanceof Map)) {
-            throw new Problem(400, "bad-request", "Bad request", "The initial context must be a JSON object");
-        }
-        Map<String, Object> context = Json.obj(Json.deepCopy(ctx));
-        List<String> undeclared = context.keySet().stream().filter(k -> !journey.contextKeys().contains(k)).toList();
-        if (!undeclared.isEmpty()) {
-            throw new Problem(422, "invalid-context", "Invalid initial context",
-                    "Not declared in the journey's context: " + String.join(", ", undeclared));
-        }
+        Object ctx = initialContext;
+        Map<String, Object> context = checkContext(journey, ctx, "initial context");
         Arrival arrived = arrive(journey, journey.initial(), context);
         long now = System.currentTimeMillis();
         String at = Instant.ofEpochMilli(now).toString();
@@ -377,6 +371,99 @@ final class Engine {
         links.put("history", Map.of("href", base + "/history"));
         rep.put("links", links);
         return rep;
+    }
+
+    /** A context sent to the engine: a JSON object with only the top-level keys the journey declares. */
+    private static Map<String, Object> checkContext(Journey journey, Object value, String what) {
+        Object ctx = value == null ? new LinkedHashMap<String, Object>() : value;
+        if (!(ctx instanceof Map)) throw new Problem(400, "bad-request", "Bad request", "The " + what + " must be a JSON object");
+        Map<String, Object> context = Json.obj(Json.deepCopy(ctx));
+        List<String> undeclared = context.keySet().stream().filter(k -> !journey.contextKeys().contains(k)).toList();
+        if (!undeclared.isEmpty()) {
+            throw new Problem(422, "invalid-context", "Invalid " + what,
+                    "Not declared in the journey's context: " + String.join(", ", undeclared));
+        }
+        return context;
+    }
+
+    /**
+     * The journey file as loaded, for the definition endpoint: every transition, in {@code on},
+     * {@code always} and {@code anyState}, in object form. See "Inspector" in engines/README.md.
+     */
+    static Map<String, Object> definition(Journey journey) {
+        Map<String, Object> def = Json.obj(Json.deepCopy(journey.raw()));
+        Map<String, Object> machine = Json.objOrEmpty(def.get("machine"));
+        for (Object s : Json.objOrEmpty(machine.get("states")).values()) {
+            if (!(s instanceof Map)) continue;
+            Map<String, Object> state = Json.obj(s);
+            if (state.get("on") instanceof Map) Json.obj(state.get("on")).replaceAll((event, t) -> asTransition(t));
+            if (state.get("always") instanceof List<?> always) state.put("always", always.stream().map(Engine::asTransition).toList());
+        }
+        if (machine.get("anyState") instanceof Map) Json.obj(machine.get("anyState")).replaceAll((event, t) -> asTransition(t));
+        return def;
+    }
+
+    private static Object asTransition(Object t) {
+        if (!(t instanceof String target)) return t;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("target", target);
+        return out;
+    }
+
+    /**
+     * A state of a journey's current version, drawn on the given context without an instance:
+     * nothing is saved, and no side effect, provider or timer runs. Guards do run, on that context.
+     */
+    Map<String, Object> preview(String journeyId, String stateName, Object body, String locale, String channel) {
+        Journey journey = journey(journeyId);
+        Journey.State state = journey.states().get(stateName);
+        if (state == null) throw new Problem(404, "not-found", "State not found", "No state \"" + stateName + "\" in " + journey.id());
+        Map<String, Object> context = checkContext(journey, body, "context");
+        Map<String, Object> actions = new LinkedHashMap<>();
+        if (!state.fin() && state.always() == null) {
+            Map<String, Journey.Transition> events = new LinkedHashMap<>(state.on());
+            journey.anyEvents().forEach(events::putIfAbsent);
+            events.forEach((event, tr) -> actions.put(event, previewOf(tr, context)));
+        }
+        String href = options.basePath() + "/journeys/" + journey.id();
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("journey", journey.id());
+        p.put("version", journey.version());
+        p.put("state", state.name());
+        if (state.fin()) p.put("outcome", state.outcome());
+        p.put("view", state.view() == null ? null : copy.resolveView(state.view(), schemas, new Copy.Opts(locale, channel, context)));
+        p.put("context", context);
+        p.put("actions", actions);
+        if (state.always() != null) {
+            p.put("always", state.always().stream().map(tr -> previewOf(tr, context)).toList());
+            String next = state.name();
+            while (journey.states().get(next).always() != null) {
+                next = journey.states().get(next).always().stream().filter(t -> guardHolds(t, context)).findFirst().orElseThrow().target();
+            }
+            p.put("next", next);
+        }
+        Map<String, Object> links = new LinkedHashMap<>();
+        links.put("journey", Map.of("href", href));
+        links.put("definition", Map.of("href", href + "/definition"));
+        p.put("links", links);
+        return p;
+    }
+
+    private Map<String, Object> previewOf(Journey.Transition tr, Map<String, Object> context) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("target", tr.target());
+        out.put("guard", tr.guard());
+        out.put("passes", guardHolds(tr, context));
+        return out;
+    }
+
+    /** A guard that fails with an error does not hold. Only previews ask, on a context someone wrote. */
+    private boolean guardHolds(Journey.Transition tr, Map<String, Object> context) {
+        try {
+            return guardPasses(tr, context);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private synchronized void emit(Journey journey, Instance instance, Store.Entry entry) {

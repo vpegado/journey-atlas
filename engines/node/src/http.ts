@@ -5,6 +5,7 @@ import { negotiateLocale } from './copy.ts';
 import { etagOf, PreconditionFailed, Problem } from './engine.ts';
 import type { Engine } from './engine.ts';
 import { coverageOf, healthHtml, healthReport } from './health.ts';
+import { definitionOf } from './journeys.ts';
 import type { Instance, Json } from './types.ts';
 
 export const MEDIA_TYPE = 'application/vnd.journey-atlas+json; version=1';
@@ -61,6 +62,8 @@ export interface HandlerOptions {
   coverage?: () => Iterable<unknown> | Promise<Iterable<unknown>>;
   /** Change streams; without them, the changes resource answers 404. */
   changes?: Changes;
+  /** Whether to serve the definition and preview endpoints; see "Inspector" in engines/README.md. Default false. */
+  inspector?: boolean;
 }
 
 /**
@@ -70,7 +73,7 @@ export interface HandlerOptions {
  */
 export type JourneyHandler = (req: IncomingMessage, res: ServerResponse, next?: (error?: unknown) => void) => Promise<void>;
 
-export function createHandler(engine: Engine, { defaultLocale, coverage = () => [], changes }: HandlerOptions): JourneyHandler {
+export function createHandler(engine: Engine, { defaultLocale, coverage = () => [], changes, inspector = false }: HandlerOptions): JourneyHandler {
   const basePath = engine.basePath;
   const instanceResponse = (req: IncomingMessage, res: ServerResponse, instance: Instance, status: number, extra: Record<string, string> = {}) => {
     const journey = engine.definitionFor(instance);
@@ -106,6 +109,15 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
       states: Object.keys(j.states),
       links: { self: { href: `${basePath}/journeys/${j.id}` }, instances: { href: `${basePath}/journeys/${j.id}/instances`, method: 'POST' } },
     });
+  };
+
+  const getDefinition: Handler = (_req, res, [id = '']) => send(res, 200, definitionOf(engine.journey(id)));
+
+  const previewState: Handler = async (req, res, [id = '', state = '']) => {
+    const journey = engine.journey(id);
+    const body = await readJson(req);
+    const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
+    send(res, 200, engine.preview(id, state, body, { locale, channel: channelOf(req) }), { 'Content-Language': locale, Vary: 'Accept-Language' });
   };
 
   const startInstance: Handler = async (req, res, [id = '']) => {
@@ -210,6 +222,9 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     ['GET', CHANGES, () => undefined],
     ['POST', /^\/journeys\/([^/]+)\/instances\/([^/]+)\/events\/([^/]+)$/, fireEvent],
   ];
+  if (inspector) {
+    routes.push(['GET', /^\/journeys\/([^/]+)\/definition$/, getDefinition], ['POST', /^\/journeys\/([^/]+)\/states\/([^/]+)\/preview$/, previewState]);
+  }
 
   return async (req, res, next) => {
     try {

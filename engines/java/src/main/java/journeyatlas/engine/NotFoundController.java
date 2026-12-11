@@ -22,7 +22,7 @@ class NotFoundController {
 
     @RequestMapping("/**")
     void notFound(HttpServletRequest req) {
-        JourneyController.notFound(req, base);
+        JourneyController.notFound(req, base, false);
     }
 
     @ExceptionHandler(Problem.class)

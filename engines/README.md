@@ -32,6 +32,7 @@ The three hosts in [`hosts/`](../hosts/) read the same environment variables. Pa
 | `INVOKE_TIMEOUT_MS` | `10000` | How long a side effect or a provider may run. One that has not answered by then has failed |
 | `DEFAULT_LOCALE` | `en` | Product default locale, used when no requested language is supported |
 | `COVERAGE_FILES` | `conformance/coverage.ndjson` | Colon-separated analytics logs from test runs, for the health dashboard's coverage. Missing files are skipped |
+| `INSPECTOR` | `false` | `true` serves the [inspector](#inspector)'s endpoints |
 
 ## Contract
 
@@ -66,7 +67,7 @@ A journey may have `examples`: named contexts that show its steps with realistic
 }
 ```
 
-Like an initial context, an example may only use top-level keys the journey's `context` declares. Their values are not yet checked against the context schemas.
+Like an initial context, an example may only use top-level keys the journey's `context` declares. Their values are not yet checked against the context schemas. The [definition](#inspector) gives them to clients, which send one as the context of a preview.
 
 ### Transitions
 
@@ -150,6 +151,8 @@ Headers: `ETag: "v<n>"` where `n` starts at 1 and grows by one per transition, `
 | `GET /journeys/{id}/instances/{iid}/changes` | The instance's versions as they change, as server-sent events. See below |
 | `GET /journeys/{id}/instances/{iid}/history` | `{ "entries": [ { "seq", "event", "from", "to", "channel", "at" } ] }`, starting with `start`. An entry's `seq` is the version its transition produced, so `start` is 1 |
 | `GET /health` | The health dashboard: an HTML table, or JSON for `Accept: application/json`. See below |
+| `GET /journeys/{id}/definition` | The journey file, with every transition in object form. Only with `INSPECTOR`; see below |
+| `POST /journeys/{id}/states/{state}/preview` | A state drawn on a given context, without an instance. Only with `INSPECTOR`; see below |
 
 Errors are `application/problem+json`: `{ "type": "https://atlas.example.com/problems/<slug>", "title", "status", "detail" }`, plus `errors` for `invalid-input` and `guard` for `guard-failed`. The slugs are `not-found`, `method-not-allowed`, `not-acceptable`, `bad-request`, `invalid-context`, `journey-finished`, `event-not-allowed`, `invalid-input`, `guard-failed` and `invoke-failed`.
 
@@ -174,6 +177,27 @@ Changes travel through Postgres, so streams follow transitions saved by any proc
 - **Catching up.** A process that stops between the commit and the notification leaves the change unannounced, so each stream also reads the instance's version when it sends a keep-alive: a change reaches a client within 15 seconds at the latest.
 
 On the journey benchmark, with 1 and 16 connections, throughput moved by between −8 % and +3 % per engine, where two runs of the same code differ by about 4 %.
+
+### Inspector
+
+Two endpoints let a tool such as the web renderer's journey inspector show every state of a journey without starting an instance. They show how journeys work inside, such as guard names, side effects and the context's shape, so they exist only when the host turns them on: the `inspector` option of each engine, `INSPECTOR=true` in the hosts here. Without it, both answer `404 not-found`, like any other unknown path.
+
+`GET /journeys/{id}/definition` is the journey file of the current version, as loaded, with every transition in object form: a state name in `on`, `always` or `anyState` becomes `{ "target": … }`. Everything else is as written, including `examples`, and views keep their copy keys. The order of an object's keys carries no meaning, as everywhere in the API; `machine.initial` and `stages` give the order of states.
+
+`POST /journeys/{id}/states/{state}/preview` draws a state of the current version on the context in the body, a JSON object, or `{}` without one. Nothing is saved, and no history entry, analytics event, side effect, provider or timer comes of it. Guards run on the context, and a guard that fails with an error counts as not holding. Copy is resolved for `Accept-Language` and `Journey-Channel`, as for an instance, and the answer has `Content-Language` and `Vary: Accept-Language`, but no `ETag`.
+
+| Field | Holds |
+| --- | --- |
+| `journey`, `version`, `state` | The journey, its current version and the state |
+| `outcome` | Only in a final state: its outcome |
+| `view` | The state's view with every copy key resolved, or `null` |
+| `context` | The context given |
+| `actions` | Every event of the state, its own and the `anyState` events it has no own transition for, each `{ "target", "guard", "passes" }`: `guard` is its name or `null`, and `passes` whether it holds on the context. An instance offers only the events that pass, or every one on a step with input fields. Final and decision states have none |
+| `always` | Only in a decision state: its entries in order, each `{ "target", "guard", "passes" }` |
+| `next` | Only in a decision state: the state an instance would rest in, following decision states that lead to others |
+| `links` | `journey` and `definition` |
+
+An unknown journey or state is `404 not-found`. A body that is not a JSON object is `400 bad-request`, and a context with a top-level key the journey does not declare is `422 invalid-context`, as when starting an instance.
 
 ### Health dashboard
 

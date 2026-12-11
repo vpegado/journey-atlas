@@ -97,6 +97,7 @@ public final class JourneyAtlas implements AutoCloseable {
         private Supplier<? extends Iterable<?>> coverage = List::of;
         private Duration invokeTimeout = Duration.ofSeconds(10);
         private boolean sweepTimers = true;
+        private boolean inspector = false;
         private Duration timerPoll = Duration.ofSeconds(1);
         private boolean install = true;
 
@@ -188,6 +189,15 @@ public final class JourneyAtlas implements AutoCloseable {
             return this;
         }
 
+        /**
+         * Whether to serve GET /journeys/{id}/definition and POST /journeys/{id}/states/{state}/preview,
+         * which show how journeys work inside. Default false.
+         */
+        public Builder inspector(boolean serve) {
+            inspector = serve;
+            return this;
+        }
+
         /** Whether this process fires due timers. With several processes on one database, one is enough. Default true. */
         public Builder sweepTimers(boolean sweep) {
             sweepTimers = sweep;
@@ -253,7 +263,7 @@ public final class JourneyAtlas implements AutoCloseable {
                 }
             }
             Engine engine = new Engine(c.journeys(), store, c.schemas(), c.copy(), c.registry(),
-                    new Engine.Options(invokeTimeout.toMillis(), basePath, defaultLocale, analytics, coverage));
+                    new Engine.Options(invokeTimeout.toMillis(), basePath, defaultLocale, analytics, coverage, inspector));
             Changes changes = new Changes(store);
             ScheduledExecutorService sweeper = null;
             if (sweepTimers) {

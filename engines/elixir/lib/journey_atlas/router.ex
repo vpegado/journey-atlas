@@ -58,6 +58,28 @@ defmodule JourneyAtlas.Router do
     end)
   end
 
+  get "/journeys/:id/definition" do
+    respond(conn, fn ->
+      inspector!(conn)
+      send_json(conn, 200, Engine.definition(Engine.journey!(id)))
+    end)
+  end
+
+  post "/journeys/:id/states/:state/preview" do
+    respond(conn, fn ->
+      inspector!(conn)
+      journey = Engine.journey!(id)
+      {body, conn} = read_json(conn)
+      accept_language = conn |> get_req_header("accept-language") |> List.first()
+      locale = Copy.negotiate(accept_language, journey.locales, Engine.runtime().default_locale)
+
+      conn
+      |> put_resp_header("content-language", locale)
+      |> put_resp_header("vary", "Accept-Language")
+      |> send_json(200, Engine.preview(id, state, body, locale, channel(conn)))
+    end)
+  end
+
   post "/journeys/:id/instances" do
     respond(conn, fn ->
       Engine.journey!(id)
@@ -140,9 +162,12 @@ defmodule JourneyAtlas.Router do
     @changes,
     ~r{^/journeys/[^/]+/instances/[^/]+/events/[^/]+$}
   ]
+  @inspector [~r{^/journeys/[^/]+/definition$}, ~r{^/journeys/[^/]+/states/[^/]+/preview$}]
 
   match _ do
-    if Enum.any?(@known, &Regex.match?(&1, path(conn))),
+    known = if Engine.runtime().inspector, do: @known ++ @inspector, else: @known
+
+    if Enum.any?(known, &Regex.match?(&1, path(conn))),
       do:
         send_problem(
           conn,
@@ -161,6 +186,12 @@ defmodule JourneyAtlas.Router do
   end
 
   defp base, do: Engine.runtime().base_path
+
+  # The inspector's endpoints exist only when the host turns them on.
+  defp inspector!(conn) do
+    unless Engine.runtime().inspector,
+      do: raise(Problem.new(404, "not-found", "Not found", "No resource at #{conn.request_path}"))
+  end
 
   # The path within the API, after any base path.
   defp path(conn), do: "/" <> Enum.join(conn.path_info, "/")

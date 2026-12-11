@@ -65,6 +65,7 @@ A journey that does not validate stops `JourneyAtlas` from starting, with `{:err
 | `:default_locale` | `"en"` | Used when no requested language is supported |
 | `:analytics` | `nil` | Where one event per transition goes: `nil`, `:stdout`, `{:file, path}` or a function that takes the event |
 | `:coverage` | none | A function returning analytics events from test runs, for the health dashboard. `fn -> JourneyAtlas.Files.read_ndjson(files) end` reads them from files |
+| `:inspector` | `false` | Whether to serve the inspector's definition and preview endpoints, which show how journeys work inside; see [Inspector](../README.md#inspector) |
 | `:invoke_timeout_ms` | `10000` | How long a side effect or a provider may run |
 | `:sweep_timers` | `true` | Whether this node fires due timers |
 | `:timer_poll_ms` | `1000` | How often due timers are looked for |

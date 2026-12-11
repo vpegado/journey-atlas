@@ -19,7 +19,8 @@ record Config(
         long timerPollMs,
         long invokeTimeoutMs,
         String defaultLocale,
-        List<Path> coverageFiles) {
+        List<Path> coverageFiles,
+        boolean inspector) {
 
     static Config load(Map<String, String> env) {
         Path root = findRoot();
@@ -36,7 +37,8 @@ record Config(
                 Long.parseLong(env.getOrDefault("TIMER_POLL_MS", "1000")),
                 Long.parseLong(env.getOrDefault("INVOKE_TIMEOUT_MS", "10000")),
                 env.getOrDefault("DEFAULT_LOCALE", "en"),
-                list(root, env.getOrDefault("COVERAGE_FILES", "conformance/coverage.ndjson")));
+                list(root, env.getOrDefault("COVERAGE_FILES", "conformance/coverage.ndjson")),
+                "true".equals(env.get("INSPECTOR")));
     }
 
     private static List<Path> list(Path root, String value) {

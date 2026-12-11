@@ -59,6 +59,7 @@ A journey that does not validate makes `build()` throw a `JourneyValidationExcep
 | `defaultLocale` | `"en"` | Used when no requested language is supported |
 | `analytics` | none kept | Receives one event per transition. `JourneyFiles.ndjsonSink(file)` appends them to a file, or to stdout for `"-"` |
 | `coverage` | none | Returns analytics events from test runs, for the health dashboard. `() -> JourneyFiles.readNdjson(files)` reads them from files |
+| `inspector` | `false` | Whether to serve the inspector's definition and preview endpoints, which show how journeys work inside; see [Inspector](../README.md#inspector) |
 | `invokeTimeout` | 10 s | How long a side effect or a provider may run |
 | `sweepTimers` | `true` | Whether this process fires due timers |
 | `timerPoll` | 1 s | How often due timers are looked for |

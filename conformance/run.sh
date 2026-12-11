@@ -67,6 +67,7 @@ export ANALYTICS_LOG="$work/analytics.ndjson"
 export TIMER_POLL_MS=200
 export INVOKE_TIMEOUT_MS=300
 export COVERAGE_FILES="conformance/coverage-fixture.ndjson"
+export INSPECTOR=true
 
 start_engine() {
   (cd "$dir" && exec "${cmd[@]}") >> "$work/engine.log" 2>&1 &
@@ -99,6 +100,14 @@ for _ in $(seq 1 20); do
 done
 if [ "$state" = expired ]; then echo "✔ restart: a timer that fell due while stopped fires after restart"
 else echo "✖ restart: instance is \"$state\", expected \"expired\""; status=1; fi
+
+# Without INSPECTOR, the inspector's endpoints do not exist.
+kill "$pid"; wait "$pid" 2>/dev/null || true
+INSPECTOR=false start_engine
+off=$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept: application/json' "http://localhost:$port/journeys/J-014/definition")
+off_preview=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Accept: application/json' "http://localhost:$port/journeys/J-014/states/add-client/preview")
+if [ "$off" = 404 ] && [ "$off_preview" = 404 ]; then echo "✔ inspector: off without INSPECTOR"
+else echo "✖ inspector: without INSPECTOR, definition answered $off and preview $off_preview, expected 404"; status=1; fi
 
 if [ -n "${ANALYTICS_OUT:-}" ]; then cat "$work/analytics.ndjson" >> "$ANALYTICS_OUT"; fi
 

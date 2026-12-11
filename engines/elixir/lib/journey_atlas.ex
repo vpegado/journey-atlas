@@ -62,6 +62,8 @@ defmodule JourneyAtlas do
     * `:analytics` - nil, `:stdout`, `{:file, path}` or a function that takes each event. Default nil
     * `:coverage` - a function returning analytics events from test runs, for the health
       dashboard. Default none
+    * `:inspector` - whether to serve `GET /journeys/:id/definition` and
+      `POST /journeys/:id/states/:state/preview`, which show how journeys work inside. Default false
     * `:invoke_timeout_ms` - how long a side effect or a provider may run. Default 10 000
     * `:sweep_timers` - whether this node fires due timers. Default true
     * `:timer_poll_ms` - default 1000

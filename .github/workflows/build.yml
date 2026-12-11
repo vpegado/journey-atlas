@@ -1,6 +1,6 @@
 # Builds, tests and packs the three engine libraries, and checks that this repository's hosts
 # still build and run their tests on them, then runs the conformance suite on each engine.
-# Tool versions follow mise.toml.
+# Tool versions follow mise.toml; Maven is the one on the runner image, which matches it.
 name: Build
 
 on:
@@ -139,9 +139,6 @@ jobs:
           cache-dependency-path: |
             engines/java/pom.xml
             hosts/java/pom.xml
-      - uses: stCarolas/setup-maven@12eb41b233df95d49b0c11fc1b5bc8312e5d4ce0 # v5.1
-        with:
-          maven-version: "3.10.2"
 
       # Builds the jar, runs the tests and installs it in the local repository for the host.
       - name: Build and test
@@ -212,10 +209,6 @@ jobs:
           cache-dependency-path: |
             engines/java/pom.xml
             hosts/java/pom.xml
-      - if: matrix.engine == 'java'
-        uses: stCarolas/setup-maven@12eb41b233df95d49b0c11fc1b5bc8312e5d4ce0 # v5.1
-        with:
-          maven-version: "3.10.2"
 
       # Builds the host when it needs building, validates the journeys and the invalid fixtures,
       # runs the API suite, and restarts the engine to check durable timers.

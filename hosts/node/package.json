@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node --conditions=source src/main.ts",
-    "dev": "WORKERS=1 node --conditions=source --watch-path=src --watch-path=../../engines/node/src --watch-path=../../journeys --watch-path=../../schemas --watch-path=../../copy src/main.ts",
+    "dev": "WORKERS=1 INSPECTOR=true node --conditions=source --watch-path=src --watch-path=../../engines/node/src --watch-path=../../journeys --watch-path=../../schemas --watch-path=../../copy src/main.ts",
     "validate": "node --conditions=source src/main.ts --validate",
     "test": "node --conditions=source --test",
     "typecheck": "tsc -p ."

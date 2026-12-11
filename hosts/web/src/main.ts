@@ -1,6 +1,7 @@
 // This repository's web front end: the web renderer with the design system in design-system/web,
 // in front of one engine.
 // ENGINE_URL (default http://localhost:4001) is the engine's JSON API; PORT (default 4000) is ours.
+// INSPECTOR=true serves the journey inspector, which needs the engine's inspector on too.
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -24,8 +25,8 @@ export const DESIGN_SYSTEM: DesignSystem = {
   scripts: ['ds.js'],
 };
 
-export function renderer(engine: string, log?: RendererOptions['log']) {
-  return createRenderer({ engine, designSystem: DESIGN_SYSTEM, ...(log ? { log } : {}) });
+export function renderer(engine: string, log?: RendererOptions['log'], { inspector = false } = {}) {
+  return createRenderer({ engine, designSystem: DESIGN_SYSTEM, inspector, ...(log ? { log } : {}) });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -36,8 +37,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(`Missing assets: ${missing.map(([name]) => name).join(', ')}. Run npm run build:design-system.`);
     process.exit(1);
   }
-  const server = createServer(renderer(engineUrl));
-  server.listen(port, () => console.log(`Web renderer on http://localhost:${port}, engine ${engineUrl}`));
+  const inspector = process.env.INSPECTOR === 'true';
+  const server = createServer(renderer(engineUrl, undefined, { inspector }));
+  server.listen(port, () => {
+    console.log(`Web renderer on http://localhost:${port}, engine ${engineUrl}`);
+    if (inspector) console.log(`Journey inspector on http://localhost:${port}/inspector/`);
+  });
   // Change streams stay open until the browser closes them, so close every connection.
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.on(signal, () => {

@@ -268,7 +268,8 @@ export class Engine {
     const tr = state.on[event] ?? journey.anyEvents[event];
     if (!tr) throw new Problem(409, 'event-not-allowed', 'Event not allowed', `"${event}" is not allowed in "${instance.state}"`);
 
-    // Inputs: only the current step's fields, of the right type, required ones non-empty.
+    // Inputs: only the current step's fields, of the right type, required ones non-empty unless the
+    // transition says otherwise, as a way out of the step such as Back does.
     if (!isPlainObject(body)) throw new Problem(400, 'bad-request', 'Bad request', 'The event body must be a JSON object');
     const inputs = new Map(state.inputs.map((i) => [i.bind, i]));
     const errors: { field: string; message: string }[] = [];
@@ -279,7 +280,7 @@ export class Engine {
       if (problem) errors.push({ field, message: problem });
       else setPath(candidate, field, value);
     }
-    for (const input of state.inputs) {
+    for (const input of tr.checkRequired ? state.inputs : []) {
       if (input.required && !errors.some((e) => e.field === input.bind) && isBlank(getPath(candidate, input.bind))) {
         errors.push({ field: input.bind, message: 'is required' });
       }

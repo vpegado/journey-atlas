@@ -146,7 +146,8 @@ final class Engine {
             }
             if (!(body instanceof Map)) throw new Problem(400, "bad-request", "Bad request", "The event body must be a JSON object");
 
-            // Inputs: only the current step's fields, of the right type, required ones non-empty.
+            // Inputs: only the current step's fields, of the right type, required ones non-empty unless
+            // the transition says otherwise, as a way out of the step such as Back does.
             Map<String, Schemas.Input> inputs = new LinkedHashMap<>();
             state.inputs().forEach(i -> inputs.put(i.bind(), i));
             List<Map<String, Object>> errors = new ArrayList<>();
@@ -157,7 +158,7 @@ final class Engine {
                 if (problem != null) errors.add(fieldError(field, problem));
                 else Json.setPath(candidate, field, Json.deepCopy(value));
             });
-            for (Schemas.Input input : state.inputs()) {
+            for (Schemas.Input input : tr.checkRequired() ? state.inputs() : List.<Schemas.Input>of()) {
                 boolean reported = errors.stream().anyMatch(e -> e.get("field").equals(input.bind()));
                 if (input.required() && !reported && Json.isBlank(Json.getPath(candidate, input.bind()))) {
                     errors.add(fieldError(input.bind(), "is required"));

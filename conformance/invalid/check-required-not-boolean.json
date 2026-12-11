@@ -1,0 +1,49 @@
+{
+  "id": "X-100",
+  "name": "Validation fixture",
+  "version": 1,
+  "tier": "supporting",
+  "locales": [
+    "en",
+    "sv"
+  ],
+  "context": {},
+  "machine": {
+    "initial": "a",
+    "guards": {},
+    "states": {
+      "a": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "go"
+              }
+            }
+          }
+        },
+        "on": {
+          "go": {
+            "target": "b",
+            "checkRequired": "no"
+          }
+        }
+      },
+      "b": {
+        "type": "final",
+        "outcome": "success"
+      }
+    },
+    "anyState": {}
+  },
+  "$expect": "checkRequired must be true or false"
+}

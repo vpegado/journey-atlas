@@ -34,5 +34,17 @@
   },
   "j902.done": {
     "en": "Done"
+  },
+  "j903.ask": {
+    "en": "What is your name?",
+    "sv": "Vad heter du?"
+  },
+  "j903.name": {
+    "en": "Name",
+    "sv": "Namn"
+  },
+  "j903.back": {
+    "en": "Back",
+    "sv": "Tillbaka"
   }
 }

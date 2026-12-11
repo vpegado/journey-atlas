@@ -20,7 +20,8 @@ record Journey(
         Map<String, Health.Threshold> health,
         Map<String, Object> raw) {
 
-    record Transition(String target, String guard, String invoke, String onError) {}
+    /** {@code checkRequired}: whether the event needs the step's required fields filled. False for ways out, such as Back. */
+    record Transition(String target, String guard, String invoke, String onError, boolean checkRequired) {}
 
     record Timer(String event, long after, String target) {}
 

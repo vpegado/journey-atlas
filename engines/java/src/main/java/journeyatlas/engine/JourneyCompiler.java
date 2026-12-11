@@ -237,6 +237,8 @@ final class JourneyCompiler {
         String guard = (String) tr.get("guard");
         String invoke = (String) tr.get("invoke");
         String onError = (String) tr.get("onError");
+        Object checkRequired = tr.get("checkRequired");
+        if (checkRequired != null && !(checkRequired instanceof Boolean)) err.add(at + ": checkRequired must be true or false");
         if (!stateNames.contains(target)) err.add(at + ": target \"" + target + "\" is not a state");
         if (onError != null && !stateNames.contains(onError)) err.add(at + ": onError \"" + onError + "\" is not a state");
         if (guard != null) {
@@ -246,6 +248,6 @@ final class JourneyCompiler {
         if (invoke != null && !registry.services().containsKey(invoke)) {
             err.add(at + ": invoke \"" + invoke + "\" has no implementation in this engine");
         }
-        return new Journey.Transition(target, guard, invoke, onError);
+        return new Journey.Transition(target, guard, invoke, onError, !Boolean.FALSE.equals(checkRequired));
     }
 }

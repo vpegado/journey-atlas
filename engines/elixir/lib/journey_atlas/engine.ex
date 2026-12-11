@@ -229,7 +229,7 @@ defmodule JourneyAtlas.Engine do
         {:error, Problem.new(400, "bad-request", "Bad request", "The event body must be a JSON object")}
 
       true ->
-        with {:ok, candidate} <- apply_inputs(state, instance.context, body),
+        with {:ok, candidate} <- apply_inputs(state, tr, instance.context, body),
              :ok <- check_guard(tr, event, candidate),
              {:ok, target, context} <- run_invoke(tr, candidate),
              {:ok, target, context} <- arrive(journey, decide(journey, target, context), context) do
@@ -238,7 +238,9 @@ defmodule JourneyAtlas.Engine do
     end
   end
 
-  defp apply_inputs(state, context, body) do
+  # Inputs: only the current step's fields, of the right type, required ones non-empty unless the
+  # transition says otherwise, as a way out of the step such as Back does.
+  defp apply_inputs(state, tr, context, body) do
     inputs = Map.new(state.inputs, &{&1.bind, &1})
 
     {candidate, errors} =
@@ -256,7 +258,7 @@ defmodule JourneyAtlas.Engine do
       end)
 
     errors =
-      Enum.reduce(state.inputs, errors, fn input, errors ->
+      Enum.reduce(if(tr.check_required, do: state.inputs, else: []), errors, fn input, errors ->
         if input.required and not Enum.any?(errors, &(&1["field"] == input.bind)) and
              Util.blank?(Util.get_path(candidate, input.bind)),
            do: [%{"field" => input.bind, "message" => "is required"} | errors],

@@ -40,7 +40,7 @@ The three hosts in [`hosts/`](../hosts/) read the same environment variables. Pa
 At startup an engine loads every journey and validates it. Any error stops the engine, so the same checks can run in CI. A journey fails validation when:
 
 - `id`, `version`, `locales` or `machine.initial` are missing, or the initial state does not exist.
-- A transition, `onError` or `anyState` target names an unknown state.
+- A transition, `onError` or `anyState` target names an unknown state, or a transition's `checkRequired` is not `true` or `false`.
 - A guard is not declared in `machine.guards`, or the engine has no implementation for it.
 - An `invoke` names a side effect the engine does not implement.
 - A `load` is not a provider name or a non-empty list of them, or names a provider the engine does not implement. A decision state has `load`. An `onLoadError` names an unknown state, is on a state without `load`, or names a decision state or a state with a `load` of its own.
@@ -56,7 +56,18 @@ Every journey version an engine loads is also stored in the database. An instanc
 
 ### Transitions
 
-A transition is written as a target name, or as an object with `target`, and optionally `guard`, `invoke` and `onError`. `anyState` entries with `after` are timers; entries without it are events allowed in every non-final state.
+A transition is written as a target name, or as an object with `target`, and optionally `guard`, `invoke`, `onError` and `checkRequired`. `anyState` entries with `after` are timers; entries without it are events allowed in every non-final state.
+
+`"checkRequired": false` marks a way out of a step that does not need its fields filled in, such as Back or Cancel on a form:
+
+```json
+"on": {
+  "next": { "target": "review", "guard": "contactIsValid" },
+  "back": { "target": "account-details", "checkRequired": false }
+}
+```
+
+Values the event is sent are still checked for type and saved; only empty required fields are let through. It defaults to `true`, and it means nothing on a timer or a decision's `always` entry, which carry no input.
 
 A **decision state** has `always`, a list of transitions with `target` and optionally `guard`, instead of `on` and a `view`. It picks the next state from the context, such as after a side effect:
 
@@ -77,7 +88,7 @@ Applying event `e` to an instance in state `s`:
 1. If the instance is in a final state: `409 journey-finished`.
 2. If `If-Match` is sent and does not match the current `ETag`: `412`, with the current representation as the body.
 3. If `e` is not in `s.on` or a non-timer `anyState` entry: `409 event-not-allowed`. Timers cannot be fired by clients.
-4. The request body is a JSON object of bind path to value, such as `{"client.name": "Acme AB"}`. Each key must be the `bind` of an input component in the current view, and each value must match that component's input type (`string`, `number`, `date` as `YYYY-MM-DD`, `array`). A field with `required: true` must be non-empty. Otherwise `422 invalid-input` with `errors`. Valid values are written into a copy of the context.
+4. The request body is a JSON object of bind path to value, such as `{"client.name": "Acme AB"}`. Each key must be the `bind` of an input component in the current view, and each value must match that component's input type (`string`, `number`, `date` as `YYYY-MM-DD`, `array`). A field with `required: true` must be non-empty, unless the transition has `"checkRequired": false`. Otherwise `422 invalid-input` with `errors`. Valid values are written into a copy of the context.
 5. The guard is evaluated on that copy. If it fails: `422 guard-failed`, and nothing is saved.
 6. If the transition names `invoke`, the side effect runs with the copy. On success its result is merged into the context and the instance moves to `target`. On failure it moves to `onError`, or, without one, the engine answers `502 invoke-failed` and saves nothing. A side effect that has not answered within `INVOKE_TIMEOUT_MS` has failed: the engine stops waiting for it and tries to cancel it, but a request it already sent may still take effect.
 7. If the new state is a decision state, its `always` entries pick the state the instance rests in, as above.

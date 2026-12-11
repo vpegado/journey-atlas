@@ -53,13 +53,15 @@ defmodule JourneyAtlas.Journeys do
             (Map.has_key?(tr, "guard") and not Map.has_key?(guards, tr["guard"])) &&
               "#{at}: guard \"#{tr["guard"]}\" has no implementation in this engine",
             (Map.has_key?(tr, "invoke") and not Map.has_key?(services, tr["invoke"])) &&
-              "#{at}: invoke \"#{tr["invoke"]}\" has no implementation in this engine"
+              "#{at}: invoke \"#{tr["invoke"]}\" has no implementation in this engine",
+            (Map.has_key?(tr, "checkRequired") and not is_boolean(tr["checkRequired"])) &&
+              "#{at}: checkRequired must be true or false"
           ]
           |> Enum.filter(& &1)
           |> Enum.map(&"#{id}: #{&1}")
           |> Enum.reverse(errors)
 
-        {%{target: tr["target"], guard: tr["guard"], invoke: tr["invoke"], on_error: tr["onError"]}, errors}
+        {%{target: tr["target"], guard: tr["guard"], invoke: tr["invoke"], on_error: tr["onError"], check_required: tr["checkRequired"] != false}, errors}
       else
         {nil, ["#{id}: #{at}: must be a state name or an object with a target" | errors]}
       end

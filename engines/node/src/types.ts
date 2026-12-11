@@ -23,6 +23,8 @@ export interface Transition {
   guard: string | null;
   invoke: string | null;
   onError: string | null;
+  /** Whether the event needs the step's required fields filled. False for ways out, such as Back. */
+  checkRequired: boolean;
 }
 
 export interface Timer {

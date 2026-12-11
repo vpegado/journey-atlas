@@ -1,0 +1,54 @@
+{
+  "id": "J-903",
+  "name": "Conformance: required fields",
+  "version": 1,
+  "tier": "supporting",
+  "lifecycle": "operate",
+  "channels": ["web"],
+  "locales": ["en", "sv"],
+  "context": {
+    "name": { "type": "string" }
+  },
+  "machine": {
+    "initial": "ask",
+    "guards": {},
+    "anyState": { "quit": { "target": "quit", "checkRequired": false } },
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": { "key": "j903.ask" },
+            "submit": { "component": "Button", "props": { "label": { "key": "j900.finish" }, "action": "next" } },
+            "secondaryAction": { "component": "Button", "props": { "label": { "key": "j903.back" }, "action": "back" } }
+          },
+          "children": [
+            { "component": "TextField@2", "props": { "bind": "name", "label": { "key": "j903.name" }, "required": true } }
+          ]
+        },
+        "on": {
+          "next": "done",
+          "back": { "target": "start", "checkRequired": false },
+          "stay": { "target": "ask", "checkRequired": true }
+        }
+      },
+      "start": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": { "key": "j903.ask" },
+            "action": { "component": "Button", "props": { "label": { "key": "j900.finish" }, "action": "ask" } }
+          }
+        },
+        "on": { "ask": "ask" }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success",
+        "view": { "component": "Confirmation@1", "props": { "message": { "key": "j900.done" } } }
+      },
+      "quit": { "type": "final", "outcome": "abandoned" }
+    }
+  }
+}

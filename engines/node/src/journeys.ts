@@ -49,6 +49,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     const guard = typeof tr.guard === 'string' ? tr.guard : null;
     const invoke = typeof tr.invoke === 'string' ? tr.invoke : null;
     const onError = typeof tr.onError === 'string' ? tr.onError : null;
+    if (tr.checkRequired !== undefined && typeof tr.checkRequired !== 'boolean') err(`${at}: checkRequired must be true or false`);
     if (!stateNames.includes(tr.target)) err(`${at}: target "${tr.target}" is not a state`);
     if (onError !== null && !stateNames.includes(onError)) err(`${at}: onError "${onError}" is not a state`);
     if (guard !== null) {
@@ -56,7 +57,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
       if (!registry.guards[guard]) err(`${at}: guard "${guard}" has no implementation in this engine`);
     }
     if (invoke !== null && !registry.services[invoke]) err(`${at}: invoke "${invoke}" has no implementation in this engine`);
-    return { target: tr.target, guard, invoke, onError };
+    return { target: tr.target, guard, invoke, onError, checkRequired: tr.checkRequired !== false };
   };
 
   // anyState: entries with "after" are timers; the rest are events allowed in every non-final state.

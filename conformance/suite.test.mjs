@@ -154,6 +154,32 @@ test('input is checked against the step fields', async () => {
   assert.equal(after.headers.get('etag'), '"v1"');
 });
 
+test('a transition with checkRequired false leaves required fields unchecked', async () => {
+  const { body: rep } = await start('J-903');
+  for (const event of ['next', 'stay']) {
+    const res = await fire(rep, event);
+    expectProblem(res, 422, 'invalid-input');
+    assert.deepEqual(res.body.errors, [{ field: 'name', message: 'is required' }]);
+  }
+
+  const back = await fire(rep, 'back');
+  expectState(back, 200, 'start');
+  assert.equal(back.body.context.name, undefined);
+
+  // Values it is sent are still checked, and saved.
+  const ask = await fire(back.body, 'ask');
+  expectProblem(await fire(ask.body, 'back', { name: 42 }), 422, 'invalid-input');
+  const kept = await fire(ask.body, 'back', { name: 'Ada' });
+  expectState(kept, 200, 'start');
+  assert.equal(kept.body.context.name, 'Ada');
+
+  // anyState events too.
+  const again = await start('J-903');
+  const quit = await fire(again.body, 'quit');
+  expectState(quit, 200, 'quit');
+  assert.equal(quit.body.outcome, 'abandoned');
+});
+
 test('a failing guard rejects the event and saves nothing', async () => {
   const { body: rep } = await start('J-014');
   const res = await fire(rep, 'save', { 'client.name': 'Acme AB', 'client.email': 'not-an-email' });

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/vpegado/journey-atlas/compare/v0.9.0...v0.10.0) (2026-12-11)
+
+
+### Features
+
+* add the iOS and Android renderer libraries ([#21](https://github.com/vpegado/journey-atlas/issues/21)) ([97b980f](https://github.com/vpegado/journey-atlas/commit/97b980fea9fecbe761ca6c8740385a4514053b32f64cb812480230893c0f3d4f))
+
 ## [0.9.0](https://github.com/vpegado/journey-atlas/compare/v0.8.0...v0.9.0) (2026-12-11)
 
 

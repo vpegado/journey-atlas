@@ -53,7 +53,9 @@ jobs:
         run: npm test
       - name: Pack
         working-directory: engines/node
-        run: npm pack --pack-destination "$RUNNER_TEMP/package"
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
 
       - name: Host
         working-directory: hosts/node
@@ -103,7 +105,9 @@ jobs:
         run: mix test
       - name: Pack
         working-directory: engines/elixir
-        run: mix hex.build --output "$RUNNER_TEMP/package/journey_atlas.tar"
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          mix hex.build --output "$RUNNER_TEMP/package/journey_atlas.tar"
 
       - name: Host
         working-directory: hosts/elixir

@@ -145,7 +145,7 @@ The texts are the renderer's own; see [Messages](#messages).
 
 ## Journey inspector
 
-With `inspector: true`, the renderer serves pages for looking through the engine's journeys without starting an instance: every state, drawn by the host's design system, with the ways in and out of it and its copy in each language. It reads the engine's [definition and preview endpoints](../engines/README.md#inspector), which the engine serves only with its own inspector option (`INSPECTOR=true` in this repository's hosts). Without them, the inspector says so. Both show how journeys work inside, so turn them on where only the people who build the journeys can reach them.
+With `inspector: true`, the renderer serves pages for looking through the engine's journeys without starting an instance: every state, drawn by the host's design system, with the ways in and out of it and its copy in each language. It reads the engine's [definition and preview endpoints](../engines/README.md#inspector), which the engine serves only with its own inspector option (`INSPECTOR=true` in this repository's hosts). Without them, the inspector says so. Both show how journeys work inside, so they are off by default. The setting alone decides, in production as anywhere else: where it is on, anyone who can reach the renderer can open the inspector, so put it behind the host's own access control when only some people should.
 
 | Page | Shows |
 | --- | --- |

@@ -44,6 +44,7 @@ before(async () => {
         ? `${postgresUrl}/${database}`
         : `postgres://atlas@localhost:${process.env.PGPORT ?? 5432}/${database}?host=${encodeURIComponent(join(root, 'engines/.postgres'))}`,
       ANALYTICS_LOG: join(work, 'analytics.ndjson'),
+      INSPECTOR: 'true',
     },
     stdio: 'ignore',
   });
@@ -55,7 +56,7 @@ before(async () => {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
-  server = createServer(renderer(`http://localhost:${ENGINE_PORT}`, (l) => logs.push(l)));
+  server = createServer(renderer(`http://localhost:${ENGINE_PORT}`, (l) => logs.push(l), { inspector: true }));
   await new Promise<void>((r) => server.listen(0, r));
   base = `http://localhost:${(server.address() as AddressInfo).port}`;
 });
@@ -281,6 +282,44 @@ test('the renderer is recorded as the web channel', async () => {
   const lines = readFileSync(join(work, 'analytics.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { channel: string });
   assert.ok(lines.length > 10);
   assert.deepEqual([...new Set(lines.map((l) => l.channel))], ['web']);
+});
+
+test('the inspector shows every state of J-014 and J-015 with the design system, without starting an instance', async () => {
+  const analytics = join(work, 'analytics.ndjson');
+  const before = existsSync(analytics) ? readFileSync(analytics, 'utf8') : '';
+  const get = async (path: string) => {
+    const res = await fetch(`${base}${path}`, { headers: { 'Accept-Language': 'en' } });
+    assert.equal(res.status, 200, path);
+    return res.text();
+  };
+
+  const list = await get('/inspector/');
+  assert.ok(list.includes('<a href="/inspector/journeys/J-014">First invoice sent</a>'));
+  assert.ok(list.includes('<a href="/inspector/journeys/J-015">'));
+
+  for (const id of ['J-014', 'J-015']) {
+    const journey = await get(`/inspector/journeys/${id}`);
+    assert.ok(journey.includes('<svg class="flow-chart"'), id);
+    const states = [...journey.matchAll(/<tr><th scope="row"><a href="([^"]*)">/g)].map((m) => decode(m[1]!));
+    assert.ok(states.length >= 6, `${id} lists its states`);
+    for (const state of states) {
+      for (const locale of ['en', 'sv']) {
+        const page = await get(`${state}?locale=${locale}`);
+        const frame = /<iframe class="inspector-frame"[^>]* src="([^"]*)"/.exec(page);
+        // Every state with a view is drawn by the design system in its frame.
+        if (frame) assert.match(await get(decode(frame[1]!)), /<ds-[a-z-]+ data-step|data-step/, state);
+      }
+    }
+  }
+
+  const confirm = await get('/inspector/journeys/J-014/states/confirm-details/frame?locale=sv&example=filled-in');
+  assert.ok(confirm.includes('heading="Kontrollera din faktura"'));
+  assert.ok(confirm.includes('12'), 'the example amount is shown');
+  const decision = await get('/inspector/journeys/J-015/states/check-qr?example=identified');
+  assert.ok(decision.includes('an instance moves on to <a href="/inspector/journeys/J-015/states/identified?locale=en&amp;example=identified">identified</a>'));
+
+  // Nothing the inspector does reaches an instance: no transition is recorded.
+  assert.equal(existsSync(analytics) ? readFileSync(analytics, 'utf8') : '', before);
 });
 
 test('no rendering warnings for J-014 and J-015', () => {

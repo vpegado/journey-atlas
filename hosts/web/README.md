@@ -4,9 +4,9 @@ This repository's web front end on the [web renderer library](../../web-renderer
 
 | File | Role |
 | --- | --- |
-| [`src/main.ts`](src/main.ts) | The design system as the renderer uses it: its mapping, its built `ds.js` and `tokens.css`, and the `ds-action` event its components fire. Starts the renderer on `PORT` in front of `ENGINE_URL` |
+| [`src/main.ts`](src/main.ts) | The design system as the renderer uses it: its mapping, its built `ds.js` and `tokens.css`, and the `ds-action` event its components fire. Starts the renderer on `PORT` in front of `ENGINE_URL`, with the journey inspector when `INSPECTOR=true` |
 | [`public/atlas-theme.css`](public/atlas-theme.css) | Sets the renderer's `--atlas-*` page style from the design system's tokens |
-| [`test/e2e.test.ts`](test/e2e.test.ts) | J-014 and J-015 end to end, against the Node engine on a throwaway database |
+| [`test/e2e.test.ts`](test/e2e.test.ts) | J-014 and J-015 end to end, against the Node engine on a throwaway database, and every state of both in the inspector |
 
 Needs Node 24 (see [`mise.toml`](../../mise.toml)) and a running engine.
 
@@ -15,7 +15,7 @@ Needs Node 24 (see [`mise.toml`](../../mise.toml)) and a running engine.
 (cd ../../web-renderer && npm install)   # the renderer's own dependencies
 npm install         # links the renderer from web-renderer
 ENGINE_URL=http://localhost:4001 PORT=4000 npm start   # then open http://localhost:4000
-npm run dev         # the same, restarting when the renderer's code or the design system mapping changes
+npm run dev         # the same with the inspector, restarting when the renderer's code or the design system mapping changes
 npm run typecheck
 npm test            # end to end against the Node engine; needs it installed (hosts/node) and Postgres
 ```
@@ -24,7 +24,14 @@ npm test            # end to end against the Node engine; needs it installed (ho
 | --- | --- | --- |
 | `ENGINE_URL` | `http://localhost:4001` | The engine's JSON API; the Node engine's default port |
 | `PORT` | `4000` | The renderer's port |
+| `INSPECTOR` | `false` | `true` serves the [journey inspector](../../web-renderer/README.md#journey-inspector) under `/inspector/`. `npm run dev` sets it |
 
-For development, run the Node engine with `npm run dev` too, so both restart on their own: the engine when a journey, schema or copy file changes, and the renderer when its code or [`mapping.ts`](../../design-system/web/src/mapping.ts) changes. The engine's dev script watches the default `journeys`, `schemas` and `copy` folders, not other `JOURNEY_DIRS` or `COPY_FILES`. The renderer serves `ds.js` and `tokens.css` from the design system's `dist/` on each request, so after changing a component or a token, run `npm run build` in `design-system/web` and reload the page.
+## Journey inspector
+
+The inspector shows every journey: its flow chart, and each state as the design system draws it, with the journey's examples, in every language, at phone or desktop width. It never starts an instance. `npm run dev` turns it on here and in the Node engine's `npm run dev`, so with both running, open <http://localhost:4000/inspector/>.
+
+It needs the engine's inspector too, which is off unless the engine has `INSPECTOR=true`; without it the inspector's pages say so. Both stay off by default because they show how a journey works inside, its guards and side effects included. The variable alone decides, in production as anywhere else: where it is on, anyone who can reach the renderer can open the inspector, so put it behind your own access control when only some people should.
+
+For development, run the Node engine with `npm run dev` too, so both restart on their own, and the inspector is on in both: the engine when a journey, schema or copy file changes, and the renderer when its code or [`mapping.ts`](../../design-system/web/src/mapping.ts) changes. The engine's dev script watches the default `journeys`, `schemas` and `copy` folders, not other `JOURNEY_DIRS` or `COPY_FILES`. The renderer serves `ds.js` and `tokens.css` from the design system's `dist/` on each request, so after changing a component or a token, run `npm run build` in `design-system/web` and reload the page.
 
 The end-to-end test makes its database on the local Postgres (`engines/postgres.sh`), or, with `POSTGRES_URL=postgres://user@host:port`, on that server with `psql`, as CI does.

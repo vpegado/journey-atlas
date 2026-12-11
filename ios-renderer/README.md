@@ -66,6 +66,9 @@ A node whose component or major version the registry has no view for, or whose p
 - **One step on screen.** A new state replaces the step; the same state again, such as a waiting step with a new status, is updated in place. Values typed into fields last until the step changes.
 - **A tap during a request** is sent once the step is updated, if the action is still offered; an automatic action is dropped.
 - **Other devices and windows.** While the journey is on screen and the app is active, the view follows the instance's [change stream](../engines/README.md#changes), and fetches the step when the stream is ahead. A fetch that finds the version on screen changes nothing.
+- **Waiting steps** fire their own check at their interval, through the design system's Waiting component. An answer with the same state updates the step in place, so focus stays and the new message is announced. A check is dropped while a request is in flight or while the engine is unreachable.
+- **Offline.** When a request finds the engine unreachable, a notice says so and the step's actions are disabled. When the device's network comes back, which the view follows with `NWPathMonitor`, it fetches the step at once; any answer from the engine re-enables the actions and takes the notice away.
+- **Coming back to an instance.** The renderer keeps the last step of each instance it showed, in memory, in `JourneyRenderer.cache`. A view that opens the instance again shows that step at once, then fetches the current one.
 - **Focus.** A new step posts a screen-changed notification, so VoiceOver starts from its top, and a notice is announced.
 - **Back.** `JourneyModel.back()` fires the step's `back` action, or returns false so the host can let the person leave. The instance stays saved either way.
 - **When an event fails**, the user sees what the web renderer's table says, in English or Swedish; `Messages` adds languages or changes text:

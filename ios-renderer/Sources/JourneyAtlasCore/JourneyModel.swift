@@ -36,6 +36,8 @@ public final class JourneyModel {
 
   public let client: EngineClient
   public let messages: Messages
+  /// The last step shown for each instance, shared by the views of one renderer, or nil.
+  public let cache: StepCache?
 
   /// Values typed into fields, by `bind`, until the step changes.
   private var edited: [String: JSONValue] = [:]
@@ -47,9 +49,10 @@ public final class JourneyModel {
   /// Where a preview's fired actions go; nil for a model that talks to an engine.
   private let previewFired: (@MainActor (String, [String: JSONValue]) -> Void)?
 
-  public init(client: EngineClient, messages: Messages = Messages()) {
+  public init(client: EngineClient, messages: Messages = Messages(), cache: StepCache? = nil) {
     self.client = client
     self.messages = messages
+    self.cache = cache
     self.previewFired = nil
   }
 
@@ -64,6 +67,7 @@ public final class JourneyModel {
       configuration: EngineConfiguration(engine: URL(string: "preview:")!, languages: { [language] }),
       transport: RefusingTransport())
     self.messages = messages
+    self.cache = nil
     self.previewFired = fired
     self.step = step
     self.stepIdentity = 1
@@ -88,8 +92,14 @@ public final class JourneyModel {
     await load { () async throws(EngineError) -> Step in try await self.client.start(journey: journey, context: context) }
   }
 
-  /// Shows the instance at a URL, such as one from a deep link.
+  /// Shows the instance at a URL, such as one from a deep link. When the cache holds its last
+  /// step, that shows at once, and then the current one is fetched.
   public func open(_ href: String) async {
+    if step == nil, let cached = cache?.step(for: client.url(href)) {
+      show(cached, replacing: true)
+      await sync()
+      return
+    }
     await load { () async throws(EngineError) -> Step in try await self.client.step(href) }
   }
 
@@ -99,7 +109,7 @@ public final class JourneyModel {
     do {
       let next = try await fetch()
       failure = nil
-      offline = false
+      reachedEngine()
       show(next, replacing: true)
     } catch {
       failure = notice(for: error)
@@ -160,7 +170,7 @@ public final class JourneyModel {
       notice = error.isUnreachable ? Notice(key: .offline, tone: .critical, text: text(.offline)) : notice(for: error)
       return
     }
-    offline = false
+    reachedEngine()
     switch result {
     case .step(let next):
       show(next, replacing: next.state != current.state)
@@ -202,7 +212,15 @@ public final class JourneyModel {
   }
 
   /// Puts a step on screen. A new state replaces the old step; the same state is updated in place.
+  /// A request got an answer: the engine is reachable, so actions work again and the notice
+  /// that said otherwise goes.
+  private func reachedEngine() {
+    offline = false
+    if notice?.key == .offline { notice = nil }
+  }
+
   private func show(_ next: Step, replacing: Bool) {
+    cache?.store(next, at: client.url(next.href))
     step = next
     notice = nil
     fieldErrors = [:]
@@ -243,7 +261,7 @@ public final class JourneyModel {
     defer { busy = false }
     do {
       let current = try await client.step(href)
-      offline = false
+      reachedEngine()
       if current.etag != step?.etag { show(current, replacing: current.state != step?.state) }
     } catch {
       if error.isUnreachable {
@@ -263,7 +281,7 @@ public final class JourneyModel {
       guard let href = step?.href, step?.finished == false else { return }
       do {
         for try await etag in client.changes(href) {
-          offline = false
+          reachedEngine()
           wait = delay
           await announced(etag)
           if step?.finished == true { return }
@@ -285,4 +303,20 @@ private struct RefusingTransport: HTTPTransport {
 
 extension EngineError {
   var isUnreachable: Bool { if case .unreachable = self { true } else { false } }
+}
+
+/// The last step shown for each instance, in memory, so a view that opens an instance again, such
+/// as when the person comes back to it, shows it at once and then checks for a newer version.
+@MainActor
+public final class StepCache {
+  private var steps: [URL: Step] = [:]
+
+  public nonisolated init() {}
+
+  public func step(for url: URL) -> Step? { steps[url] }
+
+  func store(_ step: Step, at url: URL) {
+    guard !step.href.isEmpty else { return }
+    steps[url] = step
+  }
 }

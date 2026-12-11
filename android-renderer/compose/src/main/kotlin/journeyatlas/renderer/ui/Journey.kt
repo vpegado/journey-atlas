@@ -1,6 +1,9 @@
 package journeyatlas.renderer.ui
 
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.LocaleList
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -42,6 +47,7 @@ import journeyatlas.renderer.JourneyModel
 import journeyatlas.renderer.Messages
 import journeyatlas.renderer.Notice
 import journeyatlas.renderer.Step
+import journeyatlas.renderer.StepCache
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
@@ -62,6 +68,9 @@ public class JourneyRenderer(
     /** The host's HTTP client, such as one with its own interceptors. Made on the first request if not given. */
     http: OkHttpClient? = null,
 ) {
+    /** The last step of each instance this renderer showed, so opening one again shows it at once. */
+    public val cache: StepCache = StepCache()
+
     public val client: EngineClient = EngineClient(
         EngineConfiguration(engine, channel, languages, registry.components, headers),
         http,
@@ -71,7 +80,7 @@ public class JourneyRenderer(
 /** Starts an instance of a journey, with an optional initial context, and shows it. */
 @Composable
 public fun Journey(renderer: JourneyRenderer, start: String, context: JsonElement? = null, modifier: Modifier = Modifier) {
-    val model = remember(renderer) { JourneyModel(renderer.client, renderer.messages) }
+    val model = remember(renderer) { JourneyModel(renderer.client, renderer.messages, renderer.cache) }
     LaunchedEffect(model) { if (model.state.value.step == null) model.start(start, context) }
     Journey(renderer, model, modifier)
 }
@@ -79,7 +88,7 @@ public fun Journey(renderer: JourneyRenderer, start: String, context: JsonElemen
 /** Shows an instance by its URL or path, such as one from an App Link. */
 @Composable
 public fun Journey(renderer: JourneyRenderer, instance: String, modifier: Modifier = Modifier) {
-    val model = remember(renderer) { JourneyModel(renderer.client, renderer.messages) }
+    val model = remember(renderer) { JourneyModel(renderer.client, renderer.messages, renderer.cache) }
     LaunchedEffect(model) { if (model.state.value.step == null) model.open(instance) }
     Journey(renderer, model, modifier)
 }
@@ -102,6 +111,29 @@ public fun Journey(renderer: JourneyRenderer, model: JourneyModel, modifier: Mod
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(step?.href, step?.finished) {
         if (step != null && !step.finished) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { model.follow() }
+    }
+
+    // When the network comes back after being lost, fetch the step, so actions work again at once.
+    val context = LocalContext.current
+    DisposableEffect(model) {
+        val connectivity = if (model.isPreview) null else context.getSystemService(ConnectivityManager::class.java)
+        val lost = AtomicBoolean(false)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) = lost.set(true)
+            override fun onAvailable(network: Network) {
+                if (lost.getAndSet(false)) scope.launch { model.sync() }
+            }
+        }
+        val registered = connectivity != null && runCatching { connectivity.registerDefaultNetworkCallback(callback) }.isSuccess
+        onDispose {
+            if (registered) {
+                try {
+                    connectivity.unregisterNetworkCallback(callback)
+                } catch (_: RuntimeException) {
+                    // Already unregistered: nothing to do.
+                }
+            }
+        }
     }
 
     // A new step takes focus on its heading, so TalkBack announces it.

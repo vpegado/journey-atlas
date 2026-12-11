@@ -57,6 +57,8 @@ public data class JourneyState(
 public class JourneyModel(
     public val client: EngineClient,
     public val messages: Messages = Messages(),
+    /** The last step shown for each instance, shared by the views of one renderer, or null. */
+    public val cache: StepCache? = null,
 ) {
     private val _state = MutableStateFlow(JourneyState())
     public val state: StateFlow<JourneyState> = _state.asStateFlow()
@@ -112,14 +114,26 @@ public class JourneyModel(
     /** Starts an instance of a journey and shows its first step. */
     public suspend fun start(journey: String, context: JsonElement? = null): Unit = load { client.start(journey, context) }
 
-    /** Shows the instance at a URL, such as one from a deep link. */
-    public suspend fun open(href: String): Unit = load { client.step(href) }
+    /**
+     * Shows the instance at a URL, such as one from a deep link. When the cache holds its last step,
+     * that shows at once, and then the current one is fetched.
+     */
+    public suspend fun open(href: String) {
+        val cached = if (current.step == null) cache?.step(client.url(href).toString()) else null
+        if (cached != null) {
+            show(cached, replacing = true)
+            sync()
+        } else {
+            load { client.step(href) }
+        }
+    }
 
     private suspend fun load(fetch: suspend () -> Step) {
         _state.update { it.copy(busy = true) }
         try {
             val next = fetch()
-            _state.update { it.copy(failure = null, offline = false) }
+            _state.update { it.copy(failure = null) }
+            reachedEngine()
             show(next, replacing = true)
         } catch (e: EngineException) {
             _state.update { it.copy(failure = noticeFor(e)) }
@@ -179,7 +193,7 @@ public class JourneyModel(
             }
             return
         }
-        _state.update { it.copy(offline = false) }
+        reachedEngine()
         when (result) {
             is EventResult.Next -> show(result.step, replacing = result.step.state != step.state)
             is EventResult.Conflict -> {
@@ -225,8 +239,14 @@ public class JourneyModel(
         }
     }
 
+    /** A request got an answer: the engine is reachable, so actions work again and its notice goes. */
+    private fun reachedEngine() {
+        _state.update { it.copy(offline = false, notice = it.notice?.takeUnless { n -> n.key == Messages.Key.Offline }) }
+    }
+
     /** Puts a step on screen. A new state replaces the old step; the same state is updated in place. */
     private fun show(next: Step, replacing: Boolean) {
+        if (next.href.isNotEmpty()) cache?.store(client.url(next.href).toString(), next)
         _state.update {
             it.copy(
                 step = next, notice = null, fieldErrors = emptyMap(), typed = emptyMap(),
@@ -272,7 +292,7 @@ public class JourneyModel(
         _state.update { it.copy(busy = true) }
         try {
             val fresh = client.step(shown.href)
-            _state.update { it.copy(offline = false) }
+            reachedEngine()
             if (fresh.etag != current.step?.etag) show(fresh, replacing = fresh.state != current.step?.state)
         } catch (e: EngineException) {
             if (e is EngineException.Unreachable) {
@@ -296,7 +316,7 @@ public class JourneyModel(
             if (step.finished) return
             try {
                 client.changes(step.href).collect { etag ->
-                    _state.update { it.copy(offline = false) }
+                    reachedEngine()
                     wait = retryAfter
                     announced(etag)
                     if (current.step?.finished == true) throw Finished()

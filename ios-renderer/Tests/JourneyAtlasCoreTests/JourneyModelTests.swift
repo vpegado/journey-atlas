@@ -223,3 +223,58 @@ private final class Routes: @unchecked Sendable {
     await model.follow()
   }
 }
+
+@Suite @MainActor struct LiveSteps {
+  private let bankID = "/journeys/J-015/instances/fixture"
+
+  @Test func reopeningAnInstanceShowsItsLastStepAtOnceThenChecks() async throws {
+    let cache = StepCache()
+    let routes = Routes()
+    routes["GET \(bankID)"] = { try Fixtures.response("J-015/waiting-qr/scan-qr.en", etag: "\"v3\"") }
+    let first = JourneyModel(client: client(routes.engine()), cache: cache)
+    await first.open(bankID)
+    #expect(first.step?.etag == "\"v3\"")
+
+    // The engine moved on while no view showed the instance. A new view shows the cached step
+    // at once, then the current one.
+    routes["GET \(bankID)"] = { try Fixtures.response("J-015/identified/identified.en", etag: "\"v4\"") }
+    let engine = routes.engine()
+    engine.hold()
+    let second = JourneyModel(client: client(engine), cache: cache)
+    let opening = Task { await second.open(bankID) }
+    await engine.received(1)
+    #expect(second.step?.state == "waiting-qr")
+    #expect(second.stepIdentity == 1)
+    engine.release()
+    await opening.value
+    #expect(second.step?.state == "identified")
+    #expect(second.stepIdentity == 2)
+    #expect(cache.step(for: second.client.url(bankID))?.etag == "\"v4\"")
+  }
+
+  @Test func theOfflineNoticeGoesWhenTheEngineIsReachedAgain() async throws {
+    let routes = Routes()
+    routes["GET \(bankID)"] = { try Fixtures.response("J-015/waiting-qr/scan-qr.en") }
+    let engine = routes.engine()
+    let model = JourneyModel(client: client(engine))
+    await model.open(bankID)
+
+    routes["POST \(bankID)/events/cancel"] = { throw Offline() }
+    routes["GET \(bankID)"] = { throw Offline() }
+    await model.fire("cancel")
+    #expect(model.offline)
+    #expect(model.notice?.key == .offline)
+    #expect(!model.offers("cancel"))
+    await model.fire("collect", auto: true)
+    #expect(engine.requests.count == 2, "a waiting step's own check is not sent while offline")
+    await model.sync()
+    #expect(model.offline, "still unreachable")
+
+    routes["GET \(bankID)"] = { try Fixtures.response("J-015/waiting-qr/scan-qr.en") }
+    await model.sync()
+    #expect(!model.offline)
+    #expect(model.notice == nil)
+    #expect(model.offers("cancel"))
+    #expect(model.stepIdentity == 1, "the same version changes nothing else")
+  }
+}

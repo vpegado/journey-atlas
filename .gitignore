@@ -5,7 +5,10 @@ engines/node/dist/
 engines/.postgres/
 engines/elixir/_build/
 engines/elixir/deps/
+hosts/elixir/_build/
+hosts/elixir/deps/
 engines/java/target/
+hosts/java/target/
 
 # Test analytics for the health dashboard, from conformance/coverage.sh
 conformance/coverage.ndjson

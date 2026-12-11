@@ -186,12 +186,17 @@ async function main() {
     node: { port: 4201, dir: 'hosts/node', cmd: ['node', '--conditions=source', 'src/main.ts'] },
     elixir: {
       port: 4202,
-      dir: 'engines/elixir',
+      dir: 'hosts/elixir',
       cmd: ['mix', 'run', '--no-halt'],
       env: { MIX_ENV: 'prod' },
       build: [['mix', 'deps.get'], ['mix', 'compile']],
     },
-    java: { port: 4203, dir: 'engines/java', cmd: ['java', '-jar', 'target/journey-atlas-engine.jar'], build: [['mvn', '-q', '-DskipTests', 'package']] },
+    java: {
+      port: 4203,
+      dir: 'hosts/java',
+      cmd: ['java', '-jar', 'target/journey-atlas-host.jar'],
+      build: [['mvn', '-q', '-DskipTests', '-f', '../../engines/java/pom.xml', 'install'], ['mvn', '-q', '-DskipTests', 'package']],
+    },
   };
 
   // Spreads `concurrency` connections over up to CLIENTS worker threads and runs one warm-up

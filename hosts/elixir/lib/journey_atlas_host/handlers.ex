@@ -1,7 +1,8 @@
-defmodule JourneyAtlas.Handlers do
+defmodule JourneyAtlasHost.Handlers do
   @moduledoc """
-  Named guards and side effects. Journey files refer to these by name, and validation fails on
-  a name that is missing here. Guards are pure functions of the context.
+  This repository's guards and side effects, for J-014 and J-015. Journey files refer to them by
+  name, and validation fails on a name that is missing here. Guards are pure functions of the
+  context.
   """
   alias JourneyAtlas.Util
 
@@ -57,7 +58,25 @@ defmodule JourneyAtlas.Handlers do
          }}
       end,
       "bankid.collect" => &bankid_collect/1,
-      "bankid.cancel" => fn _ctx -> {:ok, %{"bankid" => %{"status" => "cancelled", "hintCode" => nil, "qr" => nil}}} end
+      "bankid.cancel" => fn _ctx ->
+        {:ok, %{"bankid" => %{"status" => "cancelled", "hintCode" => nil, "qr" => nil}}}
+      end
+    }
+  end
+
+  @doc "Context data providers for the conformance suite's J-902. See \"Providers for J-902\" in engines/README.md."
+  def providers do
+    %{
+      "conformance.count" => fn ctx ->
+        if ctx["mode"] == "fail-start",
+          do: {:error, "the count failed"},
+          else: {:ok, %{"loaded" => %{"count" => (Util.get_path(ctx, "loaded.count") || 0) + 1}}}
+      end,
+      "conformance.check" => fn ctx ->
+        if ctx["mode"] == "fail",
+          do: {:error, "the check failed"},
+          else: {:ok, %{"loaded" => %{"checked" => true}}}
+      end
     }
   end
 

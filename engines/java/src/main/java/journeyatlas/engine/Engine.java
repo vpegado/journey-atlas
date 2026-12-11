@@ -1,11 +1,5 @@
 package journeyatlas.engine;
 
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -21,34 +15,46 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The journey interpreter: the transition rules, timers, representations and analytics. Events on
  * one instance apply one at a time, under a lock striped by instance id.
  */
 final class Engine {
+    private static final Logger log = LoggerFactory.getLogger(Engine.class);
     private static final Pattern DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    /** What a host sets besides its definitions. */
+    record Options(
+            long invokeTimeoutMs,
+            String basePath,
+            String defaultLocale,
+            Consumer<Map<String, Object>> analytics,
+            Supplier<? extends Iterable<?>> coverage) {}
+
     final Map<String, Journey> journeys;
-    final Config config;
-    // The analytics log, opened on first use and kept open. Each event is one unbuffered write,
-    // so the log is complete as soon as a request has been answered.
-    private FileOutputStream analytics;
+    final Options options;
     final Store store;
     private final Schemas schemas;
     private final Copy copy;
+    private final Registry registry;
     private final Map<String, Journey> pinned = new ConcurrentHashMap<>();
     private final Object[] stripes = new Object[64];
     private static final ExecutorService SERVICE_THREADS = Executors.newVirtualThreadPerTaskExecutor();
 
-    Engine(Map<String, Journey> journeys, Store store, Schemas schemas, Copy copy, Config config) {
+    Engine(Map<String, Journey> journeys, Store store, Schemas schemas, Copy copy, Registry registry, Options options) {
         this.journeys = journeys;
         this.store = store;
         this.schemas = schemas;
         this.copy = copy;
-        this.config = config;
+        this.registry = registry;
+        this.options = options;
         for (int i = 0; i < stripes.length; i++) stripes[i] = new Object();
     }
 
@@ -70,7 +76,7 @@ final class Engine {
             try {
                 String body = store.definitionBody(instance.journey(), instance.version());
                 if (body == null) throw new IllegalStateException("definition " + key + " is missing from the database");
-                JourneyCompiler.Result r = new JourneyCompiler(schemas, copy).compile(Json.parse(body));
+                JourneyCompiler.Result r = new JourneyCompiler(schemas, copy, registry).compile(Json.parse(body));
                 if (r.journey() == null) {
                     throw new IllegalStateException("stored definition " + key + " no longer validates: " + String.join("; ", r.errors()));
                 }
@@ -93,14 +99,15 @@ final class Engine {
             throw new Problem(422, "invalid-context", "Invalid initial context",
                     "Not declared in the journey's context: " + String.join(", ", undeclared));
         }
+        Arrival arrived = arrive(journey, journey.initial(), context);
         long now = System.currentTimeMillis();
         String at = Instant.ofEpochMilli(now).toString();
-        Journey.State initial = journey.states().get(journey.initial());
-        Journey.Timer timer = timerFor(journey, journey.initial());
+        Journey.State initial = journey.states().get(arrived.state());
+        Journey.Timer timer = timerFor(journey, arrived.state());
         byte[] bytes = new byte[8];
         RANDOM.nextBytes(bytes);
-        Instance instance = new Instance(HexFormat.of().formatHex(bytes), journey.id(), journey.version(), journey.initial(),
-                context, 1, initial.fin(), initial.outcome(), timer == null ? null : timer.event(),
+        Instance instance = new Instance(HexFormat.of().formatHex(bytes), journey.id(), journey.version(), arrived.state(),
+                arrived.context(), 1, initial.fin(), initial.outcome(), timer == null ? null : timer.event(),
                 timer == null ? null : now + timer.after());
         Store.Entry entry = new Store.Entry("start", null, instance.state(), channel, at);
         store.insert(instance, entry);
@@ -169,38 +176,67 @@ final class Engine {
             String target = tr.target();
             if (tr.invoke() != null) {
                 try {
-                    Map<String, Object> result = invoke(tr.invoke(), Json.obj(Json.deepCopy(candidate)));
+                    Map<String, Object> result = call(registry.services().get(tr.invoke())::call, Json.obj(Json.deepCopy(candidate)));
                     if (result != null) context = Json.obj(Json.deepCopy(Json.deepMerge(candidate, result)));
-                } catch (Handlers.ServiceException e) {
+                } catch (ServiceException e) {
                     if (tr.onError() == null) {
                         throw new Problem(502, "invoke-failed", "Side effect failed", tr.invoke() + ": " + e.getMessage());
                     }
                     target = tr.onError();
                 }
             }
-            return commit(journey, instance, event, decide(journey, target, context), context, channel);
+            Arrival arrived = arrive(journey, decide(journey, target, context), context);
+            return commit(journey, instance, event, arrived.state(), arrived.context(), channel);
         }
     }
 
+    private interface Call {
+        Map<String, Object> call(Map<String, Object> context) throws Exception;
+    }
+
     /**
-     * Runs a side effect on a virtual thread. If it has not answered within invokeTimeoutMs it counts
-     * as failed, and its thread is interrupted.
+     * Runs a side effect or a provider on a virtual thread. Anything it throws fails it, as a
+     * ServiceException. If it has not answered within invokeTimeoutMs it has failed too, and its
+     * thread is interrupted.
      */
-    private Map<String, Object> invoke(String name, Map<String, Object> context) {
-        Future<Map<String, Object>> call = SERVICE_THREADS.submit(() -> Handlers.SERVICES.get(name).apply(context));
+    private Map<String, Object> call(Call fn, Map<String, Object> context) {
+        Future<Map<String, Object>> call = SERVICE_THREADS.submit(() -> fn.call(context));
         try {
-            return call.get(config.invokeTimeoutMs(), TimeUnit.MILLISECONDS);
+            return call.get(options.invokeTimeoutMs(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             call.cancel(true);
-            throw new Handlers.ServiceException("did not answer within " + config.invokeTimeoutMs() + " ms");
+            throw new ServiceException("did not answer within " + options.invokeTimeoutMs() + " ms");
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof RuntimeException r) throw r;
-            throw new IllegalStateException(e.getCause());
+            Throwable cause = e.getCause();
+            if (cause instanceof ServiceException s) throw s;
+            throw new ServiceException(cause.getMessage() == null ? cause.toString() : cause.getMessage(), cause);
         } catch (InterruptedException e) {
             call.cancel(true);
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
+    }
+
+    record Arrival(String state, Map<String, Object> context) {}
+
+    /**
+     * Runs the providers of the state the instance comes to rest in, in order, each on the context
+     * the previous ones left. If one fails, the instance goes to the state's onLoadError instead,
+     * with none of what the providers returned; without one, the transition fails.
+     */
+    private Arrival arrive(Journey journey, String name, Map<String, Object> context) {
+        Journey.State state = journey.states().get(name);
+        Map<String, Object> loaded = context;
+        for (String provider : state.load()) {
+            try {
+                Map<String, Object> result = call(registry.providers().get(provider)::call, Json.obj(Json.deepCopy(loaded)));
+                if (result != null) loaded = Json.obj(Json.deepCopy(Json.deepMerge(loaded, result)));
+            } catch (ServiceException e) {
+                if (state.onLoadError() != null) return new Arrival(state.onLoadError(), context);
+                throw new Problem(502, "invoke-failed", "Data provider failed", provider + ": " + e.getMessage());
+            }
+        }
+        return new Arrival(name, loaded);
     }
 
     private static Map<String, Object> fieldError(String field, String message) {
@@ -232,7 +268,7 @@ final class Engine {
     }
 
     /** From a decision state, follows "always" to the state the instance rests in. Validation rules out loops. */
-    private static String decide(Journey journey, String target, Map<String, Object> context) {
+    private String decide(Journey journey, String target, Map<String, Object> context) {
         String name = target;
         while (journey.states().get(name).always() != null) {
             name = journey.states().get(name).always().stream()
@@ -244,8 +280,8 @@ final class Engine {
         return name;
     }
 
-    private static boolean guardPasses(Journey.Transition tr, Map<String, Object> ctx) {
-        return tr.guard() == null || Handlers.GUARDS.get(tr.guard()).test(ctx);
+    private boolean guardPasses(Journey.Transition tr, Map<String, Object> ctx) {
+        return tr.guard() == null || registry.guards().get(tr.guard()).test(ctx);
     }
 
     private Instance commit(Journey journey, Instance instance, String event, String target, Map<String, Object> context,
@@ -281,12 +317,15 @@ final class Engine {
                         .findFirst()
                         .ifPresent(t -> {
                             try {
-                                commit(journey, instance, t.event(), decide(journey, t.target(), instance.context()),
-                                        instance.context(), "system");
+                                Arrival arrived = arrive(journey, decide(journey, t.target(), instance.context()), instance.context());
+                                commit(journey, instance, t.event(), arrived.state(), arrived.context(), "system");
                             } catch (SQLException e) {
                                 throw new IllegalStateException(e);
                             } catch (Problem.PreconditionFailed e) {
                                 // An event got there first; the next sweep sees the new deadline.
+                            } catch (Problem e) {
+                                // Its providers failed: the timer stays due, and is tried again at the next sweep.
+                                log.error("the timer of instance {} did not fire: {}", id, e.getMessage());
                             }
                         });
             }
@@ -308,7 +347,7 @@ final class Engine {
     Map<String, Object> representation(Instance instance, String locale, String channel) {
         Journey journey = definitionFor(instance);
         Journey.State state = journey.states().get(instance.state());
-        String base = "/journeys/" + journey.id() + "/instances/" + instance.id();
+        String base = options.basePath() + "/journeys/" + journey.id() + "/instances/" + instance.id();
         Map<String, Object> actions = new LinkedHashMap<>();
         if (!state.fin()) {
             boolean hasInputs = !state.inputs().isEmpty();
@@ -333,7 +372,7 @@ final class Engine {
         rep.put("actions", actions);
         Map<String, Object> links = new LinkedHashMap<>();
         links.put("self", Map.of("href", base));
-        links.put("journey", Map.of("href", "/journeys/" + journey.id()));
+        links.put("journey", Map.of("href", options.basePath() + "/journeys/" + journey.id()));
         links.put("history", Map.of("href", base + "/history"));
         rep.put("links", links);
         return rep;
@@ -352,25 +391,6 @@ final class Engine {
         event.put("outcome", to.fin() ? to.outcome() : null);
         event.put("channel", entry.channel());
         event.put("at", entry.at());
-        String line = Json.write(event) + "\n";
-        if (config.analyticsLog().equals("-")) {
-            System.out.print(line);
-            System.out.flush();
-            return;
-        }
-        try {
-            analyticsLog().write(line.getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
-
-    private synchronized FileOutputStream analyticsLog() throws IOException {
-        if (analytics == null) {
-            Path path = Path.of(config.analyticsLog());
-            Files.createDirectories(path.toAbsolutePath().getParent());
-            analytics = new FileOutputStream(path.toFile(), true);
-        }
-        return analytics;
+        options.analytics().accept(event);
     }
 }

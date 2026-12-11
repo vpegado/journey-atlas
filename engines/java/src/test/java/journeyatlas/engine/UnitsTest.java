@@ -3,10 +3,7 @@ package journeyatlas.engine;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.nio.file.Files;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -43,20 +40,5 @@ class UnitsTest {
         assertEquals(1500L, Durations.parse("PT1.5S"));
         assertEquals(7L * 86_400_000 + 7_200_000, Durations.parse("P1WT2H"));
         for (Object bad : new Object[] {"P1M", "P1Y", "P", "PT", "30D", 7}) assertNull(Durations.parse(bad), String.valueOf(bad));
-    }
-
-    @Test
-    void repositoryJourneysCompile() throws Exception {
-        Config config = Config.load(new HashMap<>());
-        Copy copy = new Copy(config.copyFiles(), "en");
-        JourneyCompiler compiler = new JourneyCompiler(new Schemas(config.schemaDir()), copy);
-        JourneyCompiler.Result r = compiler.compile(Json.parse(Files.readString(config.journeyDirs().getFirst().resolve("J-014.json"))));
-        assertEquals(List.of(), r.errors());
-        Journey j = r.journey();
-        assertEquals("add-client", j.initial());
-        assertEquals(List.of(new Journey.Timer("timeout", 30L * 86_400_000, "abandoned")), j.timers());
-        assertEquals(List.of("client.name", "client.email"),
-                j.states().get("add-client").inputs().stream().map(Schemas.Input::bind).toList());
-        assertTrue(copy.errors.isEmpty());
     }
 }

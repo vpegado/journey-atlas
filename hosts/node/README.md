@@ -1,6 +1,6 @@
 # Node host
 
-This repository's own project on the [Node engine library](../../engines/node/): it serves the journeys in [`journeys/`](../../journeys/) with the design system's component schemas in [`schemas/components/`](../../schemas/components/), the copy in [`copy/`](../../copy/), and the guards and side effects for J-014 and J-015. It is also an example of a host: a project of your own would replace each of these with its own.
+This repository's own project on the [Node engine library](../../engines/node/): it serves the journeys in [`journeys/`](../../journeys/) with the design system's component schemas in [`schemas/components/`](../../schemas/components/), the copy in [`copy/`](../../copy/), and the guards, side effects and providers for this repository's journeys. It is also an example of a host: a project of your own would replace each of these with its own.
 
 | File | Role |
 | --- | --- |

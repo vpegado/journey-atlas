@@ -79,7 +79,9 @@ defmodule JourneyAtlas.Health do
   defp rests_in(journey, name, seen) do
     case journey.states[name] && journey.states[name].always do
       nil ->
-        [name]
+        # A state whose providers fail sends the instance on to its onLoadError state instead.
+        fallback = journey.states[name] && journey.states[name].on_load_error
+        if fallback, do: [name, fallback], else: [name]
 
       always ->
         if MapSet.member?(seen, name),
@@ -88,28 +90,21 @@ defmodule JourneyAtlas.Health do
     end
   end
 
-  @doc "Valid analytics events from the coverage files, as {journey, version, {from, event, to}}."
-  def read_coverage(files) do
-    for file <- files,
-        File.exists?(file),
-        line <- file |> File.read!() |> String.split("\n"),
-        String.trim(line) != "",
-        event = decode(line),
-        event != nil,
-        do: event
+  @doc """
+  The transitions in analytics events from test runs, as {journey, version, {from, event, to}}.
+  Anything that is not an analytics event is skipped.
+  """
+  def coverage_of(events) do
+    for event <- events, edge = edge(event), edge != nil, do: edge
   end
 
-  defp decode(line) do
-    case JSON.decode(line) do
-      {:ok, %{"journey" => j, "journeyVersion" => v, "event" => e, "to" => to} = ev}
-      when is_binary(j) and is_integer(v) and is_binary(e) and is_binary(to) ->
-        from = ev["from"]
-        if is_nil(from) or is_binary(from), do: {j, v, {from, e, to}}
-
-      _ ->
-        nil
-    end
+  defp edge(%{"journey" => j, "journeyVersion" => v, "event" => e, "to" => to} = ev)
+       when is_binary(j) and is_integer(v) and is_binary(e) and is_binary(to) do
+    from = ev["from"]
+    if is_nil(from) or is_binary(from), do: {j, v, {from, e, to}}
   end
+
+  defp edge(_), do: nil
 
   @doc "The report, as the JSON the contract describes."
   def report(journeys, rows, coverage, now, days, min_sample) do

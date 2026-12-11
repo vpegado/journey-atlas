@@ -1,8 +1,5 @@
 package journeyatlas.engine;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -122,36 +119,23 @@ final class Health {
 
     private static List<String> restsIn(Journey journey, String name, Set<String> seen) {
         Journey.State s = journey.states().get(name);
-        if (s == null || s.always() == null) return List.of(name);
+        if (s == null) return List.of(name);
+        // A state whose providers fail sends the instance on to its onLoadError state instead.
+        if (s.always() == null) return s.onLoadError() == null ? List.of(name) : List.of(name, s.onLoadError());
         if (!seen.add(name)) return List.of();
         List<String> out = new ArrayList<>();
         for (Journey.Transition t : s.always()) out.addAll(restsIn(journey, t.target(), seen));
         return out;
     }
 
-    /** Valid analytics events from the coverage files. */
-    static List<Covered> readCoverage(List<Path> files) {
+    /** The transitions in analytics events from test runs. Anything that is not an analytics event is skipped. */
+    static List<Covered> coverageOf(Iterable<?> events) {
         List<Covered> out = new ArrayList<>();
-        for (Path file : files) {
-            if (!Files.exists(file)) continue;
-            List<String> lines;
-            try {
-                lines = Files.readAllLines(file);
-            } catch (IOException e) {
-                continue;
-            }
-            for (String line : lines) {
-                if (line.isBlank()) continue;
-                try {
-                    if (!(Json.parse(line) instanceof Map<?, ?> m)) continue;
-                    if (m.get("journey") instanceof String j && m.get("journeyVersion") instanceof Integer v
-                            && m.get("event") instanceof String e && m.get("to") instanceof String to
-                            && (m.get("from") == null || m.get("from") instanceof String)) {
-                        out.add(new Covered(j, v, new Edge((String) m.get("from"), e, to)));
-                    }
-                } catch (RuntimeException e) {
-                    // Not an event: skipped.
-                }
+        for (Object event : events) {
+            if (event instanceof Map<?, ?> m && m.get("journey") instanceof String j && m.get("journeyVersion") instanceof Integer v
+                    && m.get("event") instanceof String e && m.get("to") instanceof String to
+                    && (m.get("from") == null || m.get("from") instanceof String)) {
+                out.add(new Covered(j, v, new Edge((String) m.get("from"), e, to)));
             }
         }
         return out;

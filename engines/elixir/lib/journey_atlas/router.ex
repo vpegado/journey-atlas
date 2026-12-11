@@ -1,5 +1,8 @@
 defmodule JourneyAtlas.Router do
-  @moduledoc "The journey API: the same endpoints, media type and problems as the other engines."
+  @moduledoc """
+  The journey API: the same endpoints, media type and problems as the other engines. Hosts mount
+  `JourneyAtlas.Plug`, which strips the base path and passes other paths on.
+  """
   use Plug.Router
   require Logger
   alias JourneyAtlas.{Changes, Copy, Engine, Problem}
@@ -11,9 +14,9 @@ defmodule JourneyAtlas.Router do
   @changes ~r{^/journeys/[^/]+/instances/[^/]+/changes$}
   @keep_alive_ms 15_000
 
-  plug :check_accept
-  plug :match
-  plug :dispatch
+  plug(:check_accept)
+  plug(:match)
+  plug(:dispatch)
 
   get "/journeys" do
     respond(conn, fn ->
@@ -21,7 +24,14 @@ defmodule JourneyAtlas.Router do
         Engine.journeys()
         |> Map.values()
         |> Enum.sort_by(& &1.id)
-        |> Enum.map(&%{"id" => &1.id, "name" => &1.name, "version" => &1.version, "links" => %{"self" => %{"href" => "/journeys/#{&1.id}"}}})
+        |> Enum.map(
+          &%{
+            "id" => &1.id,
+            "name" => &1.name,
+            "version" => &1.version,
+            "links" => %{"self" => %{"href" => "#{base()}/journeys/#{&1.id}"}}
+          }
+        )
 
       send_json(conn, 200, %{"journeys" => journeys})
     end)
@@ -41,8 +51,8 @@ defmodule JourneyAtlas.Router do
         "initial" => j.initial,
         "states" => j.states |> Map.keys() |> Enum.sort(),
         "links" => %{
-          "self" => %{"href" => "/journeys/#{j.id}"},
-          "instances" => %{"href" => "/journeys/#{j.id}/instances", "method" => "POST"}
+          "self" => %{"href" => "#{base()}/journeys/#{j.id}"},
+          "instances" => %{"href" => "#{base()}/journeys/#{j.id}/instances", "method" => "POST"}
         }
       })
     end)
@@ -55,7 +65,7 @@ defmodule JourneyAtlas.Router do
       instance = Engine.start(id, body, channel(conn))
 
       conn
-      |> put_resp_header("location", "/journeys/#{id}/instances/#{instance.id}")
+      |> put_resp_header("location", "#{base()}/journeys/#{id}/instances/#{instance.id}")
       |> send_instance(201, instance)
     end)
   end
@@ -79,7 +89,7 @@ defmodule JourneyAtlas.Router do
         JourneyAtlas.Health.report(
           Map.values(rt.journeys),
           JourneyAtlas.Store.health_rows(),
-          JourneyAtlas.Health.read_coverage(rt.config.coverage_files),
+          JourneyAtlas.Health.coverage_of(rt.coverage.()),
           System.system_time(:millisecond),
           days,
           min
@@ -132,18 +142,36 @@ defmodule JourneyAtlas.Router do
   ]
 
   match _ do
-    if Enum.any?(@known, &Regex.match?(&1, conn.request_path)),
-      do: send_problem(conn, Problem.new(405, "method-not-allowed", "Method not allowed", "#{conn.method} is not allowed here")),
-      else: send_problem(conn, Problem.new(404, "not-found", "Not found", "No resource at #{conn.request_path}"))
+    if Enum.any?(@known, &Regex.match?(&1, path(conn))),
+      do:
+        send_problem(
+          conn,
+          Problem.new(
+            405,
+            "method-not-allowed",
+            "Method not allowed",
+            "#{conn.method} is not allowed here"
+          )
+        ),
+      else:
+        send_problem(
+          conn,
+          Problem.new(404, "not-found", "Not found", "No resource at #{conn.request_path}")
+        )
   end
+
+  defp base, do: Engine.runtime().base_path
+
+  # The path within the API, after any base path.
+  defp path(conn), do: "/" <> Enum.join(conn.path_info, "/")
 
   # The health dashboard serves HTML as well as JSON, and change streams serve events, so they do
   # their own negotiation.
-  defp check_accept(%{request_path: "/health"} = conn, _opts), do: conn
+  defp check_accept(%{path_info: ["health"]} = conn, _opts), do: conn
 
   defp check_accept(conn, _opts) do
     cond do
-      conn.method == "GET" and Regex.match?(@changes, conn.request_path) ->
+      conn.method == "GET" and Regex.match?(@changes, path(conn)) ->
         conn
 
       accepts?(conn, @accepted) ->
@@ -290,7 +318,7 @@ defmodule JourneyAtlas.Router do
   defp send_instance(conn, status, instance) do
     journey = Engine.definition_for(instance)
     accept_language = conn |> get_req_header("accept-language") |> List.first()
-    locale = Copy.negotiate(accept_language, journey.locales, Engine.runtime().config.default_locale)
+    locale = Copy.negotiate(accept_language, journey.locales, Engine.runtime().default_locale)
 
     conn
     |> put_resp_header("etag", Engine.etag(instance))

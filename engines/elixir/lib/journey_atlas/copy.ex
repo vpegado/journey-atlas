@@ -2,12 +2,13 @@ defmodule JourneyAtlas.Copy do
   @moduledoc "The copy catalog: locale negotiation, lookup with channel variants, and view resolution."
   alias JourneyAtlas.{Icu, Schemas, Util}
 
-  @doc "Loads and merges catalog files, parsing every message once. Returns {catalog, errors}."
-  def load(files) do
-    Enum.reduce(files, {%{}, []}, fn file, {catalog, errors} ->
-      file
-      |> File.read!()
-      |> JSON.decode!()
+  @doc """
+  Merges copy catalogs in order, a later one's key replacing an earlier one's, and parses every
+  message once. Returns {catalog, errors}.
+  """
+  def new(catalogs) do
+    Enum.reduce(catalogs, {%{}, []}, fn json, {catalog, errors} ->
+      json
       |> Enum.reduce({catalog, errors}, fn {key, entry}, {catalog, errors} ->
         {locales, errors} =
           entry

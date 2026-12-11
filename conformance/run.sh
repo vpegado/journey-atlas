@@ -20,12 +20,12 @@ trap cleanup EXIT
 
 case "$engine" in
   node)   port=4101; dir="$root/hosts/node";     cmd=(node --conditions=source src/main.ts); validate=(node --conditions=source src/main.ts --validate) ;;
-  elixir) port=4102; dir="$root/engines/elixir"; cmd=(mix run --no-halt); validate=(mix atlas.validate) ;;
-  java)   port=4103; dir="$root/engines/java";   cmd=(java -jar target/journey-atlas-engine.jar); validate=(java -jar target/journey-atlas-engine.jar --validate) ;;
+  elixir) port=4102; dir="$root/hosts/elixir";   cmd=(mix run --no-halt); validate=(mix atlas.validate) ;;
+  java)   port=4103; dir="$root/hosts/java";     cmd=(java -jar target/journey-atlas-host.jar); validate=(java -jar target/journey-atlas-host.jar --validate) ;;
   *) echo "unknown engine: $engine" >&2; exit 2 ;;
 esac
 
-if [ "$engine" = java ]; then (cd "$dir" && mvn -q -DskipTests package); fi
+if [ "$engine" = java ]; then (cd "$root/engines/java" && mvn -q -DskipTests install) && (cd "$dir" && mvn -q -DskipTests package); fi
 if [ "$engine" = elixir ]; then (cd "$dir" && mix deps.get >/dev/null && mix compile >/dev/null); fi
 
 # Validation: the real journeys pass, and every fixture in conformance/invalid fails with its expected message.

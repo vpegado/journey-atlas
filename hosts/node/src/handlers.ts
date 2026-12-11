@@ -83,5 +83,14 @@ export const services: Record<string, Service> = {
   'bankid.cancel': async () => ({ bankid: { status: 'cancelled', hintCode: null, qr: null } }),
 };
 
-// No journey here loads data on entering a state yet.
-export const providers: Record<string, Provider> = {};
+// Context data providers for the conformance suite's J-902. See "Providers for J-902" in engines/README.md.
+export const providers: Record<string, Provider> = {
+  'conformance.count': async (ctx) => {
+    if (ctx.mode === 'fail-start') throw new ServiceError('the count failed');
+    return { loaded: { count: Number(getPath(ctx, 'loaded.count') ?? 0) + 1 } };
+  },
+  'conformance.check': async (ctx) => {
+    if (ctx.mode === 'fail') throw new ServiceError('the check failed');
+    return { loaded: { checked: true } };
+  },
+};

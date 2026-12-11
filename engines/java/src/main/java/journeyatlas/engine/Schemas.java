@@ -1,14 +1,10 @@
 package journeyatlas.engine;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Stream;
 
 /** Component schemas and validation of view trees against them. */
 final class Schemas {
@@ -25,14 +21,38 @@ final class Schemas {
     }
 
     private final Map<String, Map<String, Object>> byName = new HashMap<>();
+    /** Component schemas that could not be used, such as one without a name or version. */
+    final List<String> errors = new ArrayList<>();
 
-    Schemas(Path dir) throws IOException {
-        try (Stream<Path> files = Files.list(dir)) {
-            for (Path file : files.filter(f -> f.toString().endsWith(".json")).sorted().toList()) {
-                Map<String, Object> schema = Json.obj(Json.parse(Files.readString(file)));
-                schema.put("major", Integer.parseInt(((String) schema.get("version")).split("\\.")[0]));
-                byName.put((String) schema.get("component"), schema);
+    /** Takes the host design system's component schemas, as their JSON files hold them. */
+    Schemas(List<?> schemas) {
+        for (int i = 0; i < schemas.size(); i++) {
+            Object raw = schemas.get(i);
+            String name = raw instanceof Map<?, ?> m && m.get("component") instanceof String n ? n : null;
+            String at = name != null ? "component schema \"" + name + "\"" : "component schema #" + i;
+            if (name == null || name.isEmpty()) {
+                errors.add(at + ": needs a \"component\" name");
+                continue;
             }
+            Map<String, Object> schema = Json.obj(Json.deepCopy(raw));
+            Integer major = null;
+            if (schema.get("version") instanceof String version) {
+                try {
+                    major = Integer.parseInt(version.split("\\.")[0]);
+                } catch (NumberFormatException e) {
+                    major = null;
+                }
+            }
+            if (major == null) {
+                errors.add(at + ": \"version\" must be a semantic version, such as \"1.2.0\"");
+                continue;
+            }
+            if (byName.containsKey(name)) {
+                errors.add(at + ": defined twice");
+                continue;
+            }
+            schema.put("major", major);
+            byName.put(name, schema);
         }
     }
 

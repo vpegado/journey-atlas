@@ -1,8 +1,5 @@
 package journeyatlas.engine;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -21,10 +18,11 @@ final class Copy {
     final List<String> errors = new ArrayList<>();
     private final String defaultLocale;
 
-    Copy(List<Path> files, String defaultLocale) throws IOException {
+    /** Merges copy catalogs in order, a later one's key replacing an earlier one's, and parses every message once. */
+    Copy(List<?> catalogs, String defaultLocale) {
         this.defaultLocale = defaultLocale;
-        for (Path file : files) {
-            Json.obj(Json.parse(Files.readString(file))).forEach((key, value) -> {
+        for (Object catalog : catalogs) {
+            Json.obj(catalog).forEach((key, value) -> {
                 Map<String, Object> entry = Json.obj(value);
                 Map<String, List<Icu.Node>> locales = new HashMap<>();
                 Map<String, Map<String, List<Icu.Node>>> variants = new HashMap<>();

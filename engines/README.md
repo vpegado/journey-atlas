@@ -4,19 +4,21 @@ Three independent implementations of the journey runtime described in [Architect
 
 | Engine | Interpreter | HTTP | Instance state | Default port |
 | --- | --- | --- | --- | --- |
-| [Node](node/) | XState v5, driven through its pure `transition` function, in TypeScript | `node:http` | Postgres (`pg`) | 4001 |
-| [Elixir](elixir/) | Own interpreter, one `gen_statem` process per instance | Plug on Bandit | Postgres (Postgrex) | 4002 |
-| [Java](java/) | Own interpreter in Spring Boot | Spring Web MVC | Postgres (JDBC) | 4003 |
+| [Node](node/) | XState v5, driven through its pure `transition` function, in TypeScript | A handler for `node:http` or Express-style middleware | Postgres (`pg`) | 4001 |
+| [Elixir](elixir/) | Own interpreter, one `gen_statem` process per instance | A Plug; [`hosts/elixir`](../hosts/elixir/) serves it with Bandit | Postgres (Postgrex) | 4002 |
+| [Java](java/) | Own interpreter in Spring Boot | Spring Web MVC, through a Spring Boot auto-configuration | Postgres (JDBC) | 4003 |
+
+Each engine is a library that other projects install: an npm package, a Mix dependency or a Maven artifact. Each project provides its own journeys, design system, copy, guards, side effects and context data providers, and serves the engine's API in its own HTTP server: see each engine's README. This repository's journeys run on each engine through a small project of the same kind in [`hosts/`](../hosts/): [`hosts/node`](../hosts/node/), [`hosts/elixir`](../hosts/elixir/) and [`hosts/java`](../hosts/java/).
 
 Journey state lives in a plain database, as Architecture.md describes for version one: Postgres, with the same tables in every engine. Several engine processes can share one database. Timers are durable: each instance stores its next deadline, and a sweeper fires due timers, including after a restart. Restate, Temporal or Oban can replace the store and the sweeper later without changing the API.
 
-Toolchains are pinned in the repository's [`mise.toml`](../mise.toml). Run `mise install` once, then `engines/postgres.sh start`, then see each engine's README. The script runs a local Postgres 18 from `engines/.postgres`, on port 5432 and through a Unix socket file in the same folder, with user `atlas` and no password, and creates one database per engine: `atlas_node`, `atlas_elixir` and `atlas_java`. It installs Postgres through mise itself, but keeps it off the `PATH`, because the package also carries tools such as `openssl`. `engines/postgres.sh psql atlas_node` opens a shell on a database, and `engines/postgres.sh stop` stops it. A commit waits until the disk has stored it, which takes about 5 ms on some laptop disks, so one instance's events cannot go faster than that. To check an engine against the contract, run `conformance/run.sh node`, `elixir` or `java`. To compare their speed and memory, run `node bench/bench.mjs`; see the [benchmark](../bench/README.md).
+Toolchains are pinned in the repository's [`mise.toml`](../mise.toml). Run `mise install` once, then `engines/postgres.sh start`, then see each host's README. The script runs a local Postgres 18 from `engines/.postgres`, on port 5432 and through a Unix socket file in the same folder, with user `atlas` and no password, and creates one database per engine: `atlas_node`, `atlas_elixir` and `atlas_java`. It installs Postgres through mise itself, but keeps it off the `PATH`, because the package also carries tools such as `openssl`. `engines/postgres.sh psql atlas_node` opens a shell on a database, and `engines/postgres.sh stop` stops it. A commit waits until the disk has stored it, which takes about 5 ms on some laptop disks, so one instance's events cannot go faster than that. To check an engine against the contract, run `conformance/run.sh node`, `elixir` or `java`. To compare their speed and memory, run `node bench/bench.mjs`; see the [benchmark](../bench/README.md).
 
 [`journeys/J-014.json`](../journeys/J-014.json) is the annotated journey from [Reference](../docs/design/Reference.md), with two additions that make it runnable. A `MoneyField` on Create invoice sets `invoice.amount`, which the `invoiceIsComplete` guard and the sent message need but nothing in the original set. The sent message also names its arguments' context paths.
 
 ## Configuration
 
-All three read the same environment variables. Paths are relative to the repository root unless absolute.
+The three hosts in [`hosts/`](../hosts/) read the same environment variables. Paths are relative to the repository root unless absolute. The engines themselves read none: a host passes them options.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -25,9 +27,9 @@ All three read the same environment variables. Paths are relative to the reposit
 | `COPY_FILES` | `copy/catalog.json` | Colon-separated copy catalog files, merged in order |
 | `SCHEMA_DIR` | `schemas/components` | Folder of component schemas |
 | `DATABASE_URL` | `postgres://atlas@localhost/atlas_<engine>?host=<repository>/engines/.postgres` | Postgres database. The engine creates its tables. As in libpq, a `host` parameter that starts with `/` is the folder of a Unix socket file, which replaces the host: cheaper than TCP on the same machine. `postgres://atlas@localhost:5432/atlas_<engine>` connects over TCP |
-| `ANALYTICS_LOG` | `engines/<engine>/data/analytics.ndjson` | Analytics events, one JSON object per line; `-` for stdout |
+| `ANALYTICS_LOG` | `hosts/<engine>/data/analytics.ndjson` | Analytics events, one JSON object per line; `-` for stdout |
 | `TIMER_POLL_MS` | `1000` | How often the timer sweeper looks for due deadlines |
-| `INVOKE_TIMEOUT_MS` | `10000` | How long a side effect may run. One that has not answered by then has failed |
+| `INVOKE_TIMEOUT_MS` | `10000` | How long a side effect or a provider may run. One that has not answered by then has failed |
 | `DEFAULT_LOCALE` | `en` | Product default locale, used when no requested language is supported |
 | `COVERAGE_FILES` | `conformance/coverage.ndjson` | Colon-separated analytics logs from test runs, for the health dashboard's coverage. Missing files are skipped |
 
@@ -41,6 +43,7 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - A transition, `onError` or `anyState` target names an unknown state.
 - A guard is not declared in `machine.guards`, or the engine has no implementation for it.
 - An `invoke` names a side effect the engine does not implement.
+- A `load` is not a provider name or a non-empty list of them, or names a provider the engine does not implement. A decision state has `load`. An `onLoadError` names an unknown state, is on a state without `load`, or names a decision state or a state with a `load` of its own.
 - A non-final state has no transitions (a dead end), a final state has transitions, or a state cannot be reached from the initial state.
 - A decision state (one with `always`) also has `on`, a `view` or `type: "final"`, is the initial state, has an entry with `invoke`, or has a guard on its last entry. Decision states that lead to each other through `always` in a loop also fail.
 - A view uses an unknown component or a major version the schema does not have, lacks a required prop, has an unknown prop, a prop of the wrong type, a nested component of the wrong kind, or children that are not allowed or too few.
@@ -78,7 +81,8 @@ Applying event `e` to an instance in state `s`:
 5. The guard is evaluated on that copy. If it fails: `422 guard-failed`, and nothing is saved.
 6. If the transition names `invoke`, the side effect runs with the copy. On success its result is merged into the context and the instance moves to `target`. On failure it moves to `onError`, or, without one, the engine answers `502 invoke-failed` and saves nothing. A side effect that has not answered within `INVOKE_TIMEOUT_MS` has failed: the engine stops waiting for it and tries to cancel it, but a request it already sent may still take effect.
 7. If the new state is a decision state, its `always` entries pick the state the instance rests in, as above.
-8. The new state, context and version are saved, one history entry and one analytics event are written, and the timeout deadline is reset (or cleared in a final state).
+8. If the state it rests in has `load`, its providers run, as in [Loading data on entering a state](#loading-data-on-entering-a-state).
+9. The new state, context and version are saved, one history entry and one analytics event are written, and the timeout deadline is reset (or cleared in a final state).
 
 The response is the new state's representation.
 
@@ -163,7 +167,7 @@ The metric catalogue:
 | `inclusion` | `max_completion_gap_between_groups` | lower | Not collected: always `null` |
 
 - **Instances** count from the database, across all versions of the journey. Each is grouped by the channel of its `start` history entry.
-- **Transitions** are what analytics records: `(from, event, to)`, where `to` is the state the instance rests in. They are the start, `(null, "start", initial)`, and for every state that is neither final nor a decision state, every event of its `on`, of `anyState` and every timer, to its `target` and its `onError`. A decision state stands for every state its `always` entries can lead to, followed through further decisions.
+- **Transitions** are what analytics records: `(from, event, to)`, where `to` is the state the instance rests in. They are the start, `(null, "start", initial)`, and for every state that is neither final nor a decision state, every event of its `on`, of `anyState` and every timer, to its `target` and its `onError`. A decision state stands for every state its `always` entries can lead to, followed through further decisions, and a state with `onLoadError` stands for itself and that state.
 - **Rating.** A value at or better than `green` is green, at or better than `amber` is amber, and otherwise red. A dimension is `"no data"` when its value is `null` or the journey has no `health` block, and `"too few"` when it is effectiveness or efficiency and fewer than `min` instances finished.
 
 ```json
@@ -214,7 +218,7 @@ When `next` arrives, the engine validates the inputs and checks the guard, then 
 
 **2. Implement it in every engine.** A journey whose `invoke` names a side effect an engine lacks fails validation there, so add it to all three. A side effect receives the context and returns only the part to merge, here `company`.
 
-In Node, add it to `services` in [`node/src/registry.ts`](node/src/registry.ts). It is an async function; throwing fails it. Pass the signal on, so the request stops when the engine stops waiting:
+In Node, add it to `services` in [`hosts/node/src/handlers.ts`](../hosts/node/src/handlers.ts), or in the `services` your own project passes to the engine. It is an async function; throwing fails it. Pass the signal on, so the request stops when the engine stops waiting:
 
 ```ts
 'companies.lookup': async (ctx, signal) => {
@@ -226,7 +230,7 @@ In Node, add it to `services` in [`node/src/registry.ts`](node/src/registry.ts).
 },
 ```
 
-In Elixir, add it to `services/0` in [`JourneyAtlas.Handlers`](elixir/lib/journey_atlas/handlers.ex). It returns `{:ok, result}` or `{:error, reason}`. This uses [Req](https://hexdocs.pm/req), which would be a new dependency:
+In Elixir, add it to `services/0` in [`JourneyAtlasHost.Handlers`](../hosts/elixir/lib/journey_atlas_host/handlers.ex), or in the `:services` your own project passes to the engine. It returns `{:ok, result}` or `{:error, reason}`. This uses [Req](https://hexdocs.pm/req), which would be a new dependency:
 
 ```elixir
 "companies.lookup" => fn ctx ->
@@ -240,7 +244,7 @@ In Elixir, add it to `services/0` in [`JourneyAtlas.Handlers`](elixir/lib/journe
 end
 ```
 
-In Java, add it to `SERVICES` in [`Handlers`](java/src/main/java/journeyatlas/engine/Handlers.java). It returns the result, or throws `ServiceException` to fail:
+In Java, add it to `SERVICES` in [`Handlers`](../hosts/java/src/main/java/journeyatlas/host/Handlers.java), or with `service(name, …)` on your own project's `JourneyAtlas.builder()`. It returns the result, or throws to fail:
 
 ```java
 "companies.lookup", ctx -> {
@@ -257,7 +261,7 @@ In Java, add it to `SERVICES` in [`Handlers`](java/src/main/java/journeyatlas/en
 },
 ```
 
-In Node any exception fails the call. In Java only `ServiceException` does: another exception answers 500, so catch what the client throws, as above. In every engine a call that runs past `INVOKE_TIMEOUT_MS` fails too.
+In every engine an exception fails the call too, as does a call that runs past `INVOKE_TIMEOUT_MS`.
 
 **3. Use what it returned.** The result is ordinary context:
 
@@ -268,10 +272,38 @@ In Node any exception fails the call. In Java only `ServiceException` does: anot
 
 **Limits.**
 
-- Only a transition from an event can invoke. Entering a state, a timer and a decision state's `always` entries cannot. To have data ready when a state is shown, fetch it on the transition that leads there.
+- Only a transition from an event can invoke. A timer and a decision state's `always` entries cannot. To have data ready when a state is shown, fetch it on the transition that leads there, or load it on entering the state, below.
 - The call happens inside the request. The client waits for it, and so do other events on the same instance. Reads do not wait. `INVOKE_TIMEOUT_MS` bounds the wait. The engine then stops waiting and tries to cancel the call, but a request already sent may still take effect.
 - A failed call is not retried. The user can send the event again, or a timer can move the instance on.
 - A side effect runs once per event, before the save. If the save then fails, such as when the database cannot be reached, nothing is saved but the call has happened. Services that change something should therefore treat a repeated request as one, for example with an idempotency key from the context.
+
+### Loading data on entering a state
+
+A state can name context data providers with `load`: one name, or a list. They run each time an instance comes to rest in the state, whether it starts there, an event or a timer brings it, or a decision leads to it, and also when a transition leads from the state back to itself. They run in order, each with a copy of the context that already holds what the earlier ones returned, after the transition's `invoke` and the decision. What each returns is merged into the context, which is then saved with the transition, so views, guards and later states read it like anything else in the context.
+
+```json
+"review": {
+  "load": ["accounts.balance", "accounts.limits"],
+  "onLoadError": "accounts-unavailable",
+  "view": { "component": "ReviewAndConfirm@2", "props": { "title": { "key": "review.title", "args": { "balance": "account.balance" } } } },
+  "on": { "confirm": { "target": "done", "invoke": "payments.send" } }
+}
+```
+
+A provider is implemented like a side effect: it gets the context and a signal, returns the part of the context to merge, and has `INVOKE_TIMEOUT_MS` to answer. A provider can run several times in one state's life, so it should only read.
+
+If a provider fails, the instance goes to the state's `onLoadError` instead, and keeps nothing any of the state's providers returned, though it keeps what the transition's `invoke` returned. That state cannot have a `load` of its own or be a decision state, so a failure moves the instance only once. Without `onLoadError`, the transition fails as one whose side effect failed without `onError`: an event is answered `502 invoke-failed`, starting an instance is answered the same and creates nothing, and a timer stays due and is tried again at the next sweep. In each case nothing is saved.
+
+The transition is still one history entry and one analytics event. Its `to` is the state the instance rests in, which is the `onLoadError` state after a failure, and the health dashboard counts that edge as one of the journey's transitions.
+
+### Providers for J-902
+
+J-902, in [`conformance/journeys`](../conformance/journeys/J-902.json), checks loading. Its initial context may set `mode`, which the `unavailable` step's field can change.
+
+| Name | Rule |
+| --- | --- |
+| `conformance.count` | Returns `{ "loaded": { "count": <loaded.count + 1> } }`, counting from 0. Fails when `mode` is `fail-start` |
+| `conformance.check` | Returns `{ "loaded": { "checked": true } }`. Fails when `mode` is `fail` |
 
 ### Guards and side effects for J-014
 

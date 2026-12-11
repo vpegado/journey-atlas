@@ -1,0 +1,55 @@
+{
+  "id": "J-902",
+  "name": "Loading fixture",
+  "version": 1,
+  "tier": "supporting",
+  "locales": ["en"],
+  "context": { "mode": {}, "loaded": {} },
+  "machine": {
+    "initial": "start",
+    "states": {
+      "start": {
+        "load": "conformance.count",
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": { "key": "j902.count", "args": { "count": "loaded.count" } },
+            "action": { "component": "Button", "props": { "label": { "key": "j902.next" }, "action": "next" } }
+          }
+        },
+        "on": { "next": "ready", "strict": "strict" }
+      },
+      "ready": {
+        "load": ["conformance.count", "conformance.check"],
+        "onLoadError": "unavailable",
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "success",
+            "message": { "key": "j902.count", "args": { "count": "loaded.count" } },
+            "action": { "component": "Button", "props": { "label": { "key": "j902.again" }, "action": "again" } }
+          }
+        },
+        "on": { "again": "ready", "back": "start" }
+      },
+      "unavailable": {
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": { "key": "j902.unavailable" },
+            "submit": { "component": "Button", "props": { "label": { "key": "j902.retry" }, "action": "retry" } }
+          },
+          "children": [{ "component": "TextField@2", "props": { "bind": "mode", "label": { "key": "j902.mode" } } }]
+        },
+        "on": { "retry": "ready" }
+      },
+      "strict": {
+        "type": "final",
+        "outcome": "success",
+        "load": "conformance.check",
+        "view": { "component": "Notice@1", "props": { "tone": "success", "message": { "key": "j902.done" } } }
+      }
+    }
+  }
+}

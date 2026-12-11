@@ -1,11 +1,10 @@
-import { createServer } from 'node:http';
-import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { acceptsEventStream, KEEP_ALIVE_MS } from './changes.ts';
 import type { Changes } from './changes.ts';
 import { negotiateLocale } from './copy.ts';
 import { etagOf, PreconditionFailed, Problem } from './engine.ts';
 import type { Engine } from './engine.ts';
-import { healthHtml, healthReport, readCoverage } from './health.ts';
+import { coverageOf, healthHtml, healthReport } from './health.ts';
 import type { Instance, Json } from './types.ts';
 
 export const MEDIA_TYPE = 'application/vnd.journey-atlas+json; version=1';
@@ -56,10 +55,23 @@ const channelOf = (req: IncomingMessage) => (req.headers['journey-channel'] as s
 
 const CHANGES = /^\/journeys\/([^/]+)\/instances\/([^/]+)\/changes$/;
 
-export function createApp(
-  engine: Engine,
-  { defaultLocale, coverageFiles = [], changes }: { defaultLocale: string; coverageFiles?: string[]; changes?: Changes },
-): Server {
+export interface HandlerOptions {
+  defaultLocale: string;
+  /** Analytics events from test runs, for the health dashboard's coverage. Read on each request to /health. */
+  coverage?: () => Iterable<unknown> | Promise<Iterable<unknown>>;
+  /** Change streams; without them, the changes resource answers 404. */
+  changes?: Changes;
+}
+
+/**
+ * A request handler for node:http, and middleware for Express, Connect and the like. It serves the
+ * journey API under the engine's basePath, which it strips when the host has not. A request for
+ * any other path goes to `next` when there is one, and is answered 404 otherwise.
+ */
+export type JourneyHandler = (req: IncomingMessage, res: ServerResponse, next?: (error?: unknown) => void) => Promise<void>;
+
+export function createHandler(engine: Engine, { defaultLocale, coverage = () => [], changes }: HandlerOptions): JourneyHandler {
+  const basePath = engine.basePath;
   const instanceResponse = (req: IncomingMessage, res: ServerResponse, instance: Instance, status: number, extra: Record<string, string> = {}) => {
     const journey = engine.definitionFor(instance);
     const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
@@ -76,7 +88,7 @@ export function createApp(
       id: j.id,
       name: j.name,
       version: j.version,
-      links: { self: { href: `/journeys/${j.id}` } },
+      links: { self: { href: `${basePath}/journeys/${j.id}` } },
     }));
     send(res, 200, { journeys });
   };
@@ -92,7 +104,7 @@ export function createApp(
       locales: j.locales,
       initial: j.initial,
       states: Object.keys(j.states),
-      links: { self: { href: `/journeys/${j.id}` }, instances: { href: `/journeys/${j.id}/instances`, method: 'POST' } },
+      links: { self: { href: `${basePath}/journeys/${j.id}` }, instances: { href: `${basePath}/journeys/${j.id}/instances`, method: 'POST' } },
     });
   };
 
@@ -100,7 +112,7 @@ export function createApp(
     engine.journey(id);
     const body = await readJson(req);
     const instance = await engine.start(id, body, channelOf(req));
-    instanceResponse(req, res, instance, 201, { Location: `/journeys/${id}/instances/${instance.id}` });
+    instanceResponse(req, res, instance, 201, { Location: `${basePath}/journeys/${id}/instances/${instance.id}` });
   };
 
   const getInstance: Handler = async (req, res, [id = '', iid = '']) => instanceResponse(req, res, await engine.get(id, iid), 200);
@@ -175,7 +187,7 @@ export function createApp(
     if (!(days > 0) || !Number.isInteger(min) || min < 1) {
       throw new Problem(400, 'bad-request', 'Bad request', 'days must be above 0, and min a whole number of at least 1');
     }
-    const report = healthReport([...engine.journeys.values()], await engine.healthRows(), readCoverage(coverageFiles), { now: engine.now(), days, minSample: min });
+    const report = healthReport([...engine.journeys.values()], await engine.healthRows(), coverageOf(await coverage()), { now: engine.now(), days, minSample: min });
     const accept = (req.headers.accept ?? '').toLowerCase();
     const json = accept.includes('application/json') && !accept.includes('text/html');
     const body = json ? JSON.stringify(report) : healthHtml(report);
@@ -199,18 +211,22 @@ export function createApp(
     ['POST', /^\/journeys\/([^/]+)\/instances\/([^/]+)\/events\/([^/]+)$/, fireEvent],
   ];
 
-  return createServer(async (req, res) => {
+  return async (req, res, next) => {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
-      if (url.pathname === '/health') return await health(req, res, url);
-      const stream = CHANGES.exec(url.pathname);
+      let path = url.pathname;
+      if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) path = path.slice(basePath.length) || '/';
+      const ours = path === '/health' || path === '/journeys' || path.startsWith('/journeys/');
+      if (!ours && next) return next();
+      if (path === '/health') return await health(req, res, url);
+      const stream = CHANGES.exec(path);
       if (stream && req.method === 'GET') return await streamChanges(req, res, stream.slice(1).map((s) => decodeURIComponent(s ?? '')));
       if (!acceptable(req.headers.accept)) {
         throw new Problem(406, 'not-acceptable', 'Not acceptable', `This server serves ${MEDIA_TYPE}`);
       }
       let pathMatched = false;
       for (const [method, pattern, handler] of routes) {
-        const m = pattern.exec(url.pathname);
+        const m = pattern.exec(path);
         if (!m) continue;
         pathMatched = true;
         if (method !== req.method) continue;
@@ -220,9 +236,14 @@ export function createApp(
       if (pathMatched) throw new Problem(405, 'method-not-allowed', 'Method not allowed', `${req.method} is not allowed here`);
       throw new Problem(404, 'not-found', 'Not found', `No resource at ${url.pathname}`);
     } catch (e) {
+      if (res.headersSent) {
+        // A change stream that failed after it opened: all that is left is to close it.
+        res.destroy(e as Error);
+        return;
+      }
       if (e instanceof Problem) return sendProblem(res, e);
-      console.error(e);
+      engine.reportError(e, `${req.method} ${req.url} failed`);
       sendProblem(res, new Problem(500, 'internal', 'Internal error', 'The engine failed; see its log'));
     }
-  });
+  };
 }

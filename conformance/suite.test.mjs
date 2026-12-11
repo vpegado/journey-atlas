@@ -435,6 +435,46 @@ test('ICU plural and select messages', async () => {
   assert.equal(done.body.view.props.message, "It's done");
 });
 
+test('a state loads its providers each time an instance comes to rest in it', async () => {
+  const started = await start('J-902', {});
+  expectState(started, 201, 'start');
+  assert.deepEqual(started.body.context.loaded, { count: 1 });
+  assert.equal(started.body.view.props.message, 'Loaded 1 time');
+  const ready = await fire(started.body, 'next');
+  expectState(ready, 200, 'ready');
+  assert.deepEqual(ready.body.context.loaded, { count: 2, checked: true });
+  // Coming back to the same state loads again.
+  const again = await fire(ready.body, 'again');
+  expectState(again, 200, 'ready');
+  assert.equal(again.body.view.props.message, 'Loaded 3 times');
+  const history = await call('GET', started.body.links.history.href);
+  assert.deepEqual(history.body.entries.map((e) => e.to), ['start', 'ready', 'ready']);
+});
+
+test('a failing provider moves the instance to onLoadError, keeping nothing the state loaded', async () => {
+  const { body: rep } = await start('J-902', { mode: 'fail' });
+  const unavailable = await fire(rep, 'next');
+  expectState(unavailable, 200, 'unavailable');
+  assert.deepEqual(unavailable.body.context.loaded, { count: 1 });
+  assert.equal(unavailable.headers.get('etag'), '"v2"');
+  const history = await call('GET', rep.links.history.href);
+  assert.deepEqual(history.body.entries.at(-1), { ...history.body.entries.at(-1), event: 'next', from: 'start', to: 'unavailable' });
+  const ready = await fire(unavailable.body, 'retry', { mode: 'ok' });
+  expectState(ready, 200, 'ready');
+  assert.deepEqual(ready.body.context.loaded, { count: 2, checked: true });
+});
+
+test('a failing provider without onLoadError fails the transition and saves nothing', async () => {
+  expectProblem(await start('J-902', { mode: 'fail-start' }), 502, 'invoke-failed');
+  const { body: rep } = await start('J-902', { mode: 'fail' });
+  const failed = await fire(rep, 'strict');
+  expectProblem(failed, 502, 'invoke-failed');
+  assert.match(failed.body.detail, /^conformance\.check: the check failed/);
+  const current = await call('GET', rep.links.self.href);
+  expectState(current, 200, 'start');
+  assert.equal(current.headers.get('etag'), '"v1"');
+});
+
 test('the anyState timer abandons an idle instance', async () => {
   const { body: rep } = await start('J-900', { count: 1, who: 'me' });
   let current;

@@ -8,9 +8,9 @@ defmodule Mix.Tasks.Atlas.Validate do
     Mix.Task.run("compile")
     Mix.Task.run("loadpaths")
 
-    case JourneyAtlas.Engine.load(JourneyAtlas.Config.load()) do
-      {:ok, runtime} ->
-        ids = runtime.journeys |> Map.keys() |> Enum.sort()
+    case JourneyAtlas.compile(JourneyAtlasHost.engine_options(JourneyAtlasHost.Config.load())) do
+      {:ok, journeys} ->
+        ids = journeys |> Map.keys() |> Enum.sort()
         Mix.shell().info("#{length(ids)} journeys valid: #{Enum.join(ids, ", ")}")
 
       {:error, errors} ->

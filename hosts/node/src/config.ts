@@ -1,3 +1,5 @@
+// Reads the environment variables shared by every engine's host in this repository; see
+// engines/README.md. Relative paths are from the repository root.
 import { fileURLToPath } from 'node:url';
 import { availableParallelism } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
@@ -30,7 +32,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     schemaDir: fromRoot(env.SCHEMA_DIR ?? 'schemas/components'),
     // Through the socket file of engines/postgres.sh, which is cheaper than TCP.
     databaseUrl: env.DATABASE_URL ?? `postgres://atlas@localhost/atlas_node?host=${encodeURIComponent(resolve(ROOT, 'engines/.postgres'))}`,
-    analyticsLog: env.ANALYTICS_LOG === '-' ? '-' : fromRoot(env.ANALYTICS_LOG ?? 'engines/node/data/analytics.ndjson'),
+    analyticsLog: env.ANALYTICS_LOG === '-' ? '-' : fromRoot(env.ANALYTICS_LOG ?? 'hosts/node/data/analytics.ndjson'),
     timerPollMs: Number(env.TIMER_POLL_MS ?? 1000),
     invokeTimeoutMs: Number(env.INVOKE_TIMEOUT_MS ?? 10_000),
     defaultLocale: env.DEFAULT_LOCALE ?? 'en',

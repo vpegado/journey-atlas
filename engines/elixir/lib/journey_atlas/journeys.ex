@@ -1,30 +1,23 @@
 defmodule JourneyAtlas.Journeys do
-  @moduledoc "Compiles journey files into the form the interpreter runs, applying every validation rule."
-  alias JourneyAtlas.{Copy, Handlers, Schemas, Util}
+  @moduledoc "Compiles journey definitions into the form the interpreter runs, applying every validation rule."
+  alias JourneyAtlas.{Copy, Schemas, Util}
 
   @strict_tiers ["golden", "core"]
 
-  def read_files(dirs) do
-    for dir <- dirs,
-        file <- dir |> File.ls!() |> Enum.filter(&String.ends_with?(&1, ".json")) |> Enum.sort() do
-      path = Path.join(dir, file)
-      {path, path |> File.read!() |> JSON.decode!()}
-    end
-  end
-
   @doc "Returns {:ok, journey} or {:error, errors}."
-  def compile(raw, schemas, catalog) when is_map(raw) do
+  def compile(raw, schemas, catalog, registry) when is_map(raw) do
     id = if is_binary(raw["id"]), do: raw["id"], else: "(no id)"
     machine = raw["machine"]
 
     if is_map(machine) and is_map(machine["states"]) do
-      do_compile(raw, id, machine, schemas, catalog)
+      do_compile(raw, id, machine, schemas, catalog, registry)
     else
       {:error, header_errors(raw, id) ++ ["#{id}: machine.states is required"]}
     end
   end
 
-  def compile(_raw, _schemas, _catalog), do: {:error, ["journey must be a JSON object"]}
+  def compile(_raw, _schemas, _catalog, _registry),
+    do: {:error, ["journey must be a JSON object"]}
 
   defp header_errors(raw, id) do
     [
@@ -35,11 +28,10 @@ defmodule JourneyAtlas.Journeys do
     |> Enum.filter(& &1)
   end
 
-  defp do_compile(raw, id, machine, schemas, catalog) do
+  defp do_compile(raw, id, machine, schemas, catalog, registry) do
     state_names = Map.keys(machine["states"])
     declared_guards = if is_map(machine["guards"]), do: Map.keys(machine["guards"]), else: []
-    guards = Handlers.guards()
-    services = Handlers.services()
+    %{guards: guards, services: services, providers: providers} = registry
     errors = header_errors(raw, id) |> Enum.reverse()
 
     errors =
@@ -54,13 +46,13 @@ defmodule JourneyAtlas.Journeys do
         errors =
           [
             tr["target"] not in state_names && "#{at}: target \"#{tr["target"]}\" is not a state",
-            Map.has_key?(tr, "onError") and tr["onError"] not in state_names &&
+            (Map.has_key?(tr, "onError") and tr["onError"] not in state_names) &&
               "#{at}: onError \"#{tr["onError"]}\" is not a state",
-            Map.has_key?(tr, "guard") and tr["guard"] not in declared_guards &&
+            (Map.has_key?(tr, "guard") and tr["guard"] not in declared_guards) &&
               "#{at}: guard \"#{tr["guard"]}\" is not declared in machine.guards",
-            Map.has_key?(tr, "guard") and not Map.has_key?(guards, tr["guard"]) &&
+            (Map.has_key?(tr, "guard") and not Map.has_key?(guards, tr["guard"])) &&
               "#{at}: guard \"#{tr["guard"]}\" has no implementation in this engine",
-            Map.has_key?(tr, "invoke") and not Map.has_key?(services, tr["invoke"]) &&
+            (Map.has_key?(tr, "invoke") and not Map.has_key?(services, tr["invoke"])) &&
               "#{at}: invoke \"#{tr["invoke"]}\" has no implementation in this engine"
           ]
           |> Enum.filter(& &1)
@@ -137,6 +129,8 @@ defmodule JourneyAtlas.Journeys do
             {Schemas.empty_found(), errors}
           end
 
+        {load, on_load_error, errors} = check_load(s, at, id, state_names, providers, errors)
+
         state = %{
           name: name,
           final: final,
@@ -144,7 +138,9 @@ defmodule JourneyAtlas.Journeys do
           view: s["view"],
           on: on,
           always: always,
-          inputs: found.inputs
+          inputs: found.inputs,
+          load: load,
+          on_load_error: on_load_error
         }
 
         {Map.put(states, name, state), keys ++ found.copy_keys, errors}
@@ -152,6 +148,7 @@ defmodule JourneyAtlas.Journeys do
 
     errors = reachability_errors(id, machine["initial"], states, any_events, timers) ++ errors
     errors = Enum.reverse(loop_errors(id, states)) ++ errors
+    errors = Enum.reverse(fallback_errors(id, states)) ++ errors
 
     {health, health_errors} = JourneyAtlas.Health.check(raw["health"])
     errors = Enum.reverse(Enum.map(health_errors, &"#{id}: #{&1}")) ++ errors
@@ -219,10 +216,10 @@ defmodule JourneyAtlas.Journeys do
 
       errors =
         [
-          always != [] and List.last(always).guard != nil &&
+          (always != [] and List.last(always).guard != nil) &&
             "#{at}.always: the last entry needs no guard, so the decision always moves on",
-          (final or on != %{} or Map.has_key?(s, "view")) &&
-            "#{at}: a decision state has only \"always\", no \"on\", view or final type",
+          (final or on != %{} or Map.has_key?(s, "view") or Map.has_key?(s, "load")) &&
+            "#{at}: a decision state has only \"always\", no \"on\", view, load or final type",
           name == initial && "#{at}: the initial state cannot be a decision state"
         ]
         |> Enum.filter(& &1)
@@ -234,6 +231,61 @@ defmodule JourneyAtlas.Journeys do
   end
 
   defp check_always(_s, _name, _at, _id, _initial, _final, _on, _check, errors), do: {nil, errors}
+
+  # Context data providers, run whenever an instance comes to rest in the state.
+  defp check_load(s, at, id, state_names, providers, errors) do
+    {load, errors} =
+      case Map.get(s, "load") do
+        nil ->
+          {[], errors}
+
+        names ->
+          names = if is_binary(names), do: [names], else: names
+
+          if is_list(names) and names != [] and Enum.all?(names, &is_binary/1) do
+            missing =
+              for p <- names,
+                  not Map.has_key?(providers, p),
+                  do: "#{id}: #{at}.load: provider \"#{p}\" has no implementation in this engine"
+
+            {names, Enum.reverse(missing) ++ errors}
+          else
+            {[], ["#{id}: #{at}.load: must be a provider name or a list of them" | errors]}
+          end
+      end
+
+    case Map.fetch(s, "onLoadError") do
+      :error ->
+        {load, nil, errors}
+
+      {:ok, target} ->
+        errors =
+          [
+            not (is_binary(target) and target in state_names) &&
+              "#{at}.onLoadError: \"#{target}\" is not a state",
+            not Map.has_key?(s, "load") &&
+              "#{at}.onLoadError: only a state with \"load\" can have onLoadError"
+          ]
+          |> Enum.filter(& &1)
+          |> Enum.map(&"#{id}: #{&1}")
+          |> Enum.reverse(errors)
+
+        {load, if(is_binary(target), do: target), errors}
+    end
+  end
+
+  # A failed load moves the instance once: its fallback loads nothing and decides nothing, so it rests there.
+  defp fallback_errors(id, states) do
+    for {name, %{on_load_error: target}} <- Enum.sort(states),
+        fallback = target && states[target],
+        fallback != nil,
+        message <- [
+          fallback.always != nil && "\"#{target}\" is a decision state",
+          fallback.load != [] && "\"#{target}\" has a load of its own"
+        ],
+        message,
+        do: "#{id}: machine.states.#{name}.onLoadError: #{message}"
+  end
 
   # Decision states that lead to each other in a loop would never come to rest.
   defp loop_errors(id, states) do
@@ -271,7 +323,10 @@ defmodule JourneyAtlas.Journeys do
       walk(rest, reached, states, any, timers)
     else
       s = states[name]
-      own = Enum.flat_map(Map.values(s.on) ++ (s.always || []), &[&1.target, &1.on_error])
+
+      own =
+        Enum.flat_map(Map.values(s.on) ++ (s.always || []), &[&1.target, &1.on_error]) ++
+          [s.on_load_error]
 
       global =
         if s.final,

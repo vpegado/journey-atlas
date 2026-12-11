@@ -4,42 +4,90 @@ defmodule JourneyAtlas.Engine do
   analytics live here; `JourneyAtlas.Instance` runs one `gen_statem` per instance and calls
   `apply_event/4` and `fire_timer/1`, so events on one instance apply one at a time.
   """
-  alias JourneyAtlas.{Copy, Handlers, Instance, Journeys, Problem, Schemas, Store, Util}
+  alias JourneyAtlas.{Copy, Instance, Journeys, Problem, Schemas, Store, Util}
 
   @runtime {__MODULE__, :runtime}
   @pinned :journey_atlas_pinned
 
   ## Loading
 
-  @doc "Loads schemas, copy and journeys. Returns {:ok, runtime} or {:error, errors}."
-  def load(config) do
-    schemas = Schemas.load(config.schema_dir)
-    {catalog, copy_errors} = Copy.load(config.copy_files)
+  @doc """
+  Compiles the host's definitions: journeys, component schemas, copy and handlers. Returns
+  {:ok, runtime} or {:error, errors}. See `JourneyAtlas.compile/2`.
+  """
+  def build(defs, opts \\ []) do
+    {schemas, schema_errors} = Schemas.new(Keyword.get(defs, :components, []))
+    {catalog, copy_errors} = Copy.new(Keyword.get(defs, :copy, []))
+
+    registry = %{
+      guards: Keyword.get(defs, :guards, %{}),
+      services: Keyword.get(defs, :services, %{}),
+      providers: Keyword.get(defs, :providers, %{})
+    }
 
     {journeys, errors} =
-      Enum.reduce(Journeys.read_files(config.journey_dirs), {%{}, copy_errors}, fn {file, raw}, {journeys, errors} ->
-        case Journeys.compile(raw, schemas, catalog) do
+      defs
+      |> Keyword.get(:journeys, [])
+      |> Enum.with_index()
+      |> Enum.reduce({%{}, schema_errors ++ copy_errors}, fn {entry, i}, {journeys, errors} ->
+        {source, raw} =
+          case entry do
+            {source, raw} when is_binary(source) -> {source, raw}
+            raw -> {"journey ##{i}", raw}
+          end
+
+        case Journeys.compile(raw, schemas, catalog, registry) do
           {:ok, j} ->
-            dup = if Map.has_key?(journeys, j.id), do: ["#{file}: journey #{j.id} is defined twice"], else: []
+            dup =
+              if Map.has_key?(journeys, j.id),
+                do: ["#{source}: journey #{j.id} is defined twice"],
+                else: []
+
             {Map.put(journeys, j.id, j), errors ++ dup}
 
           {:error, errs} ->
-            {journeys, errors ++ Enum.map(errs, &"#{file}: #{&1}")}
+            {journeys, errors ++ Enum.map(errs, &"#{source}: #{&1}")}
         end
       end)
 
+    options = %{
+      default_locale: Keyword.get(opts, :default_locale, "en"),
+      invoke_timeout_ms: Keyword.get(opts, :invoke_timeout_ms, 10_000),
+      base_path: opts |> Keyword.get(:base_path, "") |> String.trim_trailing("/"),
+      coverage: Keyword.get(opts, :coverage, fn -> [] end)
+    }
+
     if errors == [],
-      do: {:ok, %{config: config, schemas: schemas, catalog: catalog, journeys: journeys}},
+      do:
+        {:ok,
+         Map.merge(options, %{
+           schemas: schemas,
+           catalog: catalog,
+           registry: registry,
+           journeys: journeys
+         })},
       else: {:error, errors}
   end
 
+  @doc "Makes the runtime the one this node serves."
   def install(runtime) do
     :persistent_term.put(@runtime, runtime)
-    if :ets.whereis(@pinned) == :undefined, do: :ets.new(@pinned, [:named_table, :public, read_concurrency: true])
 
+    if :ets.whereis(@pinned) == :undefined,
+      do: :ets.new(@pinned, [:named_table, :public, read_concurrency: true])
+
+    :ok
+  end
+
+  @doc "Stores every journey version, so instances keep the version they started on."
+  def save_definitions(runtime) do
     for j <- Map.values(runtime.journeys) do
       if Store.save_definition(j.id, j.version, JSON.encode!(j.raw)) do
-        IO.puts(:stderr, "#{j.id} v#{j.version} changed without a version bump; running instances now use the new file")
+        require Logger
+
+        Logger.warning(
+          "#{j.id} v#{j.version} changed without a version bump; running instances now use the new definition"
+        )
       end
     end
 
@@ -70,7 +118,7 @@ defmodule JourneyAtlas.Engine do
           [] ->
             raw = Store.definition(id, version) || raise "definition #{id}@#{version} is missing from the database"
 
-            case Journeys.compile(raw, rt.schemas, rt.catalog) do
+            case Journeys.compile(raw, rt.schemas, rt.catalog, rt.registry) do
               {:ok, j} ->
                 :ets.insert(@pinned, {{id, version}, j})
                 j
@@ -100,9 +148,15 @@ defmodule JourneyAtlas.Engine do
                 "Not declared in the journey's context: #{Enum.join(undeclared, ", ")}")
     end
 
+    {state_name, context} =
+      case arrive(journey, journey.initial, context) do
+        {:ok, state_name, context} -> {state_name, context}
+        {:error, problem} -> raise problem
+      end
+
     now = now()
     at = iso(now)
-    initial = journey.states[journey.initial]
+    initial = journey.states[state_name]
 
     instance =
       Map.merge(
@@ -110,13 +164,13 @@ defmodule JourneyAtlas.Engine do
           id: Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
           journey: journey.id,
           version: journey.version,
-          state: journey.initial,
+          state: state_name,
           context: context,
           etag: 1,
           final: initial.final,
           outcome: initial.outcome
         },
-        timer_for(journey, journey.initial, now)
+        timer_for(journey, state_name, now)
       )
 
     entry = %{event: "start", from: nil, to: instance.state, channel: channel, at: at}
@@ -177,8 +231,9 @@ defmodule JourneyAtlas.Engine do
       true ->
         with {:ok, candidate} <- apply_inputs(state, instance.context, body),
              :ok <- check_guard(tr, event, candidate),
-             {:ok, target, context} <- run_invoke(tr, candidate) do
-          commit(journey, instance, event, decide(journey, target, context), context, opts.channel)
+             {:ok, target, context} <- run_invoke(tr, candidate),
+             {:ok, target, context} <- arrive(journey, decide(journey, target, context), context) do
+          commit(journey, instance, event, target, context, opts.channel)
         end
     end
   end
@@ -229,7 +284,7 @@ defmodule JourneyAtlas.Engine do
   defp check_input(type, _v), do: "has unknown input type \"#{type}\""
 
   defp guard_passes?(%{guard: nil}, _ctx), do: true
-  defp guard_passes?(%{guard: guard}, ctx), do: Handlers.guards()[guard].(ctx)
+  defp guard_passes?(%{guard: guard}, ctx), do: runtime().registry.guards[guard].(ctx)
 
   defp check_guard(tr, event, ctx) do
     if guard_passes?(tr, ctx),
@@ -243,7 +298,7 @@ defmodule JourneyAtlas.Engine do
   defp run_invoke(%{invoke: nil} = tr, ctx), do: {:ok, tr.target, ctx}
 
   defp run_invoke(tr, ctx) do
-    case call_service(Handlers.services()[tr.invoke], ctx, runtime().config.invoke_timeout_ms) do
+    case call_service(runtime().registry.services[tr.invoke], ctx, runtime().invoke_timeout_ms) do
       {:ok, result} when is_map(result) ->
         {:ok, tr.target, Util.deep_merge(ctx, result)}
 
@@ -257,14 +312,62 @@ defmodule JourneyAtlas.Engine do
     end
   end
 
-  # Runs a side effect in its own process, which is killed if it has not answered within ms.
+  # Runs a side effect or a provider in its own process, which is killed if it has not answered
+  # within ms. One that raises has failed too.
   defp call_service(service, ctx, ms) do
-    task = Task.async(fn -> service.(ctx) end)
+    task =
+      Task.async(fn ->
+        try do
+          service.(ctx)
+        rescue
+          e -> {:error, Exception.message(e)}
+        end
+      end)
 
     case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
-      {:ok, result} -> result
-      nil -> {:error, "did not answer within #{ms} ms"}
+      {:ok, {:ok, _} = result} ->
+        result
+
+      {:ok, {:error, reason}} ->
+        {:error, if(is_binary(reason), do: reason, else: inspect(reason))}
+
+      {:ok, other} ->
+        {:error, "returned #{inspect(other)}, not {:ok, map} or {:error, reason}"}
+
+      nil ->
+        {:error, "did not answer within #{ms} ms"}
     end
+  end
+
+  # Runs the providers of the state the instance comes to rest in, in order, each on the context
+  # the previous ones left. If one fails, the instance goes to the state's onLoadError instead,
+  # with none of what the providers returned; without one, the transition fails.
+  defp arrive(journey, name, context) do
+    state = journey.states[name]
+    rt = runtime()
+
+    Enum.reduce_while(state.load, {:ok, name, context}, fn provider, {:ok, _, loaded} ->
+      case call_service(rt.registry.providers[provider], loaded, rt.invoke_timeout_ms) do
+        {:ok, result} when is_map(result) ->
+          {:cont, {:ok, name, Util.deep_merge(loaded, result)}}
+
+        {:ok, _} ->
+          {:cont, {:ok, name, loaded}}
+
+        {:error, reason} ->
+          if state.on_load_error,
+            do: {:halt, {:ok, state.on_load_error, context}},
+            else:
+              {:halt,
+               {:error,
+                Problem.new(
+                  502,
+                  "invoke-failed",
+                  "Data provider failed",
+                  "#{provider}: #{reason}"
+                )}}
+      end
+    end)
   end
 
   defp finished(instance),
@@ -280,11 +383,19 @@ defmodule JourneyAtlas.Engine do
       journey = definition_for(instance)
       timer = Enum.find(journey.timers, &(&1.event == instance.timer_event))
 
-      target = decide(journey, timer.target, instance.context)
+      # A timer whose providers fail stays due, and is tried again at the next sweep.
+      with {:ok, target, context} <-
+             arrive(journey, decide(journey, timer.target, instance.context), instance.context),
+           {:ok, updated} <- commit(journey, instance, timer.event, target, context, "system") do
+        {:ok, updated}
+      else
+        {:error, %Problem{} = p} ->
+          require Logger
+          Logger.error("the timer of instance #{instance.id} did not fire: #{p.detail}")
+          :noop
 
-      case commit(journey, instance, timer.event, target, instance.context, "system") do
-        {:ok, updated} -> {:ok, updated}
-        _ -> :noop
+        _ ->
+          :noop
       end
     end
   end
@@ -347,7 +458,7 @@ defmodule JourneyAtlas.Engine do
     rt = runtime()
     journey = definition_for(instance)
     state = journey.states[instance.state]
-    base = "/journeys/#{journey.id}/instances/#{instance.id}"
+    base = "#{rt.base_path}/journeys/#{journey.id}/instances/#{instance.id}"
 
     actions =
       if state.final do
@@ -362,7 +473,12 @@ defmodule JourneyAtlas.Engine do
             do: {event, %{"method" => "POST", "href" => "#{base}/events/#{URI.encode(event, &URI.char_unreserved?/1)}"}}
       end
 
-    opts = %{locale: locale, channel: channel, context: instance.context, default_locale: rt.config.default_locale}
+    opts = %{
+      locale: locale,
+      channel: channel,
+      context: instance.context,
+      default_locale: rt.default_locale
+    }
 
     %{
       "journey" => journey.id,
@@ -374,7 +490,7 @@ defmodule JourneyAtlas.Engine do
       "actions" => actions,
       "links" => %{
         "self" => %{"href" => base},
-        "journey" => %{"href" => "/journeys/#{journey.id}"},
+        "journey" => %{"href" => "#{rt.base_path}/journeys/#{journey.id}"},
         "history" => %{"href" => "#{base}/history"}
       }
     }
@@ -399,7 +515,7 @@ defmodule JourneyAtlas.Engine do
       "at" => entry.at
     }
 
-    JourneyAtlas.Analytics.write(JSON.encode!(event) <> "\n")
+    JourneyAtlas.Analytics.write(event)
   end
 
   defp now, do: System.system_time(:millisecond)

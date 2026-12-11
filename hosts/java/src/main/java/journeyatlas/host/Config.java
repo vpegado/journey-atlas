@@ -1,4 +1,4 @@
-package journeyatlas.engine;
+package journeyatlas.host;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -8,7 +8,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
-/** Reads the environment variables shared by all engines; see engines/README.md. */
+/** Reads the environment variables shared by every engine in this repository; see engines/README.md. */
 record Config(
         int port,
         List<Path> journeyDirs,
@@ -23,7 +23,7 @@ record Config(
 
     static Config load(Map<String, String> env) {
         Path root = findRoot();
-        String analytics = env.getOrDefault("ANALYTICS_LOG", "engines/java/data/analytics.ndjson");
+        String analytics = env.getOrDefault("ANALYTICS_LOG", "hosts/java/data/analytics.ndjson");
         return new Config(
                 Integer.parseInt(env.getOrDefault("PORT", "4003")),
                 list(root, env.getOrDefault("JOURNEY_DIRS", "journeys")),

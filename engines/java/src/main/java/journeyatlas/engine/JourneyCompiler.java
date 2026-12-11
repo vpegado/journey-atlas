@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Compiles journey files into the form the interpreter runs, applying every validation rule. */
+/** Compiles journey definitions into the form the interpreter runs, applying every validation rule. */
 final class JourneyCompiler {
     record Result(Journey journey, List<String> errors) {}
 
@@ -17,10 +17,12 @@ final class JourneyCompiler {
 
     private final Schemas schemas;
     private final Copy copy;
+    private final Registry registry;
 
-    JourneyCompiler(Schemas schemas, Copy copy) {
+    JourneyCompiler(Schemas schemas, Copy copy, Registry registry) {
         this.schemas = schemas;
         this.copy = copy;
+        this.registry = registry;
     }
 
     Result compile(Object rawValue) {
@@ -89,8 +91,8 @@ final class JourneyCompiler {
                     if (!always.isEmpty() && always.get(always.size() - 1).guard() != null) {
                         err.add(at + ".always: the last entry needs no guard, so the decision always moves on");
                     }
-                    if (fin || !on.isEmpty() || s.containsKey("view")) {
-                        err.add(at + ": a decision state has only \"always\", no \"on\", view or final type");
+                    if (fin || !on.isEmpty() || s.containsKey("view") || s.containsKey("load")) {
+                        err.add(at + ": a decision state has only \"always\", no \"on\", view, load or final type");
                     }
                     if (name.equals(initial)) err.add(at + ": the initial state cannot be a decision state");
                 }
@@ -108,8 +110,27 @@ final class JourneyCompiler {
                 }
                 usedKeys.addAll(found.copyKeys);
             }
+            // Context data providers, run whenever an instance comes to rest here.
+            List<String> load = List.of();
+            if (s.containsKey("load")) {
+                Object names = s.get("load") instanceof String one ? List.of(one) : s.get("load");
+                if (!(names instanceof List<?> list) || list.isEmpty() || !list.stream().allMatch(n -> n instanceof String)) {
+                    err.add(at + ".load: must be a provider name or a list of them");
+                } else {
+                    load = list.stream().map(String.class::cast).toList();
+                    for (String p : load) {
+                        if (!registry.providers().containsKey(p)) err.add(at + ".load: provider \"" + p + "\" has no implementation in this engine");
+                    }
+                }
+            }
+            String onLoadError = s.get("onLoadError") instanceof String o ? o : null;
+            if (s.containsKey("onLoadError")) {
+                if (onLoadError == null || !stateNames.contains(onLoadError)) err.add(at + ".onLoadError: \"" + s.get("onLoadError") + "\" is not a state");
+                if (!s.containsKey("load")) err.add(at + ".onLoadError: only a state with \"load\" can have onLoadError");
+            }
             Map<String, Object> view = s.get("view") instanceof Map<?, ?> v ? Json.obj(v) : null;
-            states.put(name, new Journey.State(name, fin, fin ? (String) s.get("outcome") : null, view, on, always, found.inputs));
+            states.put(name, new Journey.State(name, fin, fin ? (String) s.get("outcome") : null, view, on, always, found.inputs,
+                    load, onLoadError));
         });
 
         // Reachability from the initial state; anyState targets are reachable once any non-final state is.
@@ -126,6 +147,7 @@ final class JourneyCompiler {
                 next.add(t.onError());
             });
             if (s.always() != null) s.always().forEach(t -> next.add(t.target()));
+            next.add(s.onLoadError());
             if (!s.fin()) {
                 anyEvents.values().forEach(t -> {
                     next.add(t.target());
@@ -146,11 +168,19 @@ final class JourneyCompiler {
             }
         }
 
+        // A failed load moves the instance once: its fallback loads nothing and decides nothing, so it rests there.
+        for (Journey.State s : states.values()) {
+            Journey.State fallback = s.onLoadError() == null ? null : states.get(s.onLoadError());
+            if (fallback == null) continue;
+            if (fallback.always() != null) err.add("machine.states." + s.name() + ".onLoadError: \"" + fallback.name() + "\" is a decision state");
+            if (!fallback.load().isEmpty()) err.add("machine.states." + s.name() + ".onLoadError: \"" + fallback.name() + "\" has a load of its own");
+        }
+
         Object tier = raw.get("tier");
         for (Schemas.Use use : usedKeys) {
             if (!copy.has(use.name())) {
                 err.add(use.at() + ": copy key \"" + use.name() + "\" is not in the catalog");
-            } else if (STRICT_TIERS.contains(tier) && raw.get("locales") instanceof List<?> locales) {
+            } else if (tier != null && STRICT_TIERS.contains(tier) && raw.get("locales") instanceof List<?> locales) {
                 for (Object locale : locales) {
                     if (!copy.hasLocale(use.name(), (String) locale)) {
                         err.add(use.at() + ": copy key \"" + use.name() + "\" has no \"" + locale + "\" text, required for " + tier + " journeys");
@@ -194,7 +224,7 @@ final class JourneyCompiler {
         return false;
     }
 
-    private static Journey.Transition transition(
+    private Journey.Transition transition(
             Object t, String at, Set<String> stateNames, Set<String> declaredGuards, Errors err) {
         Map<String, Object> tr;
         if (t instanceof String target) tr = Map.of("target", target);
@@ -211,9 +241,9 @@ final class JourneyCompiler {
         if (onError != null && !stateNames.contains(onError)) err.add(at + ": onError \"" + onError + "\" is not a state");
         if (guard != null) {
             if (!declaredGuards.contains(guard)) err.add(at + ": guard \"" + guard + "\" is not declared in machine.guards");
-            if (!Handlers.GUARDS.containsKey(guard)) err.add(at + ": guard \"" + guard + "\" has no implementation in this engine");
+            if (!registry.guards().containsKey(guard)) err.add(at + ": guard \"" + guard + "\" has no implementation in this engine");
         }
-        if (invoke != null && !Handlers.SERVICES.containsKey(invoke)) {
+        if (invoke != null && !registry.services().containsKey(invoke)) {
             err.add(at + ": invoke \"" + invoke + "\" has no implementation in this engine");
         }
         return new Journey.Transition(target, guard, invoke, onError);

@@ -1,0 +1,117 @@
+defmodule JourneyAtlas do
+  @moduledoc """
+  The journey engine as a library. A host gives it its journeys, its design system's component
+  schemas and copy, and its own guards, side effects and context data providers; adds it to its
+  supervision tree; and mounts `JourneyAtlas.Plug` in its router. See the README.
+
+      children = [
+        {JourneyAtlas,
+         journeys: JourneyAtlas.Files.read_journey_dirs(["priv/journeys"]),
+         components: JourneyAtlas.Files.read_json_dir("priv/design-system/schemas"),
+         copy: JourneyAtlas.Files.read_copy_files(["priv/copy.json"]),
+         guards: MyApp.Journeys.guards(),
+         services: MyApp.Journeys.services(),
+         providers: MyApp.Journeys.providers(),
+         database_url: System.fetch_env!("DATABASE_URL"),
+         base_path: "/journeys-api"},
+        {Bandit, plug: MyApp.Router}
+      ]
+
+  One engine runs per node: its processes and tables have fixed names.
+  """
+  use Supervisor
+  alias JourneyAtlas.{Engine, Store}
+
+  @definitions [:journeys, :components, :copy, :guards, :services, :providers]
+
+  @doc """
+  Validates and compiles journeys against the host's definitions, without a database: use it in
+  CI. Takes the definitions `start_link/1` takes, and `:default_locale`. Returns
+  {:ok, journeys_by_id} or {:error, errors}.
+  """
+  def compile(opts) do
+    {defs, opts} = Keyword.split(opts, @definitions)
+
+    case Engine.build(defs, opts) do
+      {:ok, runtime} -> {:ok, runtime.journeys}
+      {:error, errors} -> {:error, errors}
+    end
+  end
+
+  @doc """
+  Validates the journeys, prepares the database and starts the engine. A journey that does not
+  validate stops it from starting, with {:error, {:invalid_journeys, errors}}.
+
+  Definitions:
+
+    * `:journeys` - journey definitions as decoded JSON, or as `{source, definition}`, where
+      source prefixes the definition's validation errors
+    * `:components` - the host design system's component schemas, as decoded JSON
+    * `:copy` - copy catalogs, merged in order
+    * `:guards` - `fn context -> boolean end`, by name
+    * `:services` - side effects, by the names transitions use in `invoke`:
+      `fn context -> {:ok, map_to_merge} | {:error, reason} end`
+    * `:providers` - context data providers, by the names states use in `load`, with the same
+      contract as side effects
+
+  Options:
+
+    * `:database_url` - required: Postgres, where instances live
+    * `:base_path` - the path the journey API is served under. Default ""
+    * `:default_locale` - default "en"
+    * `:analytics` - nil, `:stdout`, `{:file, path}` or a function that takes each event. Default nil
+    * `:coverage` - a function returning analytics events from test runs, for the health
+      dashboard. Default none
+    * `:invoke_timeout_ms` - how long a side effect or a provider may run. Default 10 000
+    * `:sweep_timers` - whether this node fires due timers. Default true
+    * `:timer_poll_ms` - default 1000
+    * `:install` - whether to create the tables and store every journey version. Default true
+  """
+  def start_link(opts) do
+    {defs, opts} = Keyword.split(opts, @definitions)
+
+    case Engine.build(defs, opts) do
+      {:ok, runtime} -> Supervisor.start_link(__MODULE__, {runtime, opts}, name: __MODULE__)
+      {:error, errors} -> {:error, {:invalid_journeys, errors}}
+    end
+  end
+
+  @impl true
+  def init({runtime, opts}) do
+    url = Keyword.fetch!(opts, :database_url)
+    :ok = Engine.install(runtime)
+
+    # The store starts and creates its tables first, so journeys are stored before anything runs.
+    children =
+      [
+        {Store, url},
+        Keyword.get(opts, :install, true) && {JourneyAtlas.Installer, runtime},
+        {JourneyAtlas.Analytics, Keyword.get(opts, :analytics)},
+        {Registry, keys: :unique, name: JourneyAtlas.InstanceRegistry},
+        {Registry, keys: :duplicate, name: JourneyAtlas.Changes, partitions: System.schedulers_online()},
+        {JourneyAtlas.Changes.Listener, url},
+        JourneyAtlas.Changes.Announcer,
+        {DynamicSupervisor, name: JourneyAtlas.InstanceSupervisor, strategy: :one_for_one},
+        Keyword.get(opts, :sweep_timers, true) &&
+          {JourneyAtlas.Timers, Keyword.get(opts, :timer_poll_ms, 1000)}
+      ]
+      |> Enum.filter(& &1)
+
+    Supervisor.init(children, strategy: :rest_for_one)
+  end
+end
+
+defmodule JourneyAtlas.Installer do
+  @moduledoc false
+  alias JourneyAtlas.{Engine, Store}
+
+  def child_spec(runtime),
+    do: %{id: __MODULE__, start: {__MODULE__, :run, [runtime]}, restart: :transient}
+
+  @doc "Creates the tables and stores every journey version, then has nothing left to do."
+  def run(runtime) do
+    :ok = Store.migrate()
+    :ok = Engine.save_definitions(runtime)
+    :ignore
+  end
+end

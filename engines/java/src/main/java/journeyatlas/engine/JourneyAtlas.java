@@ -1,0 +1,272 @@
+package journeyatlas.engine;
+
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The journey engine as a library. A host gives it its journeys, its design system's component
+ * schemas and copy, and its own guards, side effects and context data providers. Defined as a
+ * Spring bean, it is served by {@link JourneyAtlasAutoConfiguration} under its base path.
+ *
+ * <pre>{@code
+ * @Bean
+ * JourneyAtlas journeyAtlas() {
+ *     return JourneyAtlas.builder()
+ *             .journeys(JourneyFiles.readJourneyDirs(List.of(Path.of("journeys"))))
+ *             .components(JourneyFiles.readJsonDir(Path.of("design-system/schemas")))
+ *             .copy(JourneyFiles.readCopyFiles(List.of(Path.of("copy/catalog.json"))))
+ *             .guard("hasFunds", ctx -> ...)
+ *             .service("payments.send", ctx -> ...)
+ *             .provider("accounts.balance", ctx -> ...)
+ *             .databaseUrl(System.getenv("DATABASE_URL"))
+ *             .basePath("/journeys-api")
+ *             .build();
+ * }
+ * }</pre>
+ */
+public final class JourneyAtlas implements AutoCloseable {
+    private static final Logger log = LoggerFactory.getLogger(JourneyAtlas.class);
+
+    /** A journey definition with where it came from, such as its file, which prefixes its errors. */
+    public record Source(String source, Object definition) {}
+
+    private final Engine engine;
+    private final Store store;
+    private final Changes changes;
+    private final ScheduledExecutorService sweeper;
+
+    private JourneyAtlas(Engine engine, Store store, Changes changes, ScheduledExecutorService sweeper) {
+        this.engine = engine;
+        this.store = store;
+        this.changes = changes;
+        this.sweeper = sweeper;
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /** The ids of the journeys this engine serves, sorted. */
+    public List<String> journeyIds() {
+        return engine.journeys.keySet().stream().sorted().toList();
+    }
+
+    /** The path the journey API is served under, such as "/journeys-api"; "" for the root. */
+    public String basePath() {
+        return engine.options.basePath();
+    }
+
+    Engine engine() {
+        return engine;
+    }
+
+    Changes changes() {
+        return changes;
+    }
+
+    /** Stops the timer sweeper and change streams, and closes the database connections. */
+    @Override
+    public void close() throws SQLException {
+        if (sweeper != null) sweeper.shutdownNow();
+        changes.close();
+        store.close();
+    }
+
+    public static final class Builder {
+        private final List<Object> journeys = new ArrayList<>();
+        private final List<Object> components = new ArrayList<>();
+        private final List<Object> copy = new ArrayList<>();
+        private final Map<String, Guard> guards = new LinkedHashMap<>();
+        private final Map<String, Service> services = new LinkedHashMap<>();
+        private final Map<String, Provider> providers = new LinkedHashMap<>();
+        private String databaseUrl;
+        private String basePath = "";
+        private String defaultLocale = "en";
+        private Consumer<Map<String, Object>> analytics = event -> {};
+        private Supplier<? extends Iterable<?>> coverage = List::of;
+        private Duration invokeTimeout = Duration.ofSeconds(10);
+        private boolean sweepTimers = true;
+        private Duration timerPoll = Duration.ofSeconds(1);
+        private boolean install = true;
+
+        private Builder() {}
+
+        /** Journey definitions, as parsed JSON, or as {@link Source}. */
+        public Builder journeys(List<?> definitions) {
+            journeys.addAll(definitions);
+            return this;
+        }
+
+        /** The host design system's component schemas, as parsed JSON. Views are validated against these and nothing else. */
+        public Builder components(List<?> schemas) {
+            components.addAll(schemas);
+            return this;
+        }
+
+        /** Copy catalogs, as parsed JSON, merged in order: a later one's key replaces an earlier one's. */
+        public Builder copy(List<?> catalogs) {
+            copy.addAll(catalogs);
+            return this;
+        }
+
+        public Builder guard(String name, Guard guard) {
+            guards.put(name, guard);
+            return this;
+        }
+
+        public Builder guards(Map<String, ? extends Guard> all) {
+            guards.putAll(all);
+            return this;
+        }
+
+        /** A side effect, by the name transitions use in {@code invoke}. */
+        public Builder service(String name, Service service) {
+            services.put(name, service);
+            return this;
+        }
+
+        public Builder services(Map<String, ? extends Service> all) {
+            services.putAll(all);
+            return this;
+        }
+
+        /** A context data provider, by the name states use in {@code load}. */
+        public Builder provider(String name, Provider provider) {
+            providers.put(name, provider);
+            return this;
+        }
+
+        public Builder providers(Map<String, ? extends Provider> all) {
+            providers.putAll(all);
+            return this;
+        }
+
+        /** Required by {@link #build()}: Postgres, where instances live. The engine creates its tables. */
+        public Builder databaseUrl(String url) {
+            databaseUrl = url;
+            return this;
+        }
+
+        /** The path the API is served under, such as "/journeys-api". Default "". */
+        public Builder basePath(String path) {
+            basePath = path.replaceAll("/+$", "");
+            return this;
+        }
+
+        /** Used when no requested language is supported. Default "en". */
+        public Builder defaultLocale(String locale) {
+            defaultLocale = locale;
+            return this;
+        }
+
+        /** Receives one event per transition. Default: none kept. {@link JourneyFiles#ndjsonSink} writes them to a file. */
+        public Builder analytics(Consumer<Map<String, Object>> sink) {
+            analytics = sink;
+            return this;
+        }
+
+        /** Analytics events from test runs, for the health dashboard's coverage, read on each request to it. */
+        public Builder coverage(Supplier<? extends Iterable<?>> events) {
+            coverage = events;
+            return this;
+        }
+
+        /** How long a side effect or a provider may run. Default 10 seconds. */
+        public Builder invokeTimeout(Duration timeout) {
+            invokeTimeout = timeout;
+            return this;
+        }
+
+        /** Whether this process fires due timers. With several processes on one database, one is enough. Default true. */
+        public Builder sweepTimers(boolean sweep) {
+            sweepTimers = sweep;
+            return this;
+        }
+
+        /** How often due timers are looked for. Default 1 second. */
+        public Builder timerPoll(Duration interval) {
+            timerPoll = interval;
+            return this;
+        }
+
+        /** Whether to store every journey version before serving. Default true. */
+        public Builder install(boolean store) {
+            install = store;
+            return this;
+        }
+
+        /** Validates and compiles the journeys without a database: use it in CI. Returns every error; empty when valid. */
+        public List<String> validate() {
+            return compile().errors();
+        }
+
+        /** The ids of the journeys that compile, sorted. */
+        public List<String> journeyIds() {
+            return compile().journeys().keySet().stream().sorted().toList();
+        }
+
+        record Compiled(Map<String, Journey> journeys, Schemas schemas, Copy copy, Registry registry, List<String> errors) {}
+
+        Compiled compile() {
+            Schemas schemas = new Schemas(components);
+            Copy catalog = new Copy(copy, defaultLocale);
+            Registry registry = new Registry(Map.copyOf(guards), Map.copyOf(services), Map.copyOf(providers));
+            JourneyCompiler compiler = new JourneyCompiler(schemas, catalog, registry);
+            List<String> errors = new ArrayList<>(schemas.errors);
+            errors.addAll(catalog.errors);
+            Map<String, Journey> compiled = new LinkedHashMap<>();
+            for (int i = 0; i < journeys.size(); i++) {
+                Object entry = journeys.get(i);
+                String source = entry instanceof Source s ? s.source() : "journey #" + i;
+                JourneyCompiler.Result r = compiler.compile(entry instanceof Source s ? s.definition() : entry);
+                r.errors().forEach(e -> errors.add(source + ": " + e));
+                if (r.journey() != null) {
+                    if (compiled.containsKey(r.journey().id())) errors.add(source + ": journey " + r.journey().id() + " is defined twice");
+                    compiled.put(r.journey().id(), r.journey());
+                }
+            }
+            return new Compiled(compiled, schemas, catalog, registry, errors);
+        }
+
+        /** Validates the journeys, prepares the database and starts the timer sweeper. */
+        public JourneyAtlas build() throws SQLException {
+            Compiled c = compile();
+            if (!c.errors().isEmpty()) throw new JourneyValidationException(c.errors());
+            if (databaseUrl == null) throw new IllegalStateException("databaseUrl is required");
+            Store store = new Store(databaseUrl);
+            if (install) {
+                for (Journey j : c.journeys().values()) {
+                    if (store.saveDefinition(j.id(), j.version(), Json.write(j.raw()))) {
+                        log.warn("{} v{} changed without a version bump; running instances now use the new definition", j.id(), j.version());
+                    }
+                }
+            }
+            Engine engine = new Engine(c.journeys(), store, c.schemas(), c.copy(), c.registry(),
+                    new Engine.Options(invokeTimeout.toMillis(), basePath, defaultLocale, analytics, coverage));
+            Changes changes = new Changes(store);
+            ScheduledExecutorService sweeper = null;
+            if (sweepTimers) {
+                sweeper = Executors.newSingleThreadScheduledExecutor(r -> Thread.ofPlatform().daemon().name("timer-sweeper").unstarted(r));
+                sweeper.scheduleWithFixedDelay(() -> {
+                    try {
+                        engine.sweep();
+                    } catch (Exception e) {
+                        log.error("timer sweep failed", e);
+                    }
+                }, timerPoll.toMillis(), timerPoll.toMillis(), TimeUnit.MILLISECONDS);
+            }
+            return new JourneyAtlas(engine, store, changes, sweeper);
+        }
+    }
+}

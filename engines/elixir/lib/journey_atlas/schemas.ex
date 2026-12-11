@@ -1,17 +1,42 @@
 defmodule JourneyAtlas.Schemas do
   @moduledoc "Component schemas and validation of view trees against them."
 
-  def load(dir) do
-    dir
-    |> File.ls!()
-    |> Enum.filter(&String.ends_with?(&1, ".json"))
-    |> Enum.sort()
-    |> Map.new(fn file ->
-      schema = dir |> Path.join(file) |> File.read!() |> JSON.decode!()
-      major = schema["version"] |> String.split(".") |> hd() |> String.to_integer()
-      {schema["component"], Map.put(schema, "major", major)}
+  @doc """
+  Takes the host design system's component schemas, as their JSON files hold them. Returns
+  {schemas, errors}, where errors lists the schemas that could not be used.
+  """
+  def new(list) do
+    list
+    |> Enum.with_index()
+    |> Enum.reduce({%{}, []}, fn {raw, i}, {schemas, errors} ->
+      name = is_map(raw) && raw["component"]
+      at = if is_binary(name), do: "component schema \"#{name}\"", else: "component schema ##{i}"
+
+      cond do
+        not is_binary(name) or name == "" ->
+          {schemas, ["#{at}: needs a \"component\" name" | errors]}
+
+        major(raw["version"]) == nil ->
+          {schemas, ["#{at}: \"version\" must be a semantic version, such as \"1.2.0\"" | errors]}
+
+        Map.has_key?(schemas, name) ->
+          {schemas, ["#{at}: defined twice" | errors]}
+
+        true ->
+          {Map.put(schemas, name, Map.put(raw, "major", major(raw["version"]))), errors}
+      end
     end)
+    |> then(fn {schemas, errors} -> {schemas, Enum.reverse(errors)} end)
   end
+
+  defp major(version) when is_binary(version) do
+    case version |> String.split(".") |> hd() |> Integer.parse() do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+
+  defp major(_), do: nil
 
   def parse_ref(ref) do
     case String.split(ref, "@", parts: 2) do

@@ -7,16 +7,17 @@ import java.util.Map;
 import tools.jackson.databind.json.JsonMapper;
 
 /** JSON as plain maps and lists, plus dotted context paths and deep merge. */
-final class Json {
+public final class Json {
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     private Json() {}
 
-    static Object parse(String text) {
+    /** Parses JSON into maps, lists, strings, numbers, booleans and null. */
+    public static Object parse(String text) {
         return MAPPER.readValue(text, Object.class);
     }
 
-    static String write(Object value) {
+    public static String write(Object value) {
         return MAPPER.writeValueAsString(value);
     }
 
@@ -34,7 +35,8 @@ final class Json {
         return value instanceof Map ? obj(value) : Map.of();
     }
 
-    static Object getPath(Object obj, String path) {
+    /** The value at a dotted path such as {@code client.email}, or null. */
+    public static Object getPath(Object obj, String path) {
         Object cur = obj;
         for (String part : path.split("\\.", -1)) {
             if (!(cur instanceof Map<?, ?> m)) return null;

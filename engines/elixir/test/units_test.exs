@@ -1,6 +1,6 @@
 defmodule JourneyAtlas.UnitsTest do
   use ExUnit.Case, async: true
-  alias JourneyAtlas.{Config, Copy, Engine, Icu, Util}
+  alias JourneyAtlas.{Copy, Icu, Util}
 
   defp fmt(text, args) do
     {:ok, nodes} = Icu.parse(text)
@@ -30,13 +30,5 @@ defmodule JourneyAtlas.UnitsTest do
     assert Util.parse_duration("PT1.5S") == 1500
     assert Util.parse_duration("P1WT2H") == 7 * 86_400_000 + 7_200_000
     for bad <- ["P1M", "P1Y", "P", "PT", "30D", 7], do: assert(Util.parse_duration(bad) == nil)
-  end
-
-  test "the repository journeys compile" do
-    assert {:ok, runtime} = Engine.load(Config.load())
-    j = runtime.journeys["J-014"]
-    assert j.initial == "add-client"
-    assert j.timers == [%{event: "timeout", after: 30 * 86_400_000, target: "abandoned"}]
-    assert Enum.map(j.states["add-client"].inputs, & &1.bind) == ["client.name", "client.email"]
   end
 end

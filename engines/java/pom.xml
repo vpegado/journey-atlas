@@ -14,7 +14,14 @@
   <groupId>journeyatlas</groupId>
   <artifactId>journey-atlas-engine</artifactId>
   <version>0.1.0</version>
+  <packaging>jar</packaging>
   <name>Journey Atlas runtime engine (Java)</name>
+  <description>The journey runtime as a library for Spring Boot: runs journeys with the host's design system, side effects and data providers</description>
+  <licenses>
+    <license>
+      <name>MIT</name>
+    </license>
+  </licenses>
 
   <properties>
     <java.version>25</java.version>
@@ -45,11 +52,5 @@
 
   <build>
     <finalName>journey-atlas-engine</finalName>
-    <plugins>
-      <plugin>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-maven-plugin</artifactId>
-      </plugin>
-    </plugins>
   </build>
 </project>

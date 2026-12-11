@@ -1,5 +1,5 @@
-defmodule JourneyAtlas.Config do
-  @moduledoc "Reads the environment variables shared by all engines; see engines/README.md."
+defmodule JourneyAtlasHost.Config do
+  @moduledoc "Reads the environment variables shared by every engine in this repository; see engines/README.md."
 
   @root Path.expand("../../../..", __DIR__)
 
@@ -15,7 +15,7 @@ defmodule JourneyAtlas.Config do
       database_url:
         System.get_env("DATABASE_URL", "postgres://atlas@localhost/atlas_elixir?host=" <> URI.encode_www_form(from_root("engines/.postgres"))),
       analytics_log:
-        case System.get_env("ANALYTICS_LOG", "engines/elixir/data/analytics.ndjson") do
+        case System.get_env("ANALYTICS_LOG", "hosts/elixir/data/analytics.ndjson") do
           "-" -> "-"
           path -> from_root(path)
         end,

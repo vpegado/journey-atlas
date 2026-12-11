@@ -77,12 +77,14 @@ final class Store implements AutoCloseable {
     private final Properties props;
     private final Changes.Announcer announcer;
 
+    /** Where and how to connect, from a postgres:// URL. */
+    private record Target(String jdbc, Properties props) {}
+
     /**
-     * Opens the pool for a postgres:// URL and creates the tables. As in libpq, a {@code host} query
-     * parameter that starts with {@code /} names the folder of a Unix socket file, which then
-     * replaces the URL's host.
+     * As in libpq, a {@code host} query parameter that starts with {@code /} names the folder of a
+     * Unix socket file, which then replaces the URL's host.
      */
-    Store(String url) throws SQLException {
+    private static Target target(String url) {
         URI uri = URI.create(url);
         int port = uri.getPort() < 0 ? 5432 : uri.getPort();
         Properties props = new Properties();
@@ -98,7 +100,6 @@ final class Store implements AutoCloseable {
                 host = value;
             }
         }
-        jdbc = "jdbc:postgresql://" + host + ":" + port + uri.getRawPath();
         if (uri.getRawUserInfo() != null) {
             String[] user = uri.getRawUserInfo().split(":", 2);
             props.setProperty("user", URLDecoder.decode(user[0], StandardCharsets.UTF_8));
@@ -106,7 +107,20 @@ final class Store implements AutoCloseable {
         }
         // Server-side prepared statements from the first use, not the fifth.
         props.setProperty("prepareThreshold", "1");
-        this.props = props;
+        return new Target("jdbc:postgresql://" + host + ":" + port + uri.getRawPath(), props);
+    }
+
+    /** One connection to the database at a postgres:// URL, outside any pool. */
+    static Connection connect(String url) throws SQLException {
+        Target t = target(url);
+        return DriverManager.getConnection(t.jdbc(), t.props());
+    }
+
+    /** Opens the pool for a postgres:// URL and creates the tables. */
+    Store(String url) throws SQLException {
+        Target t = target(url);
+        jdbc = t.jdbc();
+        props = t.props();
         int n = Runtime.getRuntime().availableProcessors();
         pool = new ArrayBlockingQueue<>(n);
         for (int i = 0; i < n; i++) {

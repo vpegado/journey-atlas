@@ -1,5 +1,3 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Input, Json } from './types.ts';
 import { isPlainObject } from './util.ts';
 
@@ -34,12 +32,29 @@ export function parseComponentRef(ref: string): { name: string; major: number | 
 
 export class Schemas {
   readonly byName = new Map<string, ComponentSchema>();
+  /** Component schemas that could not be used, such as one without a name or version. */
+  readonly errors: string[] = [];
 
-  constructor(dir: string) {
-    for (const file of readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) {
-      const schema = JSON.parse(readFileSync(join(dir, file), 'utf8')) as ComponentSchema;
-      schema.major = Number(schema.version.split('.')[0]);
-      this.byName.set(schema.component, schema);
+  /** `schemas` are component schemas as their JSON files hold them, from the host's design system. */
+  constructor(schemas: Iterable<Json>) {
+    let i = 0;
+    for (const raw of schemas) {
+      const at = `component schema ${isPlainObject(raw) && typeof raw.component === 'string' ? `"${raw.component}"` : `#${i}`}`;
+      i++;
+      if (!isPlainObject(raw) || typeof raw.component !== 'string' || raw.component === '') {
+        this.errors.push(`${at}: needs a "component" name`);
+        continue;
+      }
+      const major = typeof raw.version === 'string' ? Number(raw.version.split('.')[0]) : NaN;
+      if (!Number.isInteger(major)) {
+        this.errors.push(`${at}: "version" must be a semantic version, such as "1.2.0"`);
+        continue;
+      }
+      if (this.byName.has(raw.component)) {
+        this.errors.push(`${at}: defined twice`);
+        continue;
+      }
+      this.byName.set(raw.component, { ...(structuredClone(raw) as unknown as ComponentSchema), major });
     }
   }
 

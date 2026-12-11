@@ -1,6 +1,5 @@
 // The health dashboard: rates each journey against its health thresholds. See "Health dashboard"
 // in engines/README.md, which every engine follows to the number.
-import { existsSync, readFileSync } from 'node:fs';
 import type { Journey, Json } from './types.ts';
 import { isPlainObject } from './util.ts';
 
@@ -87,7 +86,12 @@ export function transitions(journey: Journey): Edge[] {
   const edges = new Map<string, Edge>();
   const add = (from: string | null, event: string, target: string | null) => {
     if (target === null) return;
-    for (const to of restsIn(target)) edges.set(edgeKey({ from, event, to }), { from, event, to });
+    for (const rest of restsIn(target)) {
+      // A state whose providers fail sends the instance on to its onLoadError state instead.
+      for (const to of [rest, journey.states[rest]?.onLoadError ?? null]) {
+        if (to !== null) edges.set(edgeKey({ from, event, to }), { from, event, to });
+      }
+    }
   };
   add(null, 'start', journey.initial);
   for (const s of Object.values(journey.states)) {
@@ -106,22 +110,22 @@ export function transitions(journey: Journey): Edge[] {
   return [...edges.values()].sort(compareEdges);
 }
 
-/** Valid analytics events from the coverage files: journey, version and transition. */
-export function readCoverage(files: string[]): { journey: string; version: number; key: string }[] {
-  const out: { journey: string; version: number; key: string }[] = [];
-  for (const file of files) {
-    if (!existsSync(file)) continue;
-    for (const line of readFileSync(file, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        const e = JSON.parse(line) as Record<string, Json>;
-        if (typeof e.journey !== 'string' || typeof e.journeyVersion !== 'number' || typeof e.event !== 'string' || typeof e.to !== 'string') continue;
-        if (e.from !== null && typeof e.from !== 'string') continue;
-        out.push({ journey: e.journey, version: e.journeyVersion, key: edgeKey({ from: e.from, event: e.event, to: e.to }) });
-      } catch {
-        // Not an event: skipped.
-      }
-    }
+/** A transition a test run made: journey, version and its edge. */
+export interface CoverageEdge {
+  journey: string;
+  version: number;
+  key: string;
+}
+
+/** The transitions in analytics events from test runs. Anything that is not an analytics event is skipped. */
+export function coverageOf(events: Iterable<unknown>): CoverageEdge[] {
+  const out: CoverageEdge[] = [];
+  for (const e of events) {
+    if (!isPlainObject(e as Json)) continue;
+    const { journey, journeyVersion, event, from, to } = e as Record<string, Json>;
+    if (typeof journey !== 'string' || typeof journeyVersion !== 'number' || typeof event !== 'string' || typeof to !== 'string') continue;
+    if (from !== null && typeof from !== 'string') continue;
+    out.push({ journey, version: journeyVersion, key: edgeKey({ from, event, to }) });
   }
   return out;
 }
@@ -152,7 +156,7 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
-export function healthReport(journeys: Journey[], rows: InstanceRow[], coverage: ReturnType<typeof readCoverage>, opts: Options) {
+export function healthReport(journeys: Journey[], rows: InstanceRow[], coverage: CoverageEdge[], opts: Options) {
   const until = opts.now;
   const since = until - opts.days * 86_400_000;
   const inPeriod = rows.filter((r) => {

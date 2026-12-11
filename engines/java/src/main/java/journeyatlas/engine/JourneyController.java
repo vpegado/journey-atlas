@@ -21,7 +21,8 @@ import tools.jackson.core.JacksonException;
 
 /**
  * The journey API. Responses are written directly, so the media type, problems and headers are
- * exactly those of the contract rather than Spring's own content negotiation.
+ * exactly those of the contract rather than Spring's own content negotiation. Registered by
+ * {@link JourneyAtlasAutoConfiguration}, under the engine's base path.
  */
 @RestController
 class JourneyController {
@@ -43,10 +44,12 @@ class JourneyController {
 
     private final Engine engine;
     private final Changes changes;
+    private final String base;
 
-    JourneyController(Engine engine, Changes changes) {
-        this.engine = engine;
-        this.changes = changes;
+    JourneyController(JourneyAtlas atlas) {
+        this.engine = atlas.engine();
+        this.changes = atlas.changes();
+        this.base = atlas.basePath();
     }
 
     @GetMapping("/journeys")
@@ -55,7 +58,7 @@ class JourneyController {
         List<Object> list = engine.journeys.values().stream()
                 .sorted((a, b) -> a.id().compareTo(b.id()))
                 .map(j -> (Object) Map.of("id", j.id(), "name", j.name(), "version", j.version(),
-                        "links", Map.of("self", Map.of("href", "/journeys/" + j.id()))))
+                        "links", Map.of("self", Map.of("href", base + "/journeys/" + j.id()))))
                 .toList();
         sendJson(res, 200, Map.of("journeys", list));
     }
@@ -72,7 +75,7 @@ class JourneyController {
             throw new Problem(400, "bad-request", "Bad request", "days must be above 0, and min a whole number of at least 1");
         }
         Map<String, Object> report = Health.report(List.copyOf(engine.journeys.values()), engine.store.healthRows(),
-                Health.readCoverage(engine.config.coverageFiles()), System.currentTimeMillis(), days, min);
+                Health.coverageOf(engine.options.coverage().get()), System.currentTimeMillis(), days, min);
         String accept = req.getHeader("Accept") == null ? "" : req.getHeader("Accept").toLowerCase();
         boolean json = accept.contains("application/json") && !accept.contains("text/html");
         res.setHeader("Cache-Control", "no-store");
@@ -94,8 +97,8 @@ class JourneyController {
         body.put("initial", j.initial());
         body.put("states", List.copyOf(j.states().keySet()));
         body.put("links", Map.of(
-                "self", Map.of("href", "/journeys/" + j.id()),
-                "instances", Map.of("href", "/journeys/" + j.id() + "/instances", "method", "POST")));
+                "self", Map.of("href", base + "/journeys/" + j.id()),
+                "instances", Map.of("href", base + "/journeys/" + j.id() + "/instances", "method", "POST")));
         sendJson(res, 200, body);
     }
 
@@ -104,7 +107,7 @@ class JourneyController {
         checkAccept(req);
         engine.journey(id);
         Instance instance = engine.start(id, readJson(req), channel(req));
-        res.setHeader("Location", "/journeys/" + id + "/instances/" + instance.id());
+        res.setHeader("Location", base + "/journeys/" + id + "/instances/" + instance.id());
         sendInstance(req, res, 201, instance);
     }
 
@@ -148,14 +151,30 @@ class JourneyController {
         }
     }
 
-    @RequestMapping("/**")
+    /**
+     * Paths of the API that no endpoint above takes, or not with this method. Two mappings, because
+     * Spring ranks a mapping with more matching patterns above one with fewer, and "/journeys/**"
+     * matches "/journeys" too.
+     */
+    @RequestMapping({"/journeys", "/health"})
     void fallback(HttpServletRequest req) {
+        notFound(req, base);
+    }
+
+    @RequestMapping("/journeys/**")
+    void fallbackBelow(HttpServletRequest req) {
+        notFound(req, base);
+    }
+
+    /** Answers 405 for a path of the API with another method, and 404 for any other path. */
+    static void notFound(HttpServletRequest req, String base) {
         checkAccept(req);
-        String path = req.getRequestURI();
+        String uri = req.getRequestURI().substring(req.getContextPath().length());
+        String path = uri.startsWith(base) ? uri.substring(base.length()) : uri;
         if (KNOWN.stream().anyMatch(p -> p.matcher(path).matches())) {
             throw new Problem(405, "method-not-allowed", "Method not allowed", req.getMethod() + " is not allowed here");
         }
-        throw new Problem(404, "not-found", "Not found", "No resource at " + path);
+        throw new Problem(404, "not-found", "Not found", "No resource at " + req.getRequestURI());
     }
 
     @ExceptionHandler(Problem.class)
@@ -216,7 +235,7 @@ class JourneyController {
 
     private void sendInstance(HttpServletRequest req, HttpServletResponse res, int status, Instance instance) throws IOException {
         Journey journey = engine.definitionFor(instance);
-        String locale = Copy.negotiate(req.getHeader("Accept-Language"), journey.locales(), engine.config.defaultLocale());
+        String locale = Copy.negotiate(req.getHeader("Accept-Language"), journey.locales(), engine.options.defaultLocale());
         res.setHeader("ETag", Engine.etag(instance));
         res.setHeader("Content-Language", locale);
         res.setHeader("Vary", "Accept-Language");
@@ -227,7 +246,7 @@ class JourneyController {
         write(res, status, MEDIA_TYPE, Json.write(body));
     }
 
-    private static void sendProblem(HttpServletResponse res, Problem p) throws IOException {
+    static void sendProblem(HttpServletResponse res, Problem p) throws IOException {
         write(res, p.status, "application/problem+json", Json.write(p.toMap()));
     }
 

@@ -1,0 +1,67 @@
+package journeyatlas.host;
+
+import java.util.List;
+import java.util.Map;
+import journeyatlas.engine.JourneyAtlas;
+import journeyatlas.engine.JourneyFiles;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
+
+/**
+ * This repository's Java host: the engine library with the journeys, design system, copy and
+ * handlers in this repository. Validates every journey before Spring starts, so invalid journeys
+ * stop it and {@code --validate} works without a server.
+ */
+@SpringBootApplication
+public class Application {
+    private static final Config CONFIG = Config.load(System.getenv());
+
+    /** Everything the engine checks journeys against, from this repository's files. */
+    static JourneyAtlas.Builder definitions(Config config) {
+        return JourneyAtlas.builder()
+                .journeys(JourneyFiles.readJourneyDirs(config.journeyDirs()))
+                .components(JourneyFiles.readJsonDir(config.schemaDir()))
+                .copy(JourneyFiles.readCopyFiles(config.copyFiles()))
+                .guards(Handlers.GUARDS)
+                .services(Handlers.SERVICES)
+                .providers(Handlers.PROVIDERS)
+                .defaultLocale(config.defaultLocale());
+    }
+
+    @Bean
+    JourneyAtlas journeyAtlas() throws Exception {
+        return definitions(CONFIG)
+                .databaseUrl(CONFIG.databaseUrl())
+                .analytics(JourneyFiles.ndjsonSink(CONFIG.analyticsLog()))
+                .coverage(() -> JourneyFiles.readNdjson(CONFIG.coverageFiles()))
+                .invokeTimeout(java.time.Duration.ofMillis(CONFIG.invokeTimeoutMs()))
+                .timerPoll(java.time.Duration.ofMillis(CONFIG.timerPollMs()))
+                .build();
+    }
+
+    public static void main(String[] args) {
+        JourneyAtlas.Builder defs = definitions(CONFIG);
+        List<String> errors = defs.validate();
+        if (!errors.isEmpty()) {
+            System.err.println("Journey validation failed:\n  " + String.join("\n  ", errors));
+            System.exit(1);
+        }
+        if (List.of(args).contains("--validate")) {
+            List<String> ids = defs.journeyIds();
+            System.out.println(ids.size() + " journeys valid: " + String.join(", ", ids));
+            return;
+        }
+
+        SpringApplication app = new SpringApplication(Application.class);
+        app.setDefaultProperties(Map.of(
+                "server.port", CONFIG.port(),
+                "spring.main.banner-mode", "off",
+                "logging.level.root", "WARN",
+                // This application serves only the engine, so the engine answers every path.
+                "journey-atlas.pass-through", "false"));
+        var context = app.run(args);
+        System.out.println("journey-atlas java engine on :" + CONFIG.port() + " with "
+                + String.join(", ", context.getBean(JourneyAtlas.class).journeyIds()));
+    }
+}

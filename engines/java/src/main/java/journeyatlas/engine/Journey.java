@@ -32,5 +32,9 @@ record Journey(
             Map<String, Transition> on,
             /** A decision state's transitions, tried in order; null for every other state. */
             List<Transition> always,
-            List<Schemas.Input> inputs) {}
+            List<Schemas.Input> inputs,
+            /** Context data providers that run, in order, whenever an instance comes to rest here. */
+            List<String> load,
+            /** Where the instance goes instead when a provider in load fails; null to fail the transition. */
+            String onLoadError) {}
 }

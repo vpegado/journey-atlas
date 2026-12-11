@@ -4,7 +4,7 @@ import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
 import type { Schemas } from './schemas.ts';
 import type { Save, StoredEntry, Store } from './store.ts';
-import type { AnalyticsEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, ViewNode } from './types.ts';
+import type { AnalyticsEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, Service, ViewNode } from './types.ts';
 import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
 
 export class Problem extends Error {
@@ -71,8 +71,12 @@ export interface EngineDeps {
   registry: Registry;
   analytics: (event: AnalyticsEvent) => void;
   clock?: () => number;
-  /** How long a side effect may run before it counts as failed. */
+  /** How long a side effect or a provider may run before it counts as failed. */
   invokeTimeoutMs?: number;
+  /** The path the journey API is served under, such as "/atlas"; links in representations start with it. */
+  basePath?: string;
+  /** Where errors the engine handles on its own, such as a timer that could not fire, are reported. */
+  onError?: (error: unknown, what: string) => void;
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -105,10 +109,23 @@ export class Engine {
   private readonly analytics: (event: AnalyticsEvent) => void;
   private readonly clock: () => number;
   private readonly invokeTimeoutMs: number;
+  readonly basePath: string;
+  private readonly onError: (error: unknown, what: string) => void;
   private readonly pinned = new Map<string, Journey>(); // "id@version" -> journey, for instances on older versions
   private readonly locks = new Map<string, Promise<unknown>>(); // instance id -> tail of its queue
 
-  constructor({ journeys, store, schemas, copy, registry, analytics, clock = () => Date.now(), invokeTimeoutMs = 10_000 }: EngineDeps) {
+  constructor({
+    journeys,
+    store,
+    schemas,
+    copy,
+    registry,
+    analytics,
+    clock = () => Date.now(),
+    invokeTimeoutMs = 10_000,
+    basePath = '',
+    onError = (error, what) => console.error(`journey-atlas: ${what}`, error),
+  }: EngineDeps) {
     this.journeys = journeys;
     this.store = store;
     this.schemas = schemas;
@@ -117,6 +134,13 @@ export class Engine {
     this.analytics = analytics;
     this.clock = clock;
     this.invokeTimeoutMs = invokeTimeoutMs;
+    this.basePath = basePath.replace(/\/+$/, '');
+    this.onError = onError;
+  }
+
+  /** Reports an error the engine handles itself, to the host's onError. */
+  reportError(error: unknown, what: string): void {
+    this.onError(error, what);
   }
 
   journey(id: string): Journey {
@@ -179,19 +203,20 @@ export class Engine {
     if (undeclared.length) {
       throw new Problem(422, 'invalid-context', 'Invalid initial context', `Not declared in the journey's context: ${undeclared.join(', ')}`);
     }
+    const arrived = await this.arrive(journey, journey.initial, context);
     const now = this.clock();
     const at = new Date(now).toISOString();
-    const initial = journey.states[journey.initial]!;
+    const initial = journey.states[arrived.state]!;
     const instance: Instance = {
       id: randomBytes(8).toString('hex'),
       journey: journey.id,
       version: journey.version,
-      state: journey.initial,
-      context,
+      state: arrived.state,
+      context: arrived.context,
       etag: 1,
       final: initial.final,
       outcome: initial.outcome,
-      ...this.timerFor(journey, journey.initial, now),
+      ...this.timerFor(journey, arrived.state, now),
     };
     const entry: HistoryEntry = { event: 'start', from: null, to: instance.state, channel, at };
     await this.store.insert(instance, entry);
@@ -270,7 +295,7 @@ export class Engine {
     let firedEvent = event;
     if (tr.invoke) {
       try {
-        const result = await this.invoke(tr.invoke, structuredClone(candidate));
+        const result = await this.call(this.registry.services[tr.invoke]!, structuredClone(candidate));
         if (result !== undefined) context = deepMerge(candidate, result) as JsonObject;
       } catch (e) {
         if (!tr.onError) throw new Problem(502, 'invoke-failed', 'Side effect failed', `${tr.invoke}: ${(e as Error).message}`);
@@ -278,19 +303,38 @@ export class Engine {
       }
     }
     const [next] = transition(journey.machine, snapshot, { type: firedEvent });
-    return this.commit(journey, instance, event, this.decide(journey, next.value as string, context), context, opts.channel, save);
+    const arrived = await this.arrive(journey, this.decide(journey, next.value as string, context), context);
+    return this.commit(journey, instance, event, arrived.state, arrived.context, opts.channel, save);
   }
 
-  // Runs a side effect, which fails if it has not answered within invokeTimeoutMs. Its signal
-  // aborts then, so a service that passes it on stops waiting too.
-  private invoke(name: string, context: JsonObject): Promise<JsonObject | undefined> {
+  // Runs a side effect or a provider, which fails if it has not answered within invokeTimeoutMs.
+  // Its signal aborts then, so a function that passes it on stops waiting too.
+  private call(fn: Service, context: JsonObject): Promise<JsonObject | undefined> {
     const ms = this.invokeTimeoutMs;
     const signal = AbortSignal.timeout(ms);
     const timedOut = new Promise<never>((_, reject) =>
       signal.addEventListener('abort', () => reject(new Error(`did not answer within ${ms} ms`)), { once: true }),
     );
-    timedOut.catch(() => {}); // the service may answer first, leaving this rejection unobserved
-    return Promise.race([this.registry.services[name]!(context, signal), timedOut]);
+    timedOut.catch(() => {}); // the function may answer first, leaving this rejection unobserved
+    return Promise.race([fn(context, signal), timedOut]);
+  }
+
+  // Runs the providers of the state the instance comes to rest in, in order, each on the context
+  // the previous ones left. If one fails, the instance goes to the state's onLoadError instead,
+  // with none of what the providers returned; without one, the transition fails.
+  private async arrive(journey: Journey, name: string, context: JsonObject): Promise<{ state: string; context: JsonObject }> {
+    const state = journey.states[name]!;
+    let loaded = context;
+    for (const provider of state.load) {
+      try {
+        const result = await this.call(this.registry.providers[provider]!, structuredClone(loaded));
+        if (result !== undefined) loaded = deepMerge(loaded, result) as JsonObject;
+      } catch (e) {
+        if (state.onLoadError) return { state: state.onLoadError, context };
+        throw new Problem(502, 'invoke-failed', 'Data provider failed', `${provider}: ${(e as Error).message}`);
+      }
+    }
+    return { state: name, context: loaded };
   }
 
   // From a decision state, follows "always" to the state the instance rests in. Validation rules out loops.
@@ -333,6 +377,7 @@ export class Engine {
   async sweep(): Promise<void> {
     const now = this.clock();
     for (const id of await this.store.dueTimers(now)) {
+      // A timer whose providers fail stays due, and is tried again at the next sweep.
       const saved = await this.withLock(id, () =>
         this.store.locked(id, async (instance, save) => {
           // Checked again under the lock: an event may have moved the instance since.
@@ -342,8 +387,12 @@ export class Engine {
           if (!timer) return null;
           const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
           const [next] = transition(journey.machine, snapshot, { type: timer.event });
-          return this.commit(journey, instance, timer.event, this.decide(journey, next.value as string, instance.context), instance.context, 'system', save);
-        }));
+          const arrived = await this.arrive(journey, this.decide(journey, next.value as string, instance.context), instance.context);
+          return this.commit(journey, instance, timer.event, arrived.state, arrived.context, 'system', save);
+        })).catch((e: unknown) => {
+          this.reportError(e, `the timer of instance ${id} did not fire`);
+          return null;
+        });
       if (saved) this.emit(saved.journey, saved.instance, saved.entry);
     }
   }
@@ -367,7 +416,7 @@ export class Engine {
   representation(instance: Instance, { locale, channel }: { locale: string; channel: string }): Representation {
     const journey = this.definitionFor(instance);
     const state = journey.states[instance.state]!;
-    const base = `/journeys/${journey.id}/instances/${instance.id}`;
+    const base = `${this.basePath}/journeys/${journey.id}/instances/${instance.id}`;
     const actions: Representation['actions'] = {};
     if (!state.final) {
       const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
@@ -390,7 +439,7 @@ export class Engine {
       actions,
       links: {
         self: { href: base },
-        journey: { href: `/journeys/${journey.id}` },
+        journey: { href: `${this.basePath}/journeys/${journey.id}` },
         history: { href: `${base}/history` },
       },
     };

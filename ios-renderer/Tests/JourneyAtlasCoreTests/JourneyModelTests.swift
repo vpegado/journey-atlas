@@ -203,3 +203,23 @@ private final class Routes: @unchecked Sendable {
     #expect(model.step?.state == "invoice-sent")
   }
 }
+
+@Suite @MainActor struct Previews {
+  @Test func aPreviewShowsItsStepAndSendsNothing() async throws {
+    let step = try Fixtures.step("J-014/create-invoice/filled-in.en")
+    var fired: [(String, [String: JSONValue])] = []
+    let model = JourneyModel(previewing: step) { fired.append(($0, $1)) }
+    #expect(model.isPreview)
+    #expect(model.step == step)
+    #expect(model.stepIdentity == 1)
+    #expect(model.offers("next"))
+    await model.fire("next", values: ["client.name": "Acme AB"])
+    await model.fire("next", auto: true)
+    await model.fire("not-offered")
+    #expect(fired.map(\.0) == ["next"])
+    #expect(fired.first?.1 == ["client.name": "Acme AB"])
+    #expect(model.step == step)
+    #expect(model.notice == nil)
+    await model.follow()
+  }
+}

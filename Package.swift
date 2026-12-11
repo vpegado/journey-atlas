@@ -11,6 +11,10 @@ let package = Package(
     .library(name: "JourneyAtlasRenderer", targets: ["JourneyAtlasRenderer", "JourneyAtlasCore"]),
     .library(name: "AtlasDesignSystem", targets: ["AtlasDesignSystem"]),
   ],
+  dependencies: [
+    // Only the design system's snapshot tests use it.
+    .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", exact: "1.19.7"),
+  ],
   targets: [
     // The engine client, steps and the journey's model: Foundation only, so it also builds on Linux.
     .target(name: "JourneyAtlasCore", path: "ios-renderer/Sources/JourneyAtlasCore"),
@@ -27,12 +31,22 @@ let package = Package(
       dependencies: ["JourneyAtlasRenderer", "JourneyAtlasCore"],
       path: "ios-renderer/Tests/JourneyAtlasRendererTests"
     ),
-    // This repository's design system. So far its generated tokens and props models.
-    .target(name: "AtlasDesignSystem", path: "design-system/ios/Sources/AtlasDesignSystem"),
+    // This repository's design system: its tokens and props, generated, and a SwiftUI view for
+    // every component, with its registry and gallery.
+    .target(
+      name: "AtlasDesignSystem",
+      dependencies: ["JourneyAtlasRenderer", "JourneyAtlasCore"],
+      path: "design-system/ios/Sources/AtlasDesignSystem"
+    ),
+    // The snapshot tests run on iOS, with their images in __Snapshots__.
     .testTarget(
       name: "AtlasDesignSystemTests",
-      dependencies: ["AtlasDesignSystem"],
-      path: "design-system/ios/Tests/AtlasDesignSystemTests"
+      dependencies: [
+        "AtlasDesignSystem", "JourneyAtlasRenderer", "JourneyAtlasCore",
+        .product(name: "SnapshotTesting", package: "swift-snapshot-testing", condition: .when(platforms: [.iOS])),
+      ],
+      path: "design-system/ios/Tests/AtlasDesignSystemTests",
+      exclude: ["__Snapshots__"]
     ),
   ]
 )

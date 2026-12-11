@@ -44,10 +44,33 @@ public final class JourneyModel {
   /// The newest version the engine announced while a request was in flight.
   private var behind = 0
 
+  /// Where a preview's fired actions go; nil for a model that talks to an engine.
+  private let previewFired: (@MainActor (String, [String: JSONValue]) -> Void)?
+
   public init(client: EngineClient, messages: Messages = Messages()) {
     self.client = client
     self.messages = messages
+    self.previewFired = nil
   }
+
+  /// A model that shows one step and talks to no engine, for galleries, previews and snapshot
+  /// tests. Actions the step offers stay enabled; firing one calls `fired` with its values.
+  public init(
+    previewing step: Step, messages: Messages = Messages(),
+    fired: @escaping @MainActor (String, [String: JSONValue]) -> Void = { _, _ in }
+  ) {
+    let language = step.language
+    self.client = EngineClient(
+      configuration: EngineConfiguration(engine: URL(string: "preview:")!, languages: { [language] }),
+      transport: RefusingTransport())
+    self.messages = messages
+    self.previewFired = fired
+    self.step = step
+    self.stepIdentity = 1
+  }
+
+  /// Whether this model only previews a step, and talks to no engine.
+  public var isPreview: Bool { previewFired != nil }
 
   /// The language of the step on screen, or the user's first language before there is one.
   public var language: String { step?.language ?? client.configuration.languages().first ?? "en" }
@@ -118,6 +141,10 @@ public final class JourneyModel {
   /// While a request is in flight, an automatic action is dropped, but a person's is kept and sent
   /// once the step is updated, if the engine still offers it.
   public func fire(_ action: String, values: [String: JSONValue] = [:], auto: Bool = false) async {
+    if let previewFired {
+      if step?.offers(action) == true && !auto { previewFired(action, values) }
+      return
+    }
     if busy {
       if !auto { pending = (action, values) }
       return
@@ -232,7 +259,7 @@ public final class JourneyModel {
   /// dropped connection, and the stream's first event catches it up.
   public func follow(retryAfter delay: Duration = .seconds(2)) async {
     var wait = delay
-    while !Task.isCancelled {
+    while !Task.isCancelled && !isPreview {
       guard let href = step?.href, step?.finished == false else { return }
       do {
         for try await etag in client.changes(href) {
@@ -245,6 +272,14 @@ public final class JourneyModel {
       try? await Task.sleep(for: wait)
       wait = min(wait * 2, .seconds(30))
     }
+  }
+}
+
+/// A preview's transport: it sends nothing.
+private struct RefusingTransport: HTTPTransport {
+  func send(_ request: HTTPRequest) async throws -> HTTPResponse { throw URLError(.cancelled) }
+  func lines(_ request: HTTPRequest) -> AsyncThrowingStream<String, Error> {
+    AsyncThrowingStream { $0.finish(throwing: URLError(.cancelled)) }
   }
 }
 

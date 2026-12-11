@@ -43,6 +43,7 @@
     private enum Source {
       case start(String, JSONValue?)
       case instance(String)
+      case model
     }
 
     private let renderer: JourneyRenderer
@@ -66,6 +67,13 @@
       _model = State(initialValue: JourneyModel(client: renderer.client, messages: renderer.messages))
     }
 
+    /// Shows a model the host made, such as one previewing a step in a gallery.
+    public init(renderer: JourneyRenderer, model: JourneyModel) {
+      self.renderer = renderer
+      self.source = .model
+      _model = State(initialValue: model)
+    }
+
     /// The model, for a host that drives it itself, such as to fire `back` from its own button.
     public var journey: JourneyModel { model }
 
@@ -73,7 +81,7 @@
       content
         .task { await load() }
         .task(id: FollowKey(href: model.step?.href, active: scenePhase == .active, finished: model.step?.finished ?? true)) {
-          guard scenePhase == .active, model.step?.finished == false else { return }
+          guard scenePhase == .active, model.step?.finished == false, !model.isPreview else { return }
           await model.follow()
         }
         .onChange(of: model.stepIdentity) { announceScreenChange() }
@@ -130,6 +138,7 @@
       switch source {
       case .start(let journey, let context): await model.start(journey: journey, context: context)
       case .instance(let href): await model.open(href)
+      case .model: break
       }
     }
 

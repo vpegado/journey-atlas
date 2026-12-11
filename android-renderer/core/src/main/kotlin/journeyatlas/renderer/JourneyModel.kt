@@ -69,6 +69,38 @@ public class JourneyModel(
 
     private val current: JourneyState get() = _state.value
 
+    /** Where a preview's fired actions go; null for a model that talks to an engine. */
+    private var previewFired: ((String, Map<String, JsonElement>) -> Unit)? = null
+
+    /** Whether this model only previews a step, and talks to no engine. */
+    public val isPreview: Boolean get() = previewFired != null
+
+    public companion object {
+        private val PROBLEM_NOTICES = mapOf(
+            "invalid-input" to Messages.Key.InvalidInput,
+            "guard-failed" to Messages.Key.GuardFailed,
+            "event-not-allowed" to Messages.Key.NotAllowed,
+            "journey-finished" to Messages.Key.Finished,
+            "invoke-failed" to Messages.Key.Unavailable,
+        )
+
+        /**
+         * A model that shows one step and talks to no engine, for galleries, previews and snapshot
+         * tests. Actions the step offers stay enabled; firing one calls [fired] with its values.
+         */
+        public fun preview(
+            step: Step,
+            messages: Messages = Messages(),
+            fired: (String, Map<String, JsonElement>) -> Unit = { _, _ -> },
+        ): JourneyModel {
+            val client = EngineClient(EngineConfiguration("http://preview.invalid/", languages = { listOf(step.language) }))
+            return JourneyModel(client, messages).apply {
+                previewFired = fired
+                _state.value = JourneyState(step = step, stepIdentity = 1)
+            }
+        }
+    }
+
     /** The language of the step on screen, or the user's first language before there is one. */
     public val language: String get() = current.step?.language ?: client.configuration.languages().firstOrNull() ?: "en"
 
@@ -123,6 +155,10 @@ public class JourneyModel(
      * once the step is updated, if the engine still offers it.
      */
     public suspend fun fire(action: String, values: Map<String, JsonElement> = emptyMap(), auto: Boolean = false) {
+        previewFired?.let { preview ->
+            if (current.step?.offers(action) == true && !auto) preview(action, values)
+            return
+        }
         if (current.busy) {
             if (!auto) pending = action to values
             return
@@ -255,7 +291,7 @@ public class JourneyModel(
      */
     public suspend fun follow(retryAfter: Duration = 2.seconds) {
         var wait = retryAfter
-        while (currentCoroutineContext().isActive) {
+        while (currentCoroutineContext().isActive && !isPreview) {
             val step = current.step ?: return
             if (step.finished) return
             try {
@@ -279,13 +315,4 @@ public class JourneyModel(
 
     private class Finished : Exception()
 
-    private companion object {
-        val PROBLEM_NOTICES = mapOf(
-            "invalid-input" to Messages.Key.InvalidInput,
-            "guard-failed" to Messages.Key.GuardFailed,
-            "event-not-allowed" to Messages.Key.NotAllowed,
-            "journey-finished" to Messages.Key.Finished,
-            "invoke-failed" to Messages.Key.Unavailable,
-        )
-    }
 }

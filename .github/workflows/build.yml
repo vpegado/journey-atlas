@@ -248,9 +248,19 @@ jobs:
       # generated code, with their tests, on macOS.
       - name: Test
         run: swift test
-      # The same package for iOS, where the SwiftUI views run.
-      - name: Build for iOS
-        run: xcodebuild build -quiet -scheme JourneyAtlas-Package -destination 'generic/platform=iOS Simulator'
+      # The same tests on an iPhone simulator, where the design system's snapshot tests run too.
+      - name: Test on iOS
+        run: |
+          xcodebuild test -quiet -scheme JourneyAtlas-Package \
+            -destination 'platform=iOS Simulator,OS=latest,name=iPhone 16'
+      # A snapshot that is new or changed fails the test and is recorded: download it from here.
+      - name: Upload snapshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-snapshots
+          path: design-system/ios/Tests/AtlasDesignSystemTests/__Snapshots__/
+          if-no-files-found: ignore
 
   android:
     name: Android renderer

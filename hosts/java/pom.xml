@@ -13,7 +13,7 @@
 
   <groupId>journeyatlas</groupId>
   <artifactId>journey-atlas-host</artifactId>
-  <version>0.3.0</version> <!-- x-release-please-version -->
+  <version>0.4.0</version> <!-- x-release-please-version -->
   <name>Journey Atlas host (Java)</name>
   <description>This repository's Java host: the engine library with the journeys, design system, copy and handlers in this repository</description>
 
@@ -26,7 +26,7 @@
     <dependency>
       <groupId>journeyatlas</groupId>
       <artifactId>journey-atlas-engine</artifactId>
-      <version>0.3.0</version> <!-- x-release-please-version -->
+      <version>0.4.0</version> <!-- x-release-please-version -->
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>

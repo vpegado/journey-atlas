@@ -1,5 +1,7 @@
 # Journey Atlas
 
+[![Build](https://github.com/vpegado/journey-atlas/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/vpegado/journey-atlas/actions/workflows/build.yml?query=branch%3Amain)
+
 Journey Atlas is a framework for journey portfolio management: it treats the product as a managed collection of user journeys, each owned, versioned and measured over its whole life.
 
 - [Design Document](docs/design/Overview.md)

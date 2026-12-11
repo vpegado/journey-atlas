@@ -1,6 +1,6 @@
 {
   "name": "journey-atlas-host-node",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "This repository's Node host: the engine library with the journeys, design system, copy and handlers in this repository",
   "type": "module",

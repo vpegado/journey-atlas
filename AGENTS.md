@@ -1,0 +1,45 @@
+# Agent guide
+
+Journey Atlas is a framework for journey portfolio management. Start with [README.md](README.md); the full contributor rules are in [CONTRIBUTING.md](CONTRIBUTING.md), and this file summarises what an agent needs.
+
+## Layout
+
+| Folder | What it is |
+| --- | --- |
+| `engines/` | The journey runtime as libraries in Node, Elixir and Java, and their shared contract in `engines/README.md` |
+| `hosts/` | This repository's projects on each engine library: its journeys' handlers, configuration and startup |
+| `conformance/` | Black-box tests every engine must pass |
+| `journeys/`, `schemas/`, `copy/` | This repository's journeys, JSON Schemas and copy catalog |
+| `design-system/`, `web-renderer/` | The design system and the HTML renderer in front of any engine |
+| `bench/` | The benchmark |
+| `docs/design/` | Design documents |
+
+## Building and testing
+
+Tool versions are in `mise.toml`. Start Postgres first with `engines/postgres.sh start`: the engine tests and the conformance suite need it.
+
+| Area | Commands, run in that folder |
+| --- | --- |
+| `engines/node` | `npm install`, `npm run typecheck`, `npm test` |
+| `engines/elixir` | `mix deps.get`, `mix compile --warnings-as-errors`, `mix test` |
+| `engines/java` | `mvn install` (builds, tests, and installs the jar for `hosts/java`) |
+| `hosts/node` | `npm install`, `npm run typecheck`, `npm test`, `npm run validate` |
+| `hosts/elixir` | `mix deps.get`, `mix test`, `mix atlas.validate` |
+| `hosts/java` | `mvn package`, `java -jar target/journey-atlas-host.jar --validate` |
+| Conformance | `conformance/run.sh node` (or `elixir`, `java`), from the repository root |
+| `design-system/web` | `npm install`, `npm run typecheck`, `npm test`, `npm run build` |
+| `web-renderer` | `npm install`, `npm run typecheck`, `npm test` (needs the design system built) |
+
+A change to the shared contract goes into all three engines and `engines/README.md` together, with a conformance test, and must pass `conformance/run.sh` on every engine.
+
+## Commits and pull requests
+
+- Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<scope>): <description>`, the description in the imperative, starting lower-case, with no full stop.
+- Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`.
+- Scopes, optional: `engines`, `node`, `elixir`, `java`, `hosts`, `conformance`, `bench`, `design-system`, `renderer`, `journeys`, `schemas`, `copy`, `deps`, `release`.
+- Mark a breaking change with `!` and a `BREAKING CHANGE:` footer saying what breaks and what to do. What counts as breaking is in [CONTRIBUTING.md](CONTRIBUTING.md#breaking-changes).
+- Pull requests are squash-merged, so the pull request title is the commit on `main` and must follow the same format.
+
+## Versions and releases
+
+One SemVer version covers the whole repository, released as tags `vX.Y.Z` by release-please from the commits. Do not change version numbers, tags or `CHANGELOG.md` by hand: see [CONTRIBUTING.md](CONTRIBUTING.md#versions-and-releases).

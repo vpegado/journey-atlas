@@ -1,0 +1,53 @@
+# Pull requests are squash-merged, so the title becomes the commit on main: it must follow
+# Conventional Commits, with a type and scope from CONTRIBUTING.md.
+name: PR title
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  conventional:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            perf
+            refactor
+            docs
+            test
+            build
+            ci
+            chore
+            revert
+          scopes: |
+            engines
+            node
+            elixir
+            java
+            hosts
+            conformance
+            bench
+            design-system
+            renderer
+            journeys
+            schemas
+            copy
+            deps
+            release
+          requireScope: false
+          subjectPattern: ^(?![A-Z]).+[^.]$
+          subjectPatternError: |
+            The description "{subject}" in "{title}" should start with a lower-case letter and
+            not end with a period, e.g. "feat(elixir): load data on entering a state".
+          # A single-commit PR may be squashed under its commit message, not its title.
+          validateSingleCommit: true
+          validateSingleCommitMatchesPrTitle: true

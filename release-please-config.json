@@ -1,0 +1,34 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "d3612e9ace57085c594bbebd5783b611c66228781798ba1c929e720510437d56",
+  "include-component-in-tag": false,
+  "pull-request-title-pattern": "chore(release): release ${version}",
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "package-name": "journey-atlas",
+      "bump-minor-pre-major": true,
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        { "type": "json", "path": "engines/node/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "engines/node/package-lock.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "engines/node/package-lock.json", "jsonpath": "$.packages[''].version" },
+        { "type": "json", "path": "hosts/node/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "hosts/node/package-lock.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "hosts/node/package-lock.json", "jsonpath": "$.packages[''].version" },
+        { "type": "json", "path": "hosts/node/package-lock.json", "jsonpath": "$.packages['../../engines/node'].version" },
+        { "type": "json", "path": "web-renderer/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "web-renderer/package-lock.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "web-renderer/package-lock.json", "jsonpath": "$.packages[''].version" },
+        { "type": "json", "path": "design-system/web/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "design-system/web/package-lock.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "design-system/web/package-lock.json", "jsonpath": "$.packages[''].version" },
+        { "type": "generic", "path": "engines/elixir/mix.exs" },
+        { "type": "generic", "path": "hosts/elixir/mix.exs" },
+        { "type": "generic", "path": "engines/java/pom.xml" },
+        { "type": "generic", "path": "hosts/java/pom.xml" },
+        { "type": "generic", "path": "engines/java/README.md" }
+      ]
+    }
+  }
+}

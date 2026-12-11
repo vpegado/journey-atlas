@@ -9,3 +9,4 @@ Journey Atlas is a framework for journey portfolio management: it treats the pro
 - [Design system](design-system/README.md): tokens, component schemas and the web components journeys are built from
 - [Web renderer](web-renderer/README.md): serves journeys to browsers as HTML, in front of any engine
 - [Journey health](engines/README.md#health-dashboard): `GET /health` on any engine rates each journey from its instances and its test coverage, against its thresholds
+- [Contributing](CONTRIBUTING.md): commits, pull requests, versions and releases

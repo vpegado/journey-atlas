@@ -4,7 +4,9 @@ defmodule JourneyAtlasHost.MixProject do
   def project do
     [
       app: :journey_atlas_host,
+      # x-release-please-start-version
       version: "0.1.0",
+      # x-release-please-end
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),

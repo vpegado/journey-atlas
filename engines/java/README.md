@@ -8,6 +8,7 @@ This repository's own host, which serves J-014 and J-015 with the design system 
 
 ## Using it in a project
 
+<!-- x-release-please-start-version -->
 ```xml
 <dependency>
   <groupId>journeyatlas</groupId>
@@ -15,6 +16,7 @@ This repository's own host, which serves J-014 and J-015 with the design system 
   <version>0.1.0</version>
 </dependency>
 ```
+<!-- x-release-please-end -->
 
 ```java
 @Bean

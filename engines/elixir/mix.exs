@@ -4,7 +4,9 @@ defmodule JourneyAtlas.MixProject do
   def project do
     [
       app: :journey_atlas,
+      # x-release-please-start-version
       version: "0.1.0",
+      # x-release-please-end
       elixir: "~> 1.18",
       deps: deps(),
       description:

@@ -1,0 +1,26 @@
+# Keeps a release pull request open on main, built from the Conventional Commits since the last
+# release. Merging it bumps the version everywhere it is written, updates CHANGELOG.md, tags the
+# merge commit vX.Y.Z and publishes the GitHub release. See CONTRIBUTING.md.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

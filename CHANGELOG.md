@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/vpegado/journey-atlas/compare/v0.8.0...v0.9.0) (2026-12-11)
+
+
+### Features
+
+* **design-system:** generate the tokens and component props for iOS and Android ([#19](https://github.com/vpegado/journey-atlas/issues/19)) ([03ac7a8](https://github.com/vpegado/journey-atlas/commit/03ac7a8a886894cb7ae569c786e5279e42500ee5a9777ad52142790a18193fc9))
+
 ## [0.8.0](https://github.com/vpegado/journey-atlas/compare/v0.7.0...v0.8.0) (2026-12-11)
 
 

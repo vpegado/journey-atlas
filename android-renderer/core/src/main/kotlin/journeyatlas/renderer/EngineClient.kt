@@ -64,11 +64,15 @@ public sealed interface EventResult {
     public data class Refused(val problem: Problem) : EventResult
 }
 
-/** The engine's JSON API, as the journey model uses it. */
+/**
+ * The engine's JSON API, as the journey model uses it. Without an [OkHttpClient] of the host's, it
+ * makes its own on the first request, so a model that only previews a step never needs one.
+ */
 public class EngineClient(
     public val configuration: EngineConfiguration,
-    private val http: OkHttpClient = OkHttpClient(),
+    http: OkHttpClient? = null,
 ) {
+    private val http: OkHttpClient by lazy { http ?: OkHttpClient() }
     private val engine: HttpUrl = configuration.engine.toHttpUrl()
 
     /** A link from a representation, which is a path, resolved against the engine's URL. */

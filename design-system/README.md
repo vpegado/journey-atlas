@@ -8,11 +8,11 @@ The components journeys are built from, as described under [Design system and co
 | Meta-schema | [`schemas/component.schema.json`](../schemas/component.schema.json) | The format every component schema follows, as JSON Schema. |
 | Tokens | [`tokens/tokens.json`](tokens/tokens.json) | Every visual decision: color per theme, type, space, radius, focus and motion. |
 | Web | [`web/`](web/) | One Lit custom element per component schema, and the CSS built from the tokens. |
-| iOS | [`ios/`](ios/) | So far only generated Swift: the tokens, and every component's props as `Decodable` types, as the `AtlasDesignSystem` target of the root `Package.swift`, with a test that decodes every renderer fixture. |
-| Android | [`android/`](android/) | So far only generated Kotlin: the tokens, and every component's props as `@Serializable` classes. |
-| Reference | [`components.md`](components.md) | Every component, prop and web mapping, generated from the schemas. |
+| iOS | [`ios/`](ios/) | One SwiftUI view per component schema, its registry for the [iOS renderer](../ios-renderer/README.md) and a gallery, as the `AtlasDesignSystem` product of the root `Package.swift`; with the tokens and props generated. |
+| Android | [`android/`](android/) | One Compose view per component schema, its registry for the [Android renderer](../android-renderer/README.md), its theme and a gallery, built with the Android renderer's Gradle build; with the tokens and props generated. |
+| Reference | [`components.md`](components.md) | Every component and prop, how the web element receives it, and how iOS and Android draw it, generated from the schemas, the web mapping and [`native-mapping.json`](native-mapping.json). |
 
-The web is the only channel built so far. SwiftUI and Compose libraries follow the same schemas and tokens, as planned in [Native renderers](../docs/design/Native%20renderers.md); for now they have their generated code only.
+Every component is drawn on the web, on iOS and on Android, from the same schemas and tokens, as planned in [Native renderers](../docs/design/Native%20renderers.md).
 
 ## Principles
 
@@ -89,15 +89,57 @@ The gallery shows J-014's steps, every component in both themes, and the token v
 
 The tests fail when the files are out of date, as they do for `components.md`.
 
+## Using the iOS and Android components
+
+Each platform's design system gives its renderer a registry with every component, and a preview that draws a step with no engine:
+
+| | iOS | Android |
+| --- | --- | --- |
+| Registry | `ComponentRegistry.atlas` | `atlasRegistry()`, with `AtlasTheme { }` around the journey |
+| One step, sending nothing | `AtlasStepPreview(step:fired:)` | `AtlasStepPreview(step, fired = …)` |
+| Gallery | `AtlasGallery(entries:)` | `AtlasGallery(entries)` |
+
+```swift
+let renderer = JourneyRenderer(engine: engineURL, registry: .atlas)
+JourneyView(renderer: renderer, start: "J-014")
+```
+
+```kotlin
+val renderer = JourneyRenderer(engine = "https://atlas.example.com/atlas", registry = atlasRegistry())
+AtlasTheme { Journey(renderer, start = "J-014") }
+```
+
+They keep each schema's content and behaviour in the platform's own form: the system's controls on iOS, Material 3 on Android. [`components.md`](components.md) says how each component is drawn on each platform. What they do alike:
+
+- **Buttons** are left out when the engine does not offer their action, and are `secondary` unless the journey says otherwise, as on the web.
+- **A form's submit** checks its required fields first, says which are empty, and sends nothing until they are filled in; then it sends every field under it by `bind`. Other actions send no values.
+- **Amounts** are read as the web's MoneyField reads them: `12 500`, `12500.50` or `12 500,50`. Text that is not an amount is sent as typed, so the engine's error says what is wrong.
+- **Dates** are sent as YYYY-MM-DD and chosen with the system's picker. A field shows no date until one is chosen, so no date is sent that the person did not pick.
+- **A waiting step** fires its action on its own at its interval while the app is in the foreground, and its new message is announced when the step is updated in place.
+- **Their own words**, for controls a journey's copy does not name, such as Choose a date or a field's "Fill in this field.", are in English and Swedish in `AtlasWords`, as the browser gives the web's.
+
+The gallery takes the steps it shows from the host: the [sample apps](../docs/design/Native%20renderers.md#delivery) give it the renderer fixtures, every state of J-014 and J-015.
+
+### Tests
+
+- **Contract**: every renderer fixture is drawn with no fallback, and every action the engine offers has a control. Each registry has exactly the components in `native-mapping.json`, at the major versions of the schemas.
+- **Snapshots**: one step per state of J-014 and J-015, in light, in dark and at the largest text size. On iOS, [swift-snapshot-testing](https://github.com/pointfreeco/swift-snapshot-testing) draws them on an iPhone simulator, from `xcodebuild test`; a new or changed image is recorded, fails the test, and CI uploads it, so it is reviewed with the change. On Android, [Paparazzi](https://github.com/cashapp/paparazzi) draws them on the JVM: `./gradlew recordPaparazziDebug` records them, and CI runs `verifyPaparazziDebug`.
+
+```sh
+xcodebuild test -scheme JourneyAtlas-Package -destination 'platform=iOS Simulator,name=iPhone 16'   # from the root, on macOS
+cd android-renderer && ./gradlew :design-system:testDebugUnitTest verifyPaparazziDebug
+```
+
 ## Changing a component
 
 1. Edit its schema in `schemas/components/` and bump its version: minor for a new optional prop, major for removing or renaming a prop or changing its children. A major change needs a pattern impact check on every journey that uses the component.
 2. Update the element in `web/src/components/` and its entry in `web/src/mapping.ts`.
-3. Run `npm run docs`, `npm run native`, `npm test`, and the [conformance suite](../conformance/) for each engine, since the engines validate journeys against the schemas.
+3. Update the SwiftUI view in `ios/Sources/AtlasDesignSystem/Components/`, the Compose view in `android/src/main/kotlin/journeyatlas/designsystem/`, and their entry in `native-mapping.json`. A new major version is registered next to the old one, so apps keep drawing journeys that use either.
+4. Run `npm run docs`, `npm run native`, `npm test`, both platforms' tests, and the [conformance suite](../conformance/) for each engine, since the engines validate journeys against the schemas. Record the snapshots again if a component looks different on purpose.
 
-A new component follows the same steps, plus a new schema file, an element registered in `web/src/index.ts`, and an example in the gallery. The tests fail until the schema, mapping and element agree.
+A new component follows the same steps, plus a new schema file, an element registered in `web/src/index.ts`, a view in each platform's registry, and an example in the gallery. The tests fail until the schema, mapping, element and both registries agree.
 
 ## Open items
 
-- **Native channels.** SwiftUI and Compose components, as planned in [Native renderers](../docs/design/Native%20renderers.md). Their tokens and props models are generated already. They need a macOS build machine and the Android SDK.
+- **Native accessibility audits.** The plan's `performAccessibilityAudit()` on iOS and the Accessibility Test Framework's checks on Android need a running app, so they come with the [sample apps](../docs/design/Native%20renderers.md#delivery).
 - **Messages with numbers and dates.** The [web renderer](../web-renderer/README.md) formats summary values for the locale, but values inside a message are shown as stored until the copy resolver supports ICU `number` and `date` arguments.

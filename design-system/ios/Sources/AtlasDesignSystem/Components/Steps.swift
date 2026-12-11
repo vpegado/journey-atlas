@@ -97,11 +97,16 @@
     let props: WaitingProps
     let context: RenderContext
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
       VStack(alignment: .leading, spacing: Atlas.space5) {
         StepHeading(text: props.title)
-        HStack(spacing: Atlas.space3) {
+        // At the largest text sizes the spinner goes above the message, which keeps the full width.
+        let status = typeSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: Atlas.space3))
+          : AnyLayout(HStackLayout(spacing: Atlas.space3))
+        status {
           ProgressView().accessibilityHidden(true)
           Text(props.message).font(Atlas.body).foregroundStyle(Atlas.text)
             .fixedSize(horizontal: false, vertical: true)

@@ -60,7 +60,7 @@
     }
   }
 
-  /// Draws a QR code with Core Image's generator, with no scaling, so each module is one pixel.
+  /// Draws a QR code with Core Image's generator.
   enum QrImage {
     static func make(_ value: String) -> CGImage? {
       #if canImport(CoreImage)
@@ -68,7 +68,8 @@
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(value.utf8)
         filter.correctionLevel = "M"
-        guard let output = filter.outputImage else { return nil }
+        // Scaled here, ten pixels a module, so the code stays sharp however large it is drawn.
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)) else { return nil }
         return CIContext().createCGImage(output, from: output.extent)
       #else
         return nil

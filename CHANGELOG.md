@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/vpegado/journey-atlas/compare/v0.10.0...v0.11.0) (2026-12-11)
+
+
+### Features
+
+* **design-system:** draw every component in SwiftUI and Compose ([#23](https://github.com/vpegado/journey-atlas/issues/23)) ([c4226df](https://github.com/vpegado/journey-atlas/commit/c4226df69cb0e8d7e7f85bd56e6ef1247b3091cf9e04e2e08cb3eae0fcda169f))
+
 ## [0.10.0](https://github.com/vpegado/journey-atlas/compare/v0.9.0...v0.10.0) (2026-12-11)
 
 

@@ -1,6 +1,8 @@
 # Keeps a release pull request open on main, built from the Conventional Commits since the last
 # release. Merging it bumps the version everywhere it is written, updates CHANGELOG.md, tags the
-# merge commit vX.Y.Z and publishes the GitHub release. See CONTRIBUTING.md.
+# merge commit vX.Y.Z and publishes the GitHub release. The engines are then built, tested and
+# packed from that commit by the Build workflow, and their packages attached to the release.
+# See CONTRIBUTING.md.
 name: Release
 
 on:
@@ -8,9 +10,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+  contents: read
 
 concurrency:
   group: release
@@ -19,8 +19,48 @@ concurrency:
 jobs:
   release-please:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
     steps:
-      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+      - id: release
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  build:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    uses: ./.github/workflows/build.yml
+
+  attach:
+    name: Attach packages
+    needs: [release-please, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: engine-*
+          path: packages
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+          VERSION: ${{ needs.release-please.outputs.version }}
+        run: |
+          mkdir upload
+          cp packages/engine-node/*.tgz "upload/journey-atlas-engine-node-$VERSION.tgz"
+          cp packages/engine-elixir/journey_atlas.tar "upload/journey_atlas-$VERSION.tar"
+          cp packages/engine-java/journey-atlas-engine.jar "upload/journey-atlas-engine-$VERSION.jar"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "upload/journey-atlas-engine-node-$VERSION.tgz#Node engine (npm package)" \
+            "upload/journey_atlas-$VERSION.tar#Elixir engine (Hex package)" \
+            "upload/journey-atlas-engine-$VERSION.jar#Java engine (Maven jar)"

@@ -1,6 +1,7 @@
 # Builds, tests and packs the three engine libraries, and checks that this repository's hosts
 # still build and run their tests on them, then runs the conformance suite on each engine.
 # Tool versions follow mise.toml; Maven is the one on the runner image, which matches it.
+# The Release workflow also calls it, and attaches the packages it uploads to the release.
 name: Build
 
 on:
@@ -8,12 +9,14 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  # github.workflow is the caller's name when Release calls this, so the two never wait on each other.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

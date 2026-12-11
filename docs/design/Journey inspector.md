@@ -2,7 +2,7 @@
 
 [← Overview](Overview.md)
 
-A feature plan: a page in the [web renderer](../../web-renderer/README.md) where a designer, writer or engineer can look through a project's journeys, see every state as the web renderer draws it, and see the whole state machine as a flow chart. It is a first, read-only step towards the composer's channel previews in [Architecture](Architecture.md#authoring), and the "review copy in context in a rendered preview" practice in the [Operating model](Operating%20model.md).
+A feature plan, delivered in v0.8.0: a page in the [web renderer](../../web-renderer/README.md) where a designer, writer or engineer can look through a project's journeys, see every state as the web renderer draws it, and see the whole state machine as a flow chart. It is a first, read-only step towards the composer's channel previews in [Architecture](Architecture.md#authoring), and the "review copy in context in a rendered preview" practice in the [Operating model](Operating%20model.md).
 
 ## Goals
 
@@ -98,11 +98,11 @@ A small script, `workspace.js`, adds the search and the tabs. Without it, the si
 
 - **Preview.** An `<iframe>` with the `/frame` page: the step drawn by the existing `stepSection`, with the host's style sheets and scripts, as a person would see it. The frame keeps the design system's styles away from the inspector's own, and lets the width switch show the step at phone and desktop sizes.
 - **Actions in the preview** do not post to the engine. The frame loads a small `inspector.js` in place of `journey.js`: on the design system's action event, it moves the parent page to the state the action's transition targets. A designer can walk the journey through its views. Actions whose guard fails on the chosen example are marked in the ways-out table, and stay in the preview, so a writer sees every button's copy. Actions no person fired, such as a waiting step's check, are ignored.
-- **Locale and example** switches above the preview.
-- **Transitions out**, as a table: event, target, guard and its description, side effect, `onError`, `checkRequired`. Each target links to its state. The journey's `anyState` events and timers are listed once, below the table.
+- **Locale, example and width** in the toolbar above the preview.
+- **Transitions out**, as a table: event, target, guard and its description, side effect, `onError`, `checkRequired`. Each target links to its state. On a step, the journey's `anyState` events and timers are listed once, below the table.
 - **Transitions in**, the states and events that lead here, so a writer can see where a person comes from.
 - **Copy**: every copy key the view uses, with its text in each locale side by side, and keys missing in a locale marked. This is the copy review the Operating model asks for.
-- **View source**: the state's view as JSON, folded.
+- **Source**: the state's view as JSON, in its own tab.
 - A decision state shows its `always` branches and which one the chosen example takes, in place of a preview.
 
 ### The flow chart
@@ -111,8 +111,8 @@ Drawn on the server as inline SVG, so it needs no script, prints, and can be tes
 
 - **Layout.** [`@dagrejs/dagre`](https://github.com/dagrejs/dagre), a small layered graph layout whose only dependency is its graph library, run in the renderer. It is pinned to an exact version, as is the graph library through it. Stages become clusters, in the order the journey lists them. Mermaid and ELK were considered: Mermaid lays out in the browser and pulls in far more than the renderer's htmx and idiomorph; ELK lays out better but is much larger. dagre is enough for journeys of tens of states, and the layout sits behind one function, so it can be swapped later.
 - **Nodes.** A step is a box with its name and view component; the initial state has an entry arrow; a decision state is a diamond; a final state has a double border and its outcome. Each node links to its state page.
-- **Edges.** Labelled with the event, and the guard in brackets, such as `send [invoiceIsComplete]`. An `onError` edge is dashed and in the critical colour, a decision's `always` edge is dotted, and an `invoke` is marked with an icon on its edge.
-- **`anyState`** transitions would draw an edge from every state, so they are left out of the chart and shown as a line under it: "From any step: timeout (after P30D) → abandoned".
+- **Edges.** Labelled with the event, and the guard in brackets, such as `send [invoiceIsComplete]`. An `onError` edge is dashed and in the critical colour, a decision's `always` edge is dotted, and an `invoke` is named in brackets under the edge's label.
+- **`anyState`** transitions would draw an edge from every state, so they are left out of the chart and shown in its caption: "From any step: timeout (after P30D) → abandoned".
 - **Accessibility.** The SVG has a title and description, and nodes are links reachable by keyboard. The states table on the same page holds everything the chart shows, as text, for screen readers.
 - **Colours** come from `--atlas-*` properties, so the chart follows the host's theme.
 
@@ -125,7 +125,7 @@ Drawn on the server as inline SVG, so it needs no script, prints, and can be tes
 
 ## Delivery
 
-Each step is one pull request that passes on its own.
+Each step is one pull request that passes on its own. All are merged.
 
 | # | Change | Scope | Areas |
 | --- | --- | --- | --- |
@@ -134,6 +134,8 @@ Each step is one pull request that passes on its own.
 | 3 | `EngineClient.definition` and `.preview`; the `inspector` option; the journey list, journey and state pages with the transitions and copy tables, and the frame with `inspector.js` | `feat(renderer)` | `web-renderer/` |
 | 4 | The flow chart with dagre | `feat(renderer)` | `web-renderer/` |
 | 5 | Turn it on in `hosts/web` in development, and document it in both READMEs | `feat(hosts)` | `hosts/web`, `web-renderer/README.md` |
+
+The steps were merged as #4, #7, #9, #11 and #13. Two changes followed from the decisions below: examples per state (#15) and the workspace layout (#16).
 
 Steps 1 and 2 add to the contract without changing anything that exists, so they are not breaking. Steps 3 and 4 can be built against the fake engine in `web-renderer/test/fixture.ts` while step 2 is in review.
 

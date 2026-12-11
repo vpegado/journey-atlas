@@ -2,8 +2,10 @@
 # Conventional Commits, with a type and scope from CONTRIBUTING.md.
 name: PR title
 
+# pull_request, not pull_request_target: the check only reads the pull request, and runs from
+# pull_request_target failed to start in this repository.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
 permissions:

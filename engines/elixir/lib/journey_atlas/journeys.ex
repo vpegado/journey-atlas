@@ -195,28 +195,55 @@ defmodule JourneyAtlas.Journeys do
     end
   end
 
-  # A journey's examples: named contexts for previews, each using only keys the journey declares.
+  # The journey's examples and each state's own: named contexts for previews, each using only keys
+  # the journey declares. A state's examples sit beside the journey's, so their names must not repeat them.
   defp example_errors(id, raw) do
     declared = Map.keys(raw["context"] || %{})
+    journey_examples = if is_map(raw["examples"]), do: Map.keys(raw["examples"]), else: []
+    states = (is_map(raw["machine"]) && raw["machine"]["states"]) || %{}
+    states = if is_map(states), do: states, else: %{}
 
-    case Map.fetch(raw, "examples") do
-      :error ->
-        []
+    state_errors =
+      states
+      |> Enum.sort_by(fn {name, _} -> name end)
+      |> Enum.flat_map(fn
+        {name, state} when is_map(state) ->
+          at = "machine.states.#{name}.examples"
+          own = Map.get(state, "examples", :none)
 
-      {:ok, examples} when is_map(examples) ->
-        Enum.flat_map(examples, fn
-          {name, example} when is_map(example) ->
-            for key <- Map.keys(example), key not in declared,
-                do: "#{id}: examples.#{name}: \"#{key}\" is not declared in the journey's context"
+          repeated =
+            if is_map(own),
+              do:
+                for(
+                  example <- Map.keys(own),
+                  example in journey_examples,
+                  do: "#{id}: #{at}.#{example}: the journey has an example of that name"
+                ),
+              else: []
 
-          {name, _} ->
-            ["#{id}: examples.#{name} must be a JSON object"]
-        end)
+          examples_at(id, at, own, declared) ++ repeated
 
-      {:ok, _} ->
-        ["#{id}: examples must be an object of named contexts"]
-    end
+        _ ->
+          []
+      end)
+
+    examples_at(id, "examples", Map.get(raw, "examples", :none), declared) ++ state_errors
   end
+
+  defp examples_at(_id, _at, :none, _declared), do: []
+
+  defp examples_at(id, at, examples, declared) when is_map(examples) do
+    Enum.flat_map(examples, fn
+      {name, example} when is_map(example) ->
+        for key <- Map.keys(example), key not in declared,
+            do: "#{id}: #{at}.#{name}: \"#{key}\" is not declared in the journey's context"
+
+      {name, _} ->
+        ["#{id}: #{at}.#{name} must be a JSON object"]
+    end)
+  end
+
+  defp examples_at(id, at, _, _declared), do: ["#{id}: #{at} must be an object of named contexts"]
 
   defp check_always(%{"always" => list} = s, name, at, id, initial, final, on, check, errors) do
     if not is_list(list) or list == [] do

@@ -192,7 +192,19 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
   }
 
   const health = checkHealth(raw.health, err);
-  checkExamples(raw.examples, Object.keys(asObject(raw.context)), err);
+  const contextKeys = Object.keys(asObject(raw.context));
+  checkExamples(raw.examples, 'examples', contextKeys, err);
+  // A state's own examples sit beside the journey's, so their names must not repeat the journey's.
+  const journeyExamples = isPlainObject(raw.examples) ? Object.keys(raw.examples) : [];
+  for (const [name, value] of Object.entries(rawStates)) {
+    const at = `machine.states.${name}.examples`;
+    const own = asObject(value).examples;
+    checkExamples(own, at, contextKeys, err);
+    if (!isPlainObject(own)) continue;
+    for (const example of Object.keys(own)) {
+      if (journeyExamples.includes(example)) err(`${at}.${example}: the journey has an example of that name`);
+    }
+  }
 
   if (errors.length) return { errors };
   const base = {
@@ -213,20 +225,20 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
   return { journey: { ...base, machine: buildMachine(base, registry) }, errors: [] };
 }
 
-// A journey's examples: named contexts for previews, each using only keys the journey declares.
-function checkExamples(examples: Json | undefined, contextKeys: string[], err: (msg: string) => void): void {
+// A journey's or a state's examples, at `at`: named contexts for previews, each using only keys the journey declares.
+function checkExamples(examples: Json | undefined, at: string, contextKeys: string[], err: (msg: string) => void): void {
   if (examples === undefined) return;
   if (!isPlainObject(examples)) {
-    err('examples must be an object of named contexts');
+    err(`${at} must be an object of named contexts`);
     return;
   }
   for (const [name, example] of Object.entries(examples)) {
     if (!isPlainObject(example)) {
-      err(`examples.${name} must be a JSON object`);
+      err(`${at}.${name} must be a JSON object`);
       continue;
     }
     for (const key of Object.keys(example)) {
-      if (!contextKeys.includes(key)) err(`examples.${name}: "${key}" is not declared in the journey's context`);
+      if (!contextKeys.includes(key)) err(`${at}.${name}: "${key}" is not declared in the journey's context`);
     }
   }
 }

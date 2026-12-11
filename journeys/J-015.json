@@ -37,12 +37,6 @@
     },
     "cancelled-in-app": {
       "bankid": { "polls": 2, "status": "failed", "hintCode": "userCancel", "qr": null }
-    },
-    "expired": {
-      "bankid": { "polls": 2, "status": "failed", "hintCode": "expiredTransaction", "qr": null }
-    },
-    "certificate-error": {
-      "bankid": { "polls": 2, "status": "failed", "hintCode": "certificateErr", "qr": null }
     }
   },
 
@@ -137,7 +131,15 @@
             "action": { "component": "Button", "props": { "label": { "key": "common.retry" }, "action": "retry" } }
           }
         },
-        "on": { "retry": "choose-device" }
+        "on": { "retry": "choose-device" },
+        "examples": {
+          "expired": {
+            "bankid": { "polls": 2, "status": "failed", "hintCode": "expiredTransaction", "qr": null }
+          },
+          "certificate-error": {
+            "bankid": { "polls": 2, "status": "failed", "hintCode": "certificateErr", "qr": null }
+          }
+        }
       },
       "identified": {
         "type": "final",

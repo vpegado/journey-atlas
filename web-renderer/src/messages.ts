@@ -79,6 +79,8 @@ export const DEFAULT_MESSAGES = {
     'inspector.flowTitle': 'Flow of {journey}',
     'inspector.flowDescription': 'Every state with the transitions between them, grouped by stage. Each state links to its page, and the table of states below gives the same as text.',
     'inspector.otherwise': 'otherwise',
+    'inspector.stateExamples': 'This state',
+    'inspector.journeyExamples': 'The journey',
   },
   sv: {
     journeys: 'Resor',
@@ -156,6 +158,8 @@ export const DEFAULT_MESSAGES = {
     'inspector.flowTitle': 'Flödet i {journey}',
     'inspector.flowDescription': 'Alla tillstånd med övergångarna mellan dem, grupperade efter etapp. Varje tillstånd länkar till sin sida, och tabellen med tillstånd nedanför ger samma sak som text.',
     'inspector.otherwise': 'annars',
+    'inspector.stateExamples': 'Det här tillståndet',
+    'inspector.journeyExamples': 'Resan',
   },
 } as const;
 

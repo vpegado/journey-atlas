@@ -41,7 +41,12 @@ const DEFINITION = {
         on: { save: { target: 'check', guard: 'nameGiven' }, cancel: { target: 'gone', checkRequired: false } },
       },
       check: { always: [{ target: 'sent', guard: 'ok' }, { target: 'edit' }] },
-      sent: { type: 'final', outcome: 'success', view: { component: 'Notice@1', props: { tone: 'info', message: { key: 't1.sent' } } } },
+      sent: {
+        type: 'final',
+        outcome: 'success',
+        view: { component: 'Notice@1', props: { tone: 'info', message: { key: 't1.sent' } } },
+        examples: { 'long-name': { name: 'Kim Lindqvist-Andersson' } },
+      },
       gone: { type: 'final', outcome: 'abandoned' },
     },
   },
@@ -181,7 +186,7 @@ test('the journey page shows its record and its states by stage', async () => {
     assert.equal(status, 200);
     assert.ok(html.includes('<h1>Test journey <span class="journey-id">T-1</span></h1>'));
     assert.ok(html.includes('<dt>Trio</dt><dd>owner: pm-test, ux: ux-test</dd>'));
-    assert.ok(html.includes('<dt>Examples</dt><dd><code>named</code></dd>'));
+    assert.ok(html.includes('<dt>Examples</dt><dd><code>named</code>; <a href="/atlas/inspector/journeys/T-1/states/sent">sent</a>: <code>long-name</code></dd>'));
     assert.ok(html.includes('<h2>Flow</h2>\n<figure class="inspector-flow"><svg class="flow-chart"'));
     assert.ok(html.includes('<title id="atlas-flow-title">Flow of Test journey</title>'));
     assert.ok(html.includes('<a href="/atlas/inspector/journeys/T-1/states/check" class="flow-node" data-kind="decision" aria-label="check">'));
@@ -254,6 +259,35 @@ test('a state page follows its query: language, example and width', async () => 
     for (const path of ['/atlas/inspector/journeys/T-1/states/edit?example=nobody', '/atlas/inspector/journeys/T-1/states/edit?locale=de', '/atlas/inspector/journeys/T-1/states/nowhere', '/atlas/inspector/journeys/T-1/states/%E0%A4%A']) {
       assert.equal((await app.get(path)).status, 404, path);
     }
+  } finally {
+    app.close();
+  }
+});
+
+test("a state's own examples come first, and apply only to that state", async () => {
+  const calls: Call[] = [];
+  const app = await serve({ calls });
+  try {
+    const { status, html } = await app.get('/atlas/inspector/journeys/T-1/states/sent?locale=en');
+    assert.equal(status, 200);
+    // Without one in the query, the state's first example is shown.
+    assert.ok(html.includes('src="/atlas/inspector/journeys/T-1/states/sent/frame?locale=en&amp;example=long-name"'));
+    assert.ok(
+      html.includes(
+        '<select name="example"><optgroup label="This state"><option value="long-name" selected>long-name</option></optgroup>' +
+          '<optgroup label="The journey"><option value="named">named</option><option value="">Empty context</option></optgroup></select>',
+      ),
+    );
+    assert.deepEqual(calls.find((c) => c.path.endsWith('/preview'))?.body, { name: 'Kim Lindqvist-Andersson' });
+    // Links to other states leave it behind, so each shows its own first example.
+    assert.ok(html.includes('<a href="/atlas/inspector/journeys/T-1/states/check?locale=en">check</a>'));
+
+    // The journey's examples still apply here, and a state's example nowhere else.
+    assert.equal((await app.get('/atlas/inspector/journeys/T-1/states/sent?example=named')).status, 200);
+    assert.equal((await app.get('/atlas/inspector/journeys/T-1/states/edit?example=long-name')).status, 404);
+    // A state without examples of its own lists the journey's alone.
+    const edit = await app.get('/atlas/inspector/journeys/T-1/states/edit');
+    assert.ok(edit.html.includes('<select name="example"><option value="named" selected>named</option><option value="">Empty context</option></select>'));
   } finally {
     app.close();
   }

@@ -214,22 +214,38 @@ final class JourneyCompiler {
         void add(String message);
     }
 
-    /** A journey's examples: named contexts for previews, each using only keys the journey declares. */
+    /**
+     * The journey's examples and each state's own: named contexts for previews, each using only keys the
+     * journey declares. A state's examples sit beside the journey's, so their names must not repeat them.
+     */
     private static void checkExamples(Map<String, Object> raw, Errors err) {
-        if (!raw.containsKey("examples")) return;
-        if (!(raw.get("examples") instanceof Map<?, ?> examples)) {
-            err.add("examples must be an object of named contexts");
+        Set<String> declared = Json.objOrEmpty(raw.get("context")).keySet();
+        if (raw.containsKey("examples")) checkExamplesAt(raw.get("examples"), "examples", declared, err);
+        Set<?> journeyExamples = raw.get("examples") instanceof Map<?, ?> m ? m.keySet() : Set.of();
+        for (Map.Entry<String, Object> state : Json.objOrEmpty(Json.objOrEmpty(raw.get("machine")).get("states")).entrySet()) {
+            if (!(state.getValue() instanceof Map<?, ?> s) || !s.containsKey("examples")) continue;
+            String at = "machine.states." + state.getKey() + ".examples";
+            checkExamplesAt(s.get("examples"), at, declared, err);
+            if (!(s.get("examples") instanceof Map<?, ?> own)) continue;
+            for (Object example : own.keySet()) {
+                if (journeyExamples.contains(example)) err.add(at + "." + example + ": the journey has an example of that name");
+            }
+        }
+    }
+
+    private static void checkExamplesAt(Object value, String at, Set<String> declared, Errors err) {
+        if (!(value instanceof Map<?, ?> examples)) {
+            err.add(at + " must be an object of named contexts");
             return;
         }
-        Set<String> declared = Json.objOrEmpty(raw.get("context")).keySet();
         for (Map.Entry<?, ?> entry : examples.entrySet()) {
             if (!(entry.getValue() instanceof Map<?, ?> example)) {
-                err.add("examples." + entry.getKey() + " must be a JSON object");
+                err.add(at + "." + entry.getKey() + " must be a JSON object");
                 continue;
             }
             for (Object key : example.keySet()) {
                 if (!declared.contains(key)) {
-                    err.add("examples." + entry.getKey() + ": \"" + key + "\" is not declared in the journey's context");
+                    err.add(at + "." + entry.getKey() + ": \"" + key + "\" is not declared in the journey's context");
                 }
             }
         }

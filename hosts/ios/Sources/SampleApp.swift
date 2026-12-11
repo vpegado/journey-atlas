@@ -42,6 +42,8 @@ struct Home: View {
       }
       .navigationTitle("Journey Atlas")
     }
+    // The design system's accent, which meets AA contrast in both themes; the system blue does not.
+    .tint(AtlasTokens.colorAccent.color)
     // A journey takes the whole screen. Close goes home; the instance stays saved on the engine.
     .fullScreenCover(item: $shown) { screen in
       switch screen {

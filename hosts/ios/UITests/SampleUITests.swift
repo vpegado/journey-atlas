@@ -9,7 +9,19 @@ final class SampleUITests: XCTestCase {
   private let app = XCUIApplication()
 
   override func setUp() async throws {
-    continueAfterFailure = false
+    continueAfterFailure = true
+  }
+
+  /// Runs the accessibility audit on what is on screen, and reports every issue it finds with the
+  /// element it is about, rather than only the first.
+  private func audit(_ screen: String, file: StaticString = #filePath, line: UInt = #line) throws {
+    var issues: [String] = []
+    try app.performAccessibilityAudit { issue in
+      let element = issue.element.map { "\($0.elementType) '\($0.label)' \($0.frame)" } ?? "no element"
+      issues.append("\(issue.compactDescription): \(element). \(issue.detailedDescription)")
+      return true
+    }
+    XCTAssertTrue(issues.isEmpty, "\(screen):\n" + issues.joined(separator: "\n"), file: file, line: line)
   }
 
   private func launch() {
@@ -43,7 +55,7 @@ final class SampleUITests: XCTestCase {
   func testTheHomeScreenPassesTheAudit() throws {
     launch()
     XCTAssertTrue(app.buttons["Send an invoice"].waitForExistence(timeout: 10))
-    try app.performAccessibilityAudit()
+    try audit("home")
   }
 
   func testSendsAnInvoice() throws {
@@ -52,13 +64,13 @@ final class SampleUITests: XCTestCase {
     tap("Send an invoice")
 
     waitFor("Who is the invoice for?")
-    try app.performAccessibilityAudit()
+    try audit("Who is the invoice for?")
     type("Client name", "Acme AB")
     type("Client email", "billing@acme.example")
     tap("Save")
 
     waitFor("What are you charging for?")
-    try app.performAccessibilityAudit()
+    try audit("What are you charging for?")
     type("Description", "Design, November")
     type("Amount, 1", "12500")
     type("Total amount", "12500")
@@ -67,11 +79,11 @@ final class SampleUITests: XCTestCase {
 
     waitFor("Send invoice")
     waitFor("Acme AB")
-    try app.performAccessibilityAudit()
+    try audit("Acme AB")
     tap("Send invoice")
 
     waitFor("invoice sent to Acme AB")
-    try app.performAccessibilityAudit()
+    try audit("invoice sent to Acme AB")
   }
 
   /// One state of each step, as the design system's snapshot tests draw them.
@@ -88,7 +100,7 @@ final class SampleUITests: XCTestCase {
       for _ in 0..<12 where !link.isHittable { app.swipeUp() }
       link.tap()
       XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5), name)
-      try app.performAccessibilityAudit()
+      try audit(name)
       app.navigationBars.buttons.element(boundBy: 0).tap()
     }
   }

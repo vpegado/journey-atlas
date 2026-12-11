@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/vpegado/journey-atlas/compare/v0.5.0...v0.6.0) (2026-12-11)
+
+
+### Features
+
+* **renderer:** add the journey inspector pages ([#9](https://github.com/vpegado/journey-atlas/issues/9)) ([90cea72](https://github.com/vpegado/journey-atlas/commit/90cea72110ff7f4293368ef270581eac54fffdba6cf85e72af7021e68da5baac))
+
 ## [0.5.0](https://github.com/vpegado/journey-atlas/compare/v0.4.0...v0.5.0) (2026-12-11)
 
 

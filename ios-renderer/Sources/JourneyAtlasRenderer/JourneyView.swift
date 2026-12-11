@@ -12,6 +12,8 @@
     /// The web renderer's URL. A step the app cannot draw offers to continue there, at the same path.
     public let webBase: URL?
     public let messages: Messages
+    /// The last step of each instance this renderer showed, so opening one again shows it at once.
+    public let cache = StepCache()
 
     public init(
       engine: URL,
@@ -57,14 +59,14 @@
     public init(renderer: JourneyRenderer, start journey: String, context: JSONValue? = nil) {
       self.renderer = renderer
       self.source = .start(journey, context)
-      _model = State(initialValue: JourneyModel(client: renderer.client, messages: renderer.messages))
+      _model = State(initialValue: JourneyModel(client: renderer.client, messages: renderer.messages, cache: renderer.cache))
     }
 
     /// Shows an instance by its URL or path, such as one from a Universal Link.
     public init(renderer: JourneyRenderer, instance href: String) {
       self.renderer = renderer
       self.source = .instance(href)
-      _model = State(initialValue: JourneyModel(client: renderer.client, messages: renderer.messages))
+      _model = State(initialValue: JourneyModel(client: renderer.client, messages: renderer.messages, cache: renderer.cache))
     }
 
     /// Shows a model the host made, such as one previewing a step in a gallery.
@@ -83,6 +85,11 @@
         .task(id: FollowKey(href: model.step?.href, active: scenePhase == .active, finished: model.step?.finished ?? true)) {
           guard scenePhase == .active, model.step?.finished == false, !model.isPreview else { return }
           await model.follow()
+        }
+        .task(id: model.isPreview) {
+          // When the network comes back, fetch the step, so actions work again at once.
+          guard !model.isPreview else { return }
+          for await _ in NetworkPath.restored() { await model.sync() }
         }
         .onChange(of: model.stepIdentity) { announceScreenChange() }
         .onChange(of: model.notice) { _, notice in if let notice { announce(notice.text) } }

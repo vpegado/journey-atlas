@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/vpegado/journey-atlas/compare/v0.6.0...v0.7.0) (2026-12-11)
+
+
+### Features
+
+* **renderer:** draw each journey's flow chart in the inspector ([#11](https://github.com/vpegado/journey-atlas/issues/11)) ([d4325cc](https://github.com/vpegado/journey-atlas/commit/d4325ccda74ec9456797075bc2c9fd4e9522daba565c523b577fc48fae7a66c6))
+
 ## [0.6.0](https://github.com/vpegado/journey-atlas/compare/v0.5.0...v0.6.0) (2026-12-11)
 
 

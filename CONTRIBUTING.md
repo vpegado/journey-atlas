@@ -89,6 +89,9 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 1. Each push to `main` updates an open release pull request, titled `chore(release): release X.Y.Z`. It bumps the version in every file listed in [`release-please-config.json`](release-please-config.json) and adds the release's commits to [`CHANGELOG.md`](CHANGELOG.md).
 2. The version follows the commits since the last release: a breaking change bumps the major version, `feat` the minor version, and `fix` or `perf` the patch version. Other types alone make no release.
 3. Merging the release pull request tags the merge commit `vX.Y.Z` and publishes the GitHub release with the changelog.
+4. The Release workflow then builds, tests and packs the engines and the web renderer from that commit, and attaches their packages to the release.
+
+If a release is published without its packages, for example because the workflow failed after publishing it, run the Release workflow by hand with the release's tag: `gh workflow run release.yml -f tag=vX.Y.Z`, or **Run workflow** on its page in GitHub Actions. It builds the tag's code and attaches the packages again, replacing any that are there.
 
 While the version is below 1.0.0, a breaking change bumps the minor version instead of the major version, as SemVer allows for initial development.
 

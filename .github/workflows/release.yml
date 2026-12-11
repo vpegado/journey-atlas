@@ -3,12 +3,22 @@
 # merge commit vX.Y.Z and publishes the GitHub release. The engines and the web renderer are then
 # built, tested and packed from that commit by the Build workflow, and their packages attached to
 # the release.
+#
+# Run it by hand with a release's tag to build and attach the packages again, for example when the
+# release was published but the attaching did not run. The tag's code is built with the Build
+# workflow on main, so it works for releases from v0.2.0 on.
 # See CONTRIBUTING.md.
 name: Release
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, such as v0.2.0
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -19,6 +29,7 @@ concurrency:
 
 jobs:
   release-please:
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -35,14 +46,41 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-  build:
+  # The release to attach packages to: the one release-please just published, or the tag given.
+  target:
+    name: Find the release
     needs: release-please
-    if: needs.release-please.outputs.created == 'true'
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.created == 'true') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::\"$TAG\" is not a release tag such as v1.2.3"
+            exit 1
+          fi
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName > /dev/null; then
+            echo "::error::there is no published release for $TAG"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: target
     uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.target.outputs.tag }}
 
   attach:
     name: Attach packages
-    needs: [release-please, build]
+    needs: [target, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -53,8 +91,8 @@ jobs:
       - name: Upload to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release-please.outputs.tag }}
-          VERSION: ${{ needs.release-please.outputs.version }}
+          TAG: ${{ needs.target.outputs.tag }}
+          VERSION: ${{ needs.target.outputs.version }}
         run: |
           mkdir upload
           cp packages/engine-node/*.tgz "upload/journey-atlas-engine-node-$VERSION.tgz"

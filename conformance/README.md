@@ -6,7 +6,7 @@ Checks that every runtime engine implements the same [contract](../engines/READM
 conformance/run.sh node     # or elixir, java
 ```
 
-The runner does three things against a throwaway database on the local Postgres, which it starts with `engines/postgres.sh` if it is not running:
+The runner does three things against a throwaway database on the local Postgres, which it starts with `engines/postgres.sh` if it is not running. With `POSTGRES_URL=postgres://user@host:port` it makes the database on that server instead, with `psql`, as CI does:
 
 1. **Validation.** The real journeys must pass validation, and each file in [`invalid/`](invalid/) must fail with the message in its `$expect` field. There is one fixture per validation rule.
 2. **API.** It starts the engine and runs [`suite.test.mjs`](suite.test.mjs), black-box HTTP tests over J-014 and J-900, including analytics events read from the engine's log.

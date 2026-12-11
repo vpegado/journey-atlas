@@ -2,6 +2,8 @@
 # Starts one engine on a throwaway database, on the local Postgres (engines/postgres.sh), and runs
 # the conformance suite against it.
 # Usage: conformance/run.sh node|elixir|java
+# With POSTGRES_URL=postgres://user@host:port, the throwaway database is made on that server instead,
+# with psql, as in CI.
 # With ANALYTICS_OUT=<file>, the run's analytics events are appended there, so the health
 # dashboard can measure which transitions the suite covers; see conformance/coverage.sh.
 set -euo pipefail
@@ -11,9 +13,11 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 db="atlas_conformance_${engine}_$$"
 pid=""
+admin() { psql "$POSTGRES_URL/postgres" -qXc "$1"; }
 cleanup() {
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
-  "$root/engines/postgres.sh" dropdb --if-exists "$db" 2>/dev/null || true
+  if [ -n "${POSTGRES_URL:-}" ]; then admin "DROP DATABASE IF EXISTS $db WITH (FORCE)" 2>/dev/null || true
+  else "$root/engines/postgres.sh" dropdb --if-exists "$db" 2>/dev/null || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -50,10 +54,15 @@ done
 export PORT="$port"
 export JOURNEY_DIRS="journeys:conformance/journeys"
 export COPY_FILES="copy/catalog.json:conformance/copy.json"
-"$root/engines/postgres.sh" start > /dev/null
-"$root/engines/postgres.sh" createdb "$db"
-socket_dir="$(node -p 'encodeURIComponent(process.argv[1])' "$root/engines/.postgres")"
-export DATABASE_URL="postgres://atlas@localhost:${PGPORT:-5432}/$db?host=$socket_dir"
+if [ -n "${POSTGRES_URL:-}" ]; then
+  admin "CREATE DATABASE $db"
+  export DATABASE_URL="$POSTGRES_URL/$db"
+else
+  "$root/engines/postgres.sh" start > /dev/null
+  "$root/engines/postgres.sh" createdb "$db"
+  socket_dir="$(node -p 'encodeURIComponent(process.argv[1])' "$root/engines/.postgres")"
+  export DATABASE_URL="postgres://atlas@localhost:${PGPORT:-5432}/$db?host=$socket_dir"
+fi
 export ANALYTICS_LOG="$work/analytics.ndjson"
 export TIMER_POLL_MS=200
 export INVOKE_TIMEOUT_MS=300

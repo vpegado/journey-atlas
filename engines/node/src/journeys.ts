@@ -192,6 +192,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
   }
 
   const health = checkHealth(raw.health, err);
+  checkExamples(raw.examples, Object.keys(asObject(raw.context)), err);
 
   if (errors.length) return { errors };
   const base = {
@@ -210,6 +211,24 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     raw,
   };
   return { journey: { ...base, machine: buildMachine(base, registry) }, errors: [] };
+}
+
+// A journey's examples: named contexts for previews, each using only keys the journey declares.
+function checkExamples(examples: Json | undefined, contextKeys: string[], err: (msg: string) => void): void {
+  if (examples === undefined) return;
+  if (!isPlainObject(examples)) {
+    err('examples must be an object of named contexts');
+    return;
+  }
+  for (const [name, example] of Object.entries(examples)) {
+    if (!isPlainObject(example)) {
+      err(`examples.${name} must be a JSON object`);
+      continue;
+    }
+    for (const key of Object.keys(example)) {
+      if (!contextKeys.includes(key)) err(`examples.${name}: "${key}" is not declared in the journey's context`);
+    }
+  }
 }
 
 // The XState machine the interpreter drives. A transition that invokes a side effect also gets an

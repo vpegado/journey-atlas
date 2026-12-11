@@ -154,6 +154,7 @@ defmodule JourneyAtlas.Journeys do
 
     {health, health_errors} = JourneyAtlas.Health.check(raw["health"])
     errors = Enum.reverse(Enum.map(health_errors, &"#{id}: #{&1}")) ++ errors
+    errors = Enum.reverse(example_errors(id, raw)) ++ errors
 
     errors =
       Enum.reduce(used_keys, errors, fn {key, at}, errors ->
@@ -191,6 +192,29 @@ defmodule JourneyAtlas.Journeys do
        }}
     else
       {:error, Enum.reverse(errors)}
+    end
+  end
+
+  # A journey's examples: named contexts for previews, each using only keys the journey declares.
+  defp example_errors(id, raw) do
+    declared = Map.keys(raw["context"] || %{})
+
+    case Map.fetch(raw, "examples") do
+      :error ->
+        []
+
+      {:ok, examples} when is_map(examples) ->
+        Enum.flat_map(examples, fn
+          {name, example} when is_map(example) ->
+            for key <- Map.keys(example), key not in declared,
+                do: "#{id}: examples.#{name}: \"#{key}\" is not declared in the journey's context"
+
+          {name, _} ->
+            ["#{id}: examples.#{name} must be a JSON object"]
+        end)
+
+      {:ok, _} ->
+        ["#{id}: examples must be an object of named contexts"]
     end
   end
 

@@ -154,6 +154,7 @@ The copy catalog entries this journey uses, shortened:
 | Header (`id` to `locales`) | Identity, tier, lifecycle, trio, channels, locales | Journey owner | Atlas view, portfolio review |
 | `health` | Metric and thresholds per dimension | Journey trio | Health score, dashboards |
 | `context` | Data the journey carries, by schema reference | Engineering lead | Runtime, validation |
+| `examples` | Named example contexts, optional, for previews of each step | Content designer, engineering lead | Previews, journey inspector |
 | `stages` | Grouping of states for maps and reporting | UX lead | Atlas view, analytics |
 | `machine` | States, transitions, guards, timeouts, final states | Journey trio | Runtime, generated tests, analytics events |
 | `view` per state | The step specification, with copy keys and action names | UX lead, content designer | Channel renderers |

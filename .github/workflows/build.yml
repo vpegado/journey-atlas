@@ -249,10 +249,22 @@ jobs:
       - name: Test
         run: swift test
       # The same tests on an iPhone simulator, where the design system's snapshot tests run too.
+      # An iPhone on the newest iOS runtime. The simulator service sometimes lists no devices at
+      # first, so this asks again a few times.
       - name: Test on iOS
         run: |
-          xcodebuild test -quiet -scheme JourneyAtlas-Package \
-            -destination 'platform=iOS Simulator,OS=latest,name=iPhone 16'
+          for attempt in 1 2 3 4 5; do
+            udid=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          ios = sorted((k for k in runtimes if ".iOS-" in k), key=lambda k: [int(p) for p in k.split(".iOS-")[1].split("-")], reverse=True)
+          print(next((d["udid"] for k in ios for d in runtimes[k] if d["name"].startswith("iPhone")), ""))')
+            [ -n "$udid" ] && break
+            sleep 15
+          done
+          if [ -z "$udid" ]; then xcrun simctl list; echo "No iPhone simulator found"; exit 1; fi
+          xcrun simctl list devices | grep "$udid"
+          xcodebuild test -quiet -scheme JourneyAtlas-Package -destination "id=$udid"
       # A snapshot that is new or changed fails the test and is recorded: download it from here.
       - name: Upload snapshots
         if: failure()

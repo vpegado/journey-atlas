@@ -1,0 +1,55 @@
+{
+  "$comment": "How the iOS (SwiftUI) and Android (Compose) design systems draw each component, for components.md. Each platform's tests check that its registry has exactly these components.",
+  "Button": {
+    "ios": "A SwiftUI `Button` in the design system's style: filled for `primary`, outlined for `secondary`, the default, red for `danger`. Left out when the engine does not offer the action",
+    "android": "Material 3 `Button` for `primary`, `OutlinedButton` for `secondary`, the default, and an error-coloured `Button` for `danger`. Left out when the engine does not offer the action"
+  },
+  "Confirmation": {
+    "ios": "A success symbol, the message as the step's heading, and the action below",
+    "android": "A success mark, the message as the step's heading, and the action below"
+  },
+  "DateField": {
+    "ios": "A \"Choose a date\" button until a date is chosen, then the system's compact `DatePicker`, with Clear when the field is not required",
+    "android": "An outlined button showing the date, which opens Material 3's `DatePickerDialog`, with Clear when the field is not required"
+  },
+  "Form": {
+    "ios": "The title as the step's heading, the fields, and the submit button, which checks required fields before it sends their values",
+    "android": "The title as the step's heading, the fields, and the submit button, which checks required fields before it sends their values"
+  },
+  "LineItems": {
+    "ios": "A row of two text fields per line, with a remove button, and an Add line button",
+    "android": "A row of two `OutlinedTextField`s per line, with a remove button, and an Add line button"
+  },
+  "MoneyField": {
+    "ios": "A text field with the decimal keyboard and the currency after it",
+    "android": "An `OutlinedTextField` with the decimal keyboard and the currency as its suffix"
+  },
+  "Notice": {
+    "ios": "A tinted box with the tone's symbol and a coloured edge, and its action inside",
+    "android": "A tinted box with a coloured edge in the tone's colour, and its action inside"
+  },
+  "QrCode": {
+    "ios": "Drawn with Core Image's `CIQRCodeGenerator`, with `label` as its VoiceOver label",
+    "android": "Drawn with ZXing, with `label` as its TalkBack description"
+  },
+  "ReviewAndConfirm": {
+    "ios": "The title as the step's heading, the summary, and both actions stacked below",
+    "android": "The title as the step's heading, the summary, and both actions stacked below"
+  },
+  "SummaryItem": {
+    "ios": "The label and the formatted value on one line, or stacked when they do not fit, with the action as a link",
+    "android": "The label and the formatted value on one line, with the action as a `TextButton`"
+  },
+  "SummaryList": {
+    "ios": "One rounded group with a divider between items",
+    "android": "One rounded group with a `HorizontalDivider` between items"
+  },
+  "TextField": {
+    "ios": "A text field with the keyboard and content type `inputType` asks for, and `hint` above it",
+    "android": "An `OutlinedTextField` with the keyboard `inputType` asks for, and `hint` as its supporting text"
+  },
+  "Waiting": {
+    "ios": "The title as the step's heading, a spinner and the message, which VoiceOver announces when it changes; fires `action` every `interval` seconds while the app is active",
+    "android": "The title as the step's heading, a spinner and the message as a polite live region; fires `action` every `interval` seconds while the app is started"
+  }
+}

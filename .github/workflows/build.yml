@@ -275,10 +275,18 @@ jobs:
           java-version: "25"
       # Checks the Gradle wrapper and caches Gradle's downloads. The runner has the Android SDK.
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      # The core's and the Compose views' tests, lint, and the library's jar and AAR.
+      # The core's and the Compose views' tests, lint, and the library's jar and AAR, and the
+      # design system's tests, with its snapshots checked against src/test/snapshots.
       - name: Build and test
         working-directory: android-renderer
-        run: ./gradlew build
+        run: ./gradlew build verifyPaparazziDebug
+      - name: Upload snapshot differences
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-snapshots
+          path: design-system/android/build/paparazzi/failures/
+          if-no-files-found: ignore
 
   conformance:
     name: Conformance (${{ matrix.engine }})

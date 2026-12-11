@@ -59,7 +59,8 @@ public class JourneyRenderer(
     channel: String = "android",
     languages: () -> List<String> = { LocaleList.getDefault().let { l -> List(l.size()) { l[it].toLanguageTag() } } },
     headers: suspend () -> Map<String, String> = { emptyMap() },
-    http: OkHttpClient = OkHttpClient(),
+    /** The host's HTTP client, such as one with its own interceptors. Made on the first request if not given. */
+    http: OkHttpClient? = null,
 ) {
     public val client: EngineClient = EngineClient(
         EngineConfiguration(engine, channel, languages, registry.components, headers),

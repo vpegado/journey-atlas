@@ -22,5 +22,6 @@ Package.resolved
 # Gradle and Android
 android-renderer/.gradle/
 android-renderer/**/build/
+design-system/android/build/
 android-renderer/local.properties
 .kotlin/

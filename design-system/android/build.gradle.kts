@@ -4,6 +4,8 @@ plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    // Snapshot tests on the JVM, with no emulator; the images are in src/test/snapshots.
+    alias(libs.plugins.paparazzi)
 }
 
 android {

@@ -1,8 +1,0 @@
-/home/vpegado/Work/journey-atlas/design-system/android/src/main/kotlin/journeyatlas/designsystem/Theme.kt
-/home/vpegado/Work/journey-atlas/design-system/android/src/main/kotlin/journeyatlas/designsystem/Components.kt
-/home/vpegado/Work/journey-atlas/design-system/android/src/main/kotlin/journeyatlas/designsystem/Registry.kt
-/home/vpegado/Work/journey-atlas/design-system/android/src/main/kotlin/journeyatlas/designsystem/Gallery.kt
-/home/vpegado/Work/journey-atlas/design-system/android/src/main/kotlin/journeyatlas/designsystem/Fields.kt
-/home/vpegado/Work/journey-atlas/design-system/android/src/main/kotlin/journeyatlas/designsystem/generated/Props.kt
-/home/vpegado/Work/journey-atlas/design-system/android/src/main/kotlin/journeyatlas/designsystem/Words.kt
-/home/vpegado/Work/journey-atlas/design-system/android/src/main/kotlin/journeyatlas/designsystem/generated/Tokens.kt

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -142,7 +143,8 @@ internal fun AtlasDateField(props: DateFieldProps, scope: RenderScope) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
             OutlinedButton(
                 { picking = true },
-                Modifier.weight(1f).control().semantics { contentDescription = "${props.label}, ${date?.let { ValueFormat.Date.format(JsonPrimitive(it.toString()), language) } ?: AtlasWords.text(AtlasWords.Key.ChooseDate, language)}" },
+                shape = RoundedCornerShape(Space.radius),
+                modifier = Modifier.weight(1f).control().semantics { contentDescription = "${props.label}, ${date?.let { ValueFormat.Date.format(JsonPrimitive(it.toString()), language) } ?: AtlasWords.text(AtlasWords.Key.ChooseDate, language)}" },
             ) {
                 Text(date?.let { ValueFormat.Date.format(JsonPrimitive(it.toString()), language) } ?: AtlasWords.text(AtlasWords.Key.ChooseDate, language))
             }

@@ -10,12 +10,13 @@
 
     var body: some View {
       if context.offers(props.action) {
-        ActionButton(label: props.label, variant: props.variant ?? .primary) { context.fire(props.action) }
+        ActionButton(label: props.label, variant: props.variant ?? .secondary) { context.fire(props.action) }
       }
     }
   }
 
-  /// The design system's button, for Button and for a component's own submit.
+  /// The design system's button, for Button and for a component's own submit. Secondary unless a
+  /// journey says otherwise, as on the web.
   struct ActionButton: View {
     let label: String
     let variant: ButtonProps.Variant

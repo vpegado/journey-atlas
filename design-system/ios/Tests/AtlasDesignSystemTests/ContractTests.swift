@@ -13,6 +13,15 @@
       #expect(ComponentRegistry.atlas.components == atlasComponents.map { "\($0.component)@\($0.major)" }.sorted())
     }
 
+    @Test func componentsMdDescribesEveryComponent() throws {
+      let url = Fixtures.root.deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("design-system/native-mapping.json")
+      let mapping = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
+      let names = Set(mapping.keys.filter { !$0.hasPrefix("$") })
+      #expect(names == Set(atlasComponents.map(\.component)))
+      for name in names { #expect(mapping[name]?.value(at: "ios")?.string?.isEmpty == false, "\(name) has no iOS form") }
+    }
+
     @Test func everyFixtureDrawsWithNoFallback() throws {
       let registry = ComponentRegistry.atlas
       #expect(Fixtures.all.count == 78)

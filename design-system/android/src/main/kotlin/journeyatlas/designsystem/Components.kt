@@ -82,10 +82,10 @@ internal fun StepHeading(text: String, scope: RenderScope, center: Boolean = fal
 /** Button 1: fires one journey action. Left out when the engine does not offer it. */
 @Composable
 internal fun AtlasButton(props: ButtonProps, scope: RenderScope) {
-    if (scope.offers(props.action)) ActionButton(props.label, props.variant ?: ButtonProps.Variant.Primary) { scope.fire(props.action) }
+    if (scope.offers(props.action)) ActionButton(props.label, props.variant ?: ButtonProps.Variant.Secondary) { scope.fire(props.action) }
 }
 
-/** The design system's button, for Button and for a component's own submit. */
+/** The design system's button, for Button and for a component's own submit. Secondary unless a journey says otherwise, as on the web. */
 @Composable
 internal fun ActionButton(label: String, variant: ButtonProps.Variant, onClick: () -> Unit) {
     val shape = RoundedCornerShape(Space.radius)
@@ -126,7 +126,7 @@ internal fun AtlasForm(props: FormProps, scope: RenderScope) {
         Column(verticalArrangement = Arrangement.spacedBy(Space.s3)) {
             val submit = props.submit.props
             if (scope.offers(submit.action)) {
-                ActionButton(submit.label, submit.variant ?: ButtonProps.Variant.Primary) {
+                ActionButton(submit.label, submit.variant ?: ButtonProps.Variant.Secondary) {
                     val missing = scope.node.allNodes
                         .filter { (it.props["required"] as? JsonPrimitive)?.contentOrNull == "true" }
                         .mapNotNull { it.bind }

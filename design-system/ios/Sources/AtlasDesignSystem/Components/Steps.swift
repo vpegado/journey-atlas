@@ -24,7 +24,7 @@
         VStack(spacing: Atlas.space3) {
           let submit = props.submit.props
           if context.offers(submit.action) {
-            ActionButton(label: submit.label, variant: submit.variant ?? .primary) { send(submit.action) }
+            ActionButton(label: submit.label, variant: submit.variant ?? .secondary) { send(submit.action) }
           }
           context.render(prop: "secondaryAction")
         }

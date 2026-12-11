@@ -71,11 +71,12 @@ public struct StreamRefused: Error, Sendable, Equatable {
     }
 
     public func lines(_ request: HTTPRequest) -> AsyncThrowingStream<String, Error> {
-      var u = urlRequest(request)
-      u.timeoutInterval = .infinity
+      var streaming = urlRequest(request)
+      streaming.timeoutInterval = .infinity
+      let u = streaming
       let session = session
       return AsyncThrowingStream { continuation in
-        let task = Task {
+        let task = Task { [u, session] in
           do {
             let (bytes, response) = try await session.bytes(for: u)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0

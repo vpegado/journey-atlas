@@ -84,7 +84,7 @@ Query parameters carry the choices, so every view can be linked to from a review
 ### The state page
 
 - **Preview.** An `<iframe>` with the `/frame` page: the step drawn by the existing `stepSection`, with the host's style sheets and scripts, as a person would see it. The frame keeps the design system's styles away from the inspector's own, and lets the width switch show the step at phone and desktop sizes.
-- **Actions in the preview** do not post to the engine. The frame loads a small `inspector.js` in place of `journey.js`: on the design system's action event, it moves the parent page to the state the action's transition targets. A designer can walk the journey through its views. Actions whose guard fails on the chosen example are shown dimmed in the transitions list, but stay in the preview, marked, so a writer sees every button's copy.
+- **Actions in the preview** do not post to the engine. The frame loads a small `inspector.js` in place of `journey.js`: on the design system's action event, it moves the parent page to the state the action's transition targets. A designer can walk the journey through its views. Actions whose guard fails on the chosen example are marked in the ways-out table, and stay in the preview, so a writer sees every button's copy. Actions no person fired, such as a waiting step's check, are ignored.
 - **Locale and example** switches above the preview.
 - **Transitions out**, as a table: event, target, guard and its description, side effect, `onError`, `checkRequired`. Each target links to its state. The journey's `anyState` events and timers are listed once, below the table.
 - **Transitions in**, the states and events that lead here, so a writer can see where a person comes from.

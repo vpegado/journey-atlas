@@ -44,7 +44,7 @@ A representation of the state without an instance: `state`, `outcome`, `view` wi
 
 ### Exposing them
 
-Both endpoints show how a journey works inside: guard names, side effects and context shape. Each engine gets one option, `inspector`, `false` by default, and the hosts here read it from `INSPECTOR`, like the engines' other settings. When it is off, both answer `404 not-found`, as if they did not exist. The contract is in [Inspector](../../engines/README.md#inspector) in engines/README.md.
+Both endpoints show how a journey works inside: guard names, side effects and context shape. Each engine gets one option, `inspector`, `false` by default, and the hosts here read it from `INSPECTOR`, like the engines' other settings. When it is off, both answer `404 not-found`, as if they did not exist. The setting alone decides, in every environment, production included: there is no separate check for where the engine runs. Anyone who can reach an engine or renderer with it on can see the inspector, so a deployment that turns it on for support staff puts it behind its own access control. The contract is in [Inspector](../../engines/README.md#inspector) in engines/README.md.
 
 ### Example contexts
 
@@ -130,7 +130,10 @@ Steps 1 and 2 add to the contract without changing anything that exists, so they
 - **Renderer**: the pages against the fake engine; the chart for a fixture journey, as SVG markup; that the frame never posts; that `inspector: false` answers 404 under `/inspector/`.
 - **Host**: `hosts/web` serves the inspector for J-014 and J-015 against the Node engine.
 
+## Decisions
+
+- **Exposure in production.** `INSPECTOR` decides whether the inspector is on, in production as anywhere else; it stays off by default. See [Exposing them](#exposing-them).
+
 ## Open questions
 
-1. **Exposure in production.** Off by default in both engine and renderer is the safe start. Should a later version allow it behind the host's own authentication, for support staff following instances?
-2. **Examples per state.** One context per journey is simple, but a state such as `send-failed` may want its own. Per-state examples can be added later as `"examples": { "send-failed": { … } }` keyed by state, without breaking the first form; is that needed from the start?
+1. **Examples per state.** One context per journey is simple, but a state such as `send-failed` may want its own. Per-state examples can be added later as `"examples": { "send-failed": { … } }` keyed by state, without breaking the first form; is that needed from the start?

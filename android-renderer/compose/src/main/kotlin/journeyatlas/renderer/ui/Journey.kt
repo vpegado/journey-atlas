@@ -1,0 +1,191 @@
+package journeyatlas.renderer.ui
+
+import android.os.LocaleList
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import journeyatlas.renderer.EngineClient
+import journeyatlas.renderer.EngineConfiguration
+import journeyatlas.renderer.JourneyModel
+import journeyatlas.renderer.Messages
+import journeyatlas.renderer.Notice
+import journeyatlas.renderer.Step
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+
+/** Everything a journey needs: the engine, the host's components, and its own choices. */
+public class JourneyRenderer(
+    /** The engine's URL with its base path, such as `https://atlas.example.com/atlas`. */
+    engine: String,
+    public val registry: ComponentRegistry,
+    /** The web renderer's URL. A step the app cannot draw offers to continue there, at the same path. */
+    public val webBase: String? = null,
+    public val messages: Messages = Messages(),
+    channel: String = "android",
+    languages: () -> List<String> = { LocaleList.getDefault().let { l -> List(l.size()) { l[it].toLanguageTag() } } },
+    headers: suspend () -> Map<String, String> = { emptyMap() },
+    http: OkHttpClient = OkHttpClient(),
+) {
+    public val client: EngineClient = EngineClient(
+        EngineConfiguration(engine, channel, languages, registry.components, headers),
+        http,
+    )
+}
+
+/** Starts an instance of a journey, with an optional initial context, and shows it. */
+@Composable
+public fun Journey(renderer: JourneyRenderer, start: String, context: JsonElement? = null, modifier: Modifier = Modifier) {
+    val model = remember(renderer) { JourneyModel(renderer.client, renderer.messages) }
+    LaunchedEffect(model) { if (model.state.value.step == null) model.start(start, context) }
+    Journey(renderer, model, modifier)
+}
+
+/** Shows an instance by its URL or path, such as one from an App Link. */
+@Composable
+public fun Journey(renderer: JourneyRenderer, instance: String, modifier: Modifier = Modifier) {
+    val model = remember(renderer) { JourneyModel(renderer.client, renderer.messages) }
+    LaunchedEffect(model) { if (model.state.value.step == null) model.open(instance) }
+    Journey(renderer, model, modifier)
+}
+
+/**
+ * One journey: its current step, drawn with the host's components, and the notices around it. It
+ * shows one step at a time and replaces it with the next; the engine owns where back leads. The
+ * system back fires the step's `back` action when it has one, and otherwise leaves to the host.
+ */
+@Composable
+public fun Journey(renderer: JourneyRenderer, model: JourneyModel, modifier: Modifier = Modifier) {
+    val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val headingFocus = remember { FocusRequester() }
+    val step = state.step
+
+    BackHandler(enabled = state.offers("back")) { scope.launch { model.back() } }
+
+    // Follows the instance while the app is in the foreground, and not once the journey has ended.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(step?.href, step?.finished) {
+        if (step != null && !step.finished) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { model.follow() }
+    }
+
+    // A new step takes focus on its heading, so TalkBack announces it.
+    LaunchedEffect(state.stepIdentity) {
+        // A step whose component has no heading has nothing to focus, which is not an error.
+        if (state.stepIdentity > 0) runCatching { headingFocus.requestFocus() }.onFailure { }
+    }
+
+    Box(modifier) {
+        when {
+            step != null -> key(state.stepIdentity) {
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    state.notice?.let { NoticeBanner(it) }
+                    StepContent(renderer, model, step, RenderScopeFactory(model, state, renderer.registry, scope, headingFocus))
+                }
+            }
+            state.failure != null -> Box(Modifier.padding(16.dp)) { NoticeBanner(state.failure!!) }
+            else -> Loading()
+        }
+    }
+}
+
+private class RenderScopeFactory(
+    val model: JourneyModel,
+    val state: journeyatlas.renderer.JourneyState,
+    val registry: ComponentRegistry,
+    val scope: kotlinx.coroutines.CoroutineScope,
+    val headingFocus: FocusRequester,
+) {
+    fun of(node: journeyatlas.renderer.ViewNode) = RenderScope(node, model, state, registry, scope, headingFocus)
+}
+
+@Composable
+private fun StepContent(renderer: JourneyRenderer, model: JourneyModel, step: Step, scopes: RenderScopeFactory) {
+    val view = step.view ?: return
+    if (renderer.registry.unsupported(view).isEmpty()) {
+        scopes.of(view).Render(view)
+    } else {
+        val uri = LocalUriHandler.current
+        val web = renderer.webBase?.let { runCatching { it.toHttpUrl().resolve(step.href)?.toString() }.getOrNull() }
+        UnsupportedStep(model.text(Messages.Key.Unsupported), web?.let { model.text(Messages.Key.ContinueInBrowser) to { uri.openUri(it) } })
+    }
+}
+
+/** The renderer's notice above a step, such as after a refused event. TalkBack reads it at once. */
+@Composable
+internal fun NoticeBanner(notice: Notice) {
+    val colors = MaterialTheme.colorScheme
+    val (background, foreground) = when (notice.tone) {
+        Notice.Tone.Critical -> colors.errorContainer to colors.onErrorContainer
+        Notice.Tone.Warning -> colors.tertiaryContainer to colors.onTertiaryContainer
+        Notice.Tone.Info -> colors.secondaryContainer to colors.onSecondaryContainer
+    }
+    Surface(color = background, contentColor = foreground, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            notice.text,
+            Modifier.padding(16.dp).semantics {
+                liveRegion = if (notice.tone == Notice.Tone.Info) LiveRegionMode.Polite else LiveRegionMode.Assertive
+            },
+        )
+    }
+}
+
+/**
+ * In place of a step with a component the app cannot draw: it says so, and offers the web. Its
+ * actions are left out, so no one sends an event from a step they cannot see.
+ */
+@Composable
+internal fun UnsupportedStep(text: String, action: Pair<String, () -> Unit>?) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        action?.let { (label, open) -> Button(onClick = open) { Text(label) } }
+    }
+}
+
+/** A progress indicator, after a short wait, so a fast answer shows no flash. */
+@Composable
+private fun Loading() {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(400)
+        shown = true
+    }
+    if (shown) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+}

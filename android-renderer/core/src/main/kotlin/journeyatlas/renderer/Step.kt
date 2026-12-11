@@ -1,0 +1,102 @@
+package journeyatlas.renderer
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+/** An instance's current step: the engine's representation, with its `ETag` and language. */
+public data class Step(
+    val journey: String,
+    /** The journey version the instance runs on. */
+    val version: Int,
+    val instance: String,
+    val state: String,
+    /** Only in a final state: how the journey ended. */
+    val outcome: String? = null,
+    /** The state's view, with its copy already in [language], or null when the state has none. */
+    val view: ViewNode?,
+    val context: JsonElement = JsonObject(emptyMap()),
+    /** The actions the engine offers now, by name, each with the URL its event is posted to. */
+    val actions: Map<String, String> = emptyMap(),
+    /** `self`, `journey` and `history`, as URLs. */
+    val links: Map<String, String> = emptyMap(),
+    /** `"v<n>"`, where n grows by one with each transition. */
+    val etag: String? = null,
+    /** The language the engine chose, from `Content-Language`. */
+    val language: String = "en",
+) {
+    /** The instance's URL. */
+    public val href: String get() = links["self"].orEmpty()
+
+    /** Whether the journey has ended. */
+    public val finished: Boolean get() = outcome != null
+
+    /** The number in the `ETag`, which grows with each transition, or 0 without one. */
+    public val revision: Int get() = revisionOf(etag)
+
+    /** Whether the engine offers an action now. */
+    public fun offers(action: String): Boolean = action in actions
+
+    public companion object {
+        /** Decodes a representation, as the engine sends it as `application/vnd.journey-atlas+json`. */
+        public fun fromRepresentation(text: String, etag: String?, language: String?): Step {
+            val r = JourneyJson.decodeFromString(Representation.serializer(), text)
+            return Step(
+                journey = r.journey, version = r.version, instance = r.instance, state = r.state, outcome = r.outcome,
+                view = r.view, context = r.context ?: JsonObject(emptyMap()),
+                actions = r.actions.orEmpty().mapValues { it.value.href }, links = r.links.orEmpty().mapValues { it.value.href },
+                etag = etag, language = language ?: "en",
+            )
+        }
+
+        /** The number in an `ETag` such as `"v12"`, or 0. */
+        public fun revisionOf(etag: String?): Int =
+            etag?.substringAfter('v', "")?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 0
+    }
+
+    @Serializable
+    private data class Href(val href: String)
+
+    @Serializable
+    private data class Representation(
+        val journey: String,
+        val version: Int,
+        val instance: String,
+        val state: String,
+        val outcome: String? = null,
+        val view: ViewNode? = null,
+        val context: JsonElement? = null,
+        val actions: Map<String, Href>? = null,
+        val links: Map<String, Href>? = null,
+    )
+}
+
+/** An error the engine answers with, as `application/problem+json`. */
+public data class Problem(
+    val status: Int,
+    /** The last part of the problem's `type`, such as `invalid-input` or `guard-failed`. */
+    val slug: String,
+    val title: String = "",
+    val detail: String? = null,
+    val errors: List<FieldError> = emptyList(),
+) {
+    /** An engine field error: the field's `bind`, and a message in English for developers. */
+    @Serializable
+    public data class FieldError(val field: String, val message: String)
+
+    public companion object {
+        public fun from(text: String, status: Int): Problem {
+            val body = runCatching { JourneyJson.decodeFromString(Body.serializer(), text) }.getOrNull()
+            val slug = body?.type?.substringAfterLast('/') ?: "status-$status"
+            return Problem(status, slug, body?.title.orEmpty(), body?.detail, body?.errors.orEmpty())
+        }
+    }
+
+    @Serializable
+    private data class Body(
+        val type: String? = null,
+        val title: String? = null,
+        val detail: String? = null,
+        val errors: List<FieldError>? = null,
+    )
+}

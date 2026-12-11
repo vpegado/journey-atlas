@@ -1,0 +1,62 @@
+import Foundation
+import Testing
+@testable import AtlasDesignSystem
+
+/// The generated props decode every component in every renderer fixture.
+@Suite struct GeneratedProps {
+  static let fixtures = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().appendingPathComponent("conformance/renderer-fixtures")
+
+  func decode(_ name: String, _ props: Any) throws {
+    let data = try JSONSerialization.data(withJSONObject: props)
+    let d = JSONDecoder()
+    switch name {
+    case "Button": _ = try d.decode(ButtonProps.self, from: data)
+    case "Confirmation": _ = try d.decode(ConfirmationProps.self, from: data)
+    case "DateField": _ = try d.decode(DateFieldProps.self, from: data)
+    case "Form": _ = try d.decode(FormProps.self, from: data)
+    case "LineItems": _ = try d.decode(LineItemsProps.self, from: data)
+    case "MoneyField": _ = try d.decode(MoneyFieldProps.self, from: data)
+    case "Notice": _ = try d.decode(NoticeProps.self, from: data)
+    case "QrCode": _ = try d.decode(QrCodeProps.self, from: data)
+    case "ReviewAndConfirm": _ = try d.decode(ReviewAndConfirmProps.self, from: data)
+    case "SummaryItem": _ = try d.decode(SummaryItemProps.self, from: data)
+    case "SummaryList": _ = try d.decode(SummaryListProps.self, from: data)
+    case "TextField": _ = try d.decode(TextFieldProps.self, from: data)
+    case "Waiting": _ = try d.decode(WaitingProps.self, from: data)
+    default: Issue.record("no props type for \(name)")
+    }
+  }
+
+  func walk(_ v: Any, _ f: (String, Any) throws -> Void) rethrows {
+    if let a = v as? [Any] { for x in a { try walk(x, f) } }
+    else if let o = v as? [String: Any] {
+      if let c = o["component"] as? String { try f(String(c.split(separator: "@")[0]), o["props"] ?? [String: Any]()) }
+      for x in o.values { try walk(x, f) }
+    }
+  }
+
+  @Test func everyFixtureDecodes() throws {
+    var seen = Set<String>()
+    let files = FileManager.default.enumerator(at: Self.fixtures, includingPropertiesForKeys: nil)!
+      .compactMap { $0 as? URL }.filter { $0.lastPathComponent.hasSuffix(".ios.json") }
+    #expect(files.count == 78)
+    for url in files {
+      let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+      let view = (json["representation"] as! [String: Any])["view"] as Any
+      try walk(view) { name, props in
+        try decode(name, props)
+        seen.insert(name)
+      }
+    }
+    #expect(seen.count == atlasComponents.count)
+  }
+
+  @Test func tokensAndComponents() {
+    #expect(AtlasTokens.colorBackground == ColorToken(light: 0xFFFFFF, dark: 0x111318))
+    #expect(AtlasTokens.space4 == 16)
+    #expect(atlasComponents.contains { $0 == ("Form", 3) })
+    #expect(FormProps.component == "Form" && FormProps.major == 3)
+  }
+}

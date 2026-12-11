@@ -252,6 +252,9 @@ jobs:
       # An iPhone on the newest iOS runtime. The simulator service sometimes lists no devices at
       # first, so this asks again a few times.
       - name: Test on iOS
+        env:
+          # A snapshot that differs is written here, next to the reference it differs from.
+          TEST_RUNNER_SNAPSHOT_ARTIFACTS: ${{ runner.temp }}/snapshot-failures
         run: |
           for attempt in 1 2 3 4 5; do
             udid=$(xcrun simctl list devices available --json | python3 -c '
@@ -315,7 +318,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ios-snapshots
-          path: design-system/ios/Tests/AtlasDesignSystemTests/__Snapshots__/
+          path: |
+            design-system/ios/Tests/AtlasDesignSystemTests/__Snapshots__/
+            ${{ runner.temp }}/snapshot-failures/
           if-no-files-found: ignore
 
   android:

@@ -193,7 +193,7 @@
           Text(descriptionLabel).font(Atlas.small).foregroundStyle(Atlas.muted).accessibilityHidden(true)
           TextField("", text: field(rows, index, \.description), axis: .vertical)
             .textFieldStyle(.plain).atlasInput(invalid: false)
-            .accessibilityLabel("\(descriptionLabel), \(index + 1)")
+            .lineAccessibility(label: descriptionLabel, line: index + 1, language: language)
         }
         VStack(alignment: .leading, spacing: Atlas.space1) {
           let column = props.currency.map { "\(amountLabel) (\($0))" } ?? amountLabel
@@ -203,7 +203,7 @@
             #if os(iOS)
               .keyboardType(.decimalPad)
             #endif
-            .accessibilityLabel("\(column), \(index + 1)")
+            .lineAccessibility(label: column, line: index + 1, language: language)
         }
         .frame(maxWidth: 140)
         Button {
@@ -251,6 +251,13 @@
         ])
       }
       context.binding(props.bind).wrappedValue = .array(lines)
+    }
+  }
+  extension View {
+    /// A line's field is named as its column label reads on screen, and says which line it is in
+    /// its hint, so VoiceOver tells lines apart.
+    func lineAccessibility(label: String, line: Int, language: String) -> some View {
+      self.accessibilityLabel(label).accessibilityHint(AtlasWords.text(.line, language).replacingOccurrences(of: "{n}", with: "\(line)"))
     }
   }
 #endif

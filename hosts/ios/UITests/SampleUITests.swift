@@ -75,7 +75,7 @@ final class SampleUITests: XCTestCase {
     waitFor("What are you charging for?")
     try audit("What are you charging for?")
     type("Description", "Design, November")
-    type("Amount (SEK), 1", "12500")
+    type("Amount (SEK)", "12500")
     type("Total amount", "12500")
     tap("Due date")
     tap("Next")

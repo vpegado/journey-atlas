@@ -147,10 +147,12 @@ The texts are the renderer's own; see [Messages](#messages).
 
 With `inspector: true`, the renderer serves pages for looking through the engine's journeys without starting an instance: every state, drawn by the host's design system, with the ways in and out of it and its copy in each language. It reads the engine's [definition and preview endpoints](../engines/README.md#inspector), which the engine serves only with its own inspector option (`INSPECTOR=true` in this repository's hosts). Without them, the inspector says so. Both show how journeys work inside, so they are off by default. The setting alone decides, in production as anywhere else: where it is on, anyone who can reach the renderer can open the inspector, so put it behind the host's own access control when only some people should.
 
+The inspector is a workspace, laid out like a component explorer: a sidebar lists every journey, with its overview and its states grouped by stage, each marked with its kind as in the flow chart. A state page puts the preview on a canvas, with a toolbar above it for the language, example and width, and a panel below it with tabs for the ways out, the ways in, the copy and the view's source.
+
 | Page | Shows |
 | --- | --- |
 | `/inspector/` | Every journey: version, tier, lifecycle, owner and its health rating from the engine's dashboard |
-| `/inspector/journeys/{id}` | The journey's record, its flow chart, and its states by stage: kind, view component and where each leads |
+| `/inspector/journeys/{id}` | The journey's overview: its record, its flow chart, and its states by stage: kind, view component and where each leads |
 | `/inspector/journeys/{id}/states/{state}` | The state: a preview, its ways out with each guard and whether it holds, its ways in, and every copy key its view uses with the text in each language |
 | `/inspector/journeys/{id}/states/{state}/frame` | The preview alone, which the state page shows in an `<iframe>` |
 
@@ -159,7 +161,9 @@ With `inspector: true`, the renderer serves pages for looking through the engine
 - **Flow chart.** Drawn on the server as inline SVG, laid out by [dagre](https://github.com/dagrejs/dagre), so it needs no script. States are grouped by stage, and each is a link to its page: a step is a box with its view component, a decision a diamond, a final state a double box with its outcome, and a dot marks the initial state. Edges carry the event, the guard in brackets and the side effect below it; an `onError` or `onLoadError` edge is dashed red, and a decision's entries are dotted. Transitions from any step would draw an edge from every state, so they are a line under the chart. The chart keeps its size and scrolls sideways when it is wider than the page. The states table below it gives the same as text.
 - **Decision states** have no view: the page shows their entries in order, whether each guard holds, and the state the example leads to.
 - **Copy.** A key the engine has no text for in a language, which the engine gives back as the key itself, is marked missing.
-- **Pages** are in the first language of `Accept-Language` the renderer has text in, like the journey list, and styled by `renderer.css` and [`public/inspector.css`](public/inspector.css) from the same `--atlas-*` properties. They load neither the design system nor htmx; only the frame loads the design system.
+- **Sidebar.** Links to states keep the preview's language and width, but not its example. With [`public/workspace.js`](public/workspace.js), a search box above the tree finds journeys and states by name: `/` goes to it and Escape clears it.
+- **Panel.** With `workspace.js`, the panel's sections become tabs, which the arrow keys, Home and End move between; the tab chosen last is chosen again on the next state for the rest of the browser session. Without the script, the sections follow one another, each under its heading, and the sidebar lists everything.
+- **Pages** are in the first language of `Accept-Language` the renderer has text in, like the journey list, and styled by `renderer.css` and [`public/inspector.css`](public/inspector.css) from the same `--atlas-*` properties. They load neither the design system nor htmx, only `workspace.js`; only the frame loads the design system. On a narrow window the sidebar sits above the page.
 
 ## Developing it
 

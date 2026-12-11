@@ -1,7 +1,266 @@
 /* The journey inspector's pages, on top of renderer.css. Like it, every value is an --atlas-*
    custom property with a default, so a host's theme applies here too. */
-main.atlas-inspector {
-  max-width: calc(var(--atlas-inspector-width, 72rem) + 2 * var(--atlas-space-5, 1.5rem));
+/* The workspace: the sidebar beside the page, which fills the window. A state page's main is
+   its toolbar over the canvas, with the panel's tabs under it; other pages scroll as documents. */
+.inspector-shell {
+  display: grid;
+  grid-template-columns: var(--atlas-inspector-sidebar-width, 16rem) minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+}
+.inspector-shell[data-plain] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.inspector-shell main.inspector-main {
+  max-width: none;
+  margin: 0;
+  min-width: 0;
+  overflow: auto;
+}
+.inspector-main[data-layout='document'] {
+  padding: var(--atlas-space-6, 2rem) var(--atlas-space-6, 2rem);
+}
+.inspector-main[data-layout='document'] > * {
+  max-width: var(--atlas-inspector-width, 72rem);
+}
+.inspector-main[data-layout='canvas'] {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* The sidebar's tree of journeys and states. */
+.inspector-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--atlas-space-3, 0.75rem);
+  overflow-y: auto;
+  padding: var(--atlas-space-4, 1rem) var(--atlas-space-3, 0.75rem);
+  background: var(--atlas-color-surface, #f5f6f8);
+  border-inline-end: var(--atlas-border-width, 1px) solid var(--atlas-color-border, #d3d8df);
+  font-size: var(--atlas-font-size-sm, 0.875rem);
+}
+.atlas-inspector .inspector-brand {
+  padding: 0 var(--atlas-space-2, 0.5rem);
+  font-weight: 700;
+  font-size: var(--atlas-font-size-md, 1rem);
+  color: var(--atlas-color-text, #15181e);
+  text-decoration: none;
+}
+.inspector-search input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0 var(--atlas-space-3, 0.75rem);
+  font: inherit;
+  border: var(--atlas-border-width, 1px) solid var(--atlas-color-border, #d3d8df);
+  border-radius: 999px;
+  background: var(--atlas-color-background, #ffffff);
+  color: inherit;
+}
+.inspector-search input:focus-visible {
+  outline: var(--atlas-focus-width, 3px) solid var(--atlas-color-focus, #2c57cc);
+  outline-offset: 0;
+}
+.inspector-tree,
+.inspector-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.inspector-tree > li + li {
+  margin-top: var(--atlas-space-1, 0.25rem);
+}
+.inspector-tree summary {
+  padding: var(--atlas-space-1, 0.25rem) var(--atlas-space-2, 0.5rem);
+  border-radius: var(--atlas-radius-sm, 4px);
+  font-weight: var(--atlas-font-weight-medium, 500);
+  cursor: pointer;
+}
+.inspector-tree summary:hover {
+  background: color-mix(in srgb, var(--atlas-color-text, #15181e) 6%, transparent);
+}
+.inspector-tree summary .journey-id {
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--atlas-color-text-muted, #525a68);
+}
+.inspector-tree details > ul {
+  padding-inline-start: var(--atlas-space-3, 0.75rem);
+}
+.inspector-tree-stage > span {
+  display: block;
+  margin-top: var(--atlas-space-2, 0.5rem);
+  padding: 0 var(--atlas-space-2, 0.5rem);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--atlas-color-text-muted, #525a68);
+}
+.atlas-inspector .inspector-tree a {
+  display: flex;
+  align-items: center;
+  gap: var(--atlas-space-2, 0.5rem);
+  padding: 0.1875rem var(--atlas-space-2, 0.5rem);
+  border-radius: var(--atlas-radius-sm, 4px);
+  color: var(--atlas-color-text, #15181e);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.atlas-inspector .inspector-tree a:hover {
+  background: color-mix(in srgb, var(--atlas-color-text, #15181e) 6%, transparent);
+}
+.atlas-inspector .inspector-tree a[aria-current='page'] {
+  background: var(--atlas-color-accent, #2c57cc);
+  color: var(--atlas-color-on-accent, #ffffff);
+}
+/* Each entry's kind, drawn as in the flow chart: a box, a diamond, a double box, or a page. */
+.inspector-tree a::before {
+  content: "";
+  flex: none;
+  box-sizing: border-box;
+  width: 0.625rem;
+  height: 0.625rem;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  opacity: 0.7;
+}
+.inspector-tree a[data-kind='decision']::before {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: 0 1px;
+  border-radius: 0;
+  transform: rotate(45deg);
+}
+.inspector-tree a[data-kind='final']::before {
+  border-style: double;
+  border-width: 3px;
+}
+.inspector-tree a[data-kind='overview']::before {
+  border-width: 1.5px 1.5px 1.5px 3px;
+  border-radius: 1px;
+}
+.inspector-no-match {
+  margin: 0;
+  padding: 0 var(--atlas-space-2, 0.5rem);
+  color: var(--atlas-color-text-muted, #525a68);
+}
+
+/* A state page: the toolbar, the canvas, and the panel. */
+.inspector-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--atlas-space-2, 0.5rem) var(--atlas-space-5, 1.5rem);
+  padding: var(--atlas-space-2, 0.5rem) var(--atlas-space-4, 1rem);
+  border-bottom: var(--atlas-border-width, 1px) solid var(--atlas-color-border, #d3d8df);
+}
+.inspector-heading {
+  margin-inline-end: auto;
+}
+.inspector-heading h1 {
+  margin: 0;
+  font-size: var(--atlas-font-size-md, 1rem);
+  font-family: var(--atlas-font-family-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+}
+.inspector-heading .inspector-facts {
+  margin: 0;
+  font-size: var(--atlas-font-size-sm, 0.875rem);
+}
+.inspector-canvas {
+  flex: 1 1 60%;
+  min-height: 12rem;
+  display: flex;
+  justify-content: center;
+  overflow: auto;
+  padding: var(--atlas-space-4, 1rem);
+  background:
+    linear-gradient(45deg, color-mix(in srgb, var(--atlas-color-text, #15181e) 3%, transparent) 25%, transparent 25%) 0 0 / 1rem 1rem,
+    var(--atlas-color-surface, #f5f6f8);
+}
+.inspector-decision {
+  align-self: flex-start;
+  min-width: min(24rem, 100%);
+  padding: var(--atlas-space-4, 1rem) var(--atlas-space-5, 1.5rem);
+  background: var(--atlas-color-background, #ffffff);
+  border: var(--atlas-border-width, 1px) solid var(--atlas-color-border, #d3d8df);
+  border-radius: var(--atlas-radius-lg, 12px);
+}
+.atlas-inspector .inspector-decision h2 {
+  margin-top: 0;
+}
+.inspector-panel {
+  flex: 0 1 40%;
+  min-height: 8rem;
+  overflow: auto;
+  padding: 0 var(--atlas-space-4, 1rem) var(--atlas-space-4, 1rem);
+  border-top: var(--atlas-border-width, 1px) solid var(--atlas-color-border, #d3d8df);
+  background: var(--atlas-color-background, #ffffff);
+}
+.inspector-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: var(--atlas-space-1, 0.25rem);
+  margin: 0 calc(-1 * var(--atlas-space-4, 1rem)) var(--atlas-space-3, 0.75rem);
+  padding: 0 var(--atlas-space-3, 0.75rem);
+  background: var(--atlas-color-background, #ffffff);
+  border-bottom: var(--atlas-border-width, 1px) solid var(--atlas-color-border, #d3d8df);
+}
+.inspector-tabs [role='tab'] {
+  padding: var(--atlas-space-2, 0.5rem) var(--atlas-space-3, 0.75rem);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  font: inherit;
+  font-size: var(--atlas-font-size-sm, 0.875rem);
+  font-weight: var(--atlas-font-weight-medium, 500);
+  color: var(--atlas-color-text-muted, #525a68);
+  cursor: pointer;
+}
+.inspector-tabs [role='tab'][aria-selected='true'] {
+  color: var(--atlas-color-accent, #2c57cc);
+  border-bottom-color: currentColor;
+}
+.inspector-tabs [role='tab']:focus-visible,
+.inspector-tab:focus-visible {
+  outline: var(--atlas-focus-width, 3px) solid var(--atlas-color-focus, #2c57cc);
+  outline-offset: -3px;
+}
+/* With tabs, a section's first heading names its tab, so it is not shown twice. */
+.inspector-panel.is-tabbed .inspector-tab > h2:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.atlas-inspector .inspector-panel h2 {
+  font-size: var(--atlas-font-size-md, 1rem);
+  margin: var(--atlas-space-4, 1rem) 0 var(--atlas-space-2, 0.5rem);
+}
+
+/* On a narrow window the sidebar sits above the page, and a state page scrolls as a whole. */
+@media (max-width: 48rem) {
+  .inspector-shell {
+    display: block;
+    height: auto;
+  }
+  .inspector-sidebar {
+    max-height: 40vh;
+    border-inline-end: 0;
+    border-bottom: var(--atlas-border-width, 1px) solid var(--atlas-color-border, #d3d8df);
+  }
+  .inspector-main[data-layout='canvas'] {
+    overflow: visible;
+  }
+  .inspector-canvas {
+    min-height: 32rem;
+  }
 }
 .atlas-inspector h2 {
   font-size: var(--atlas-font-size-lg, 1.25rem);
@@ -21,20 +280,6 @@ main.atlas-inspector {
 .atlas-inspector pre {
   font-family: var(--atlas-font-family-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
   font-size: var(--atlas-font-size-sm, 0.875rem);
-}
-.inspector-breadcrumbs ol {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--atlas-space-2, 0.5rem);
-  list-style: none;
-  padding: 0;
-  margin: 0 0 var(--atlas-space-4, 1rem);
-  font-size: var(--atlas-font-size-sm, 0.875rem);
-}
-.inspector-breadcrumbs li + li::before {
-  content: "›";
-  margin-inline-end: var(--atlas-space-2, 0.5rem);
-  color: var(--atlas-color-text-muted, #525a68);
 }
 .inspector-table {
   width: 100%;
@@ -84,23 +329,27 @@ main.atlas-inspector {
 .inspector-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--atlas-space-4, 1rem);
-  align-items: end;
-  margin: var(--atlas-space-4, 1rem) 0;
+  gap: var(--atlas-space-3, 0.75rem);
+  align-items: center;
+  margin: 0;
+  font-size: var(--atlas-font-size-sm, 0.875rem);
 }
 .inspector-controls label {
   display: flex;
-  flex-direction: column;
-  gap: var(--atlas-space-1, 0.25rem);
-  font-size: var(--atlas-font-size-sm, 0.875rem);
+  align-items: center;
+  gap: var(--atlas-space-2, 0.5rem);
+  color: var(--atlas-color-text-muted, #525a68);
 }
 .inspector-controls select,
 .inspector-controls button {
-  min-height: var(--atlas-control-height, 2.75rem);
+  min-height: 2.25rem;
   font: inherit;
 }
+.inspector-controls select {
+  color: var(--atlas-color-text, #15181e);
+}
 .inspector-controls button {
-  padding: 0 var(--atlas-space-5, 1.5rem);
+  padding: 0 var(--atlas-space-4, 1rem);
   border: 0;
   border-radius: var(--atlas-radius-md, 8px);
   background: var(--atlas-color-accent, #2c57cc);
@@ -109,15 +358,20 @@ main.atlas-inspector {
 }
 .inspector-frame {
   display: block;
+  flex: 1 1 auto;
   width: 100%;
-  height: 40rem;
-  resize: vertical;
+  min-height: 100%;
   border: var(--atlas-border-width, 1px) solid var(--atlas-color-border, #d3d8df);
-  border-radius: var(--atlas-radius-lg, 12px);
+  border-radius: var(--atlas-radius-md, 8px);
   background: var(--atlas-color-background, #ffffff);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--atlas-color-text, #15181e) 12%, transparent);
 }
 .inspector-frame[data-width='narrow'] {
+  flex: 0 0 24.375rem;
   max-width: 24.375rem;
+}
+.inspector-open {
+  font-size: var(--atlas-font-size-sm, 0.875rem);
 }
 .inspector-holds[data-holds='false'],
 .inspector-missing {
@@ -134,9 +388,7 @@ main.atlas-inspector {
 .inspector-rating[data-rating='amber'] { color: var(--atlas-color-warning, #9a5b00); }
 .inspector-rating[data-rating='red'] { color: var(--atlas-color-critical, #c4213b); }
 .inspector-source {
-  margin-top: var(--atlas-space-5, 1.5rem);
-}
-.inspector-source pre {
+  margin: 0;
   overflow-x: auto;
   padding: var(--atlas-space-4, 1rem);
   background: var(--atlas-color-surface, #f5f6f8);

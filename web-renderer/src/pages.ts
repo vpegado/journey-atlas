@@ -92,8 +92,9 @@ export function createPages(opts: PagesOptions) {
 
   /**
    * A full HTML document around a body. A `step` page, the default, loads the design system and
-   * htmx; an `inspector` page loads neither, only the renderer's styles; a `frame`, a preview in
-   * the inspector, loads the design system and inspector.js in place of htmx.
+   * htmx, and puts the body in `<main>`; an `inspector` page loads neither, only the renderer's
+   * styles and the inspector's workspace script, and its body brings its own `<main>`; a `frame`,
+   * a preview in the inspector, loads the design system and inspector.js in place of htmx.
    */
   function page(title: string, locale: string, body: string, kind: PageKind = 'step'): string {
     const own = kind === 'inspector' ? ['renderer.css', 'inspector.css'] : ['renderer.css'];
@@ -112,7 +113,7 @@ export function createPages(opts: PagesOptions) {
           ]
         : kind === 'frame'
           ? [`<script src="${base}/assets/renderer/inspector.js" data-action-event="${attr(actionEvent)}"></script>`]
-          : [];
+          : [`<script src="${base}/assets/renderer/workspace.js" defer></script>`];
     return `<!doctype html>
 <html lang="${attr(locale)}">
 <head>
@@ -123,7 +124,7 @@ ${styles}
 ${[...designSystem, ...renderer].join('\n')}
 </head>
 <body>
-<main${kind === 'inspector' ? ' class="atlas-inspector"' : ''}>${body}</main>
+${kind === 'inspector' ? body : `<main>${body}</main>`}
 </body>
 </html>
 `;

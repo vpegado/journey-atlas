@@ -108,10 +108,18 @@ export function createInspector({ engine, base, messages, mapping, page, warn }:
   };
 
   const ok = (html: string): InspectorPage => ({ status: 200, html });
+  /** An inspector page: the sidebar, when there is one, beside the page's own content. */
+  const shell = (title: string, locale: string, main: string, nav = '', layout: 'document' | 'canvas' = 'document') =>
+    page(title, locale, `<div class="atlas-inspector inspector-shell"${nav ? '' : ' data-plain'}>
+${nav}<main class="inspector-main" data-layout="${layout}">
+${main}
+</main>
+</div>`, 'inspector');
+
   const notice = (key: MessageKey, locale: string, status: number): InspectorPage => {
     const ctx: RenderContext = { mapping: {}, messages, locale, context: {}, actions: new Set() };
     const text = messages.text(key, locale);
-    return { status, html: page(text, locale, `<h1>${h(messages.text('inspector.title', locale))}</h1>\n${renderNotice('critical', text, ctx)}`, 'inspector') };
+    return { status, html: shell(text, locale, `<h1>${h(messages.text('inspector.title', locale))}</h1>\n${renderNotice('critical', text, ctx)}`) };
   };
 
   /** A link to a state, or its name alone when the journey has no such state. */
@@ -139,18 +147,51 @@ export function createInspector({ engine, base, messages, mapping, page, warn }:
     return [names(def.examples) || h(t('inspector.none')), ...own].join('; ');
   }
 
-  function breadcrumbs(locale: string, def?: JourneyDefinition): string {
+  /** Every journey the engine has, with its definition, or null for one it does not give. */
+  async function catalog(): Promise<{ journeys: { id: string; name: string; version: number }[]; defs: (JourneyDefinition | null)[] }> {
+    const journeys = await engine.journeys(base, undefined);
+    return { journeys, defs: await Promise.all(journeys.map((j) => engine.definition(base, j.id))) };
+  }
+
+  /**
+   * The sidebar: every journey, its overview and its states by stage, the page shown marked as current.
+   * Links to states keep the preview's language and width, but not its example, which belongs to a journey.
+   */
+  function sidebar(cat: Awaited<ReturnType<typeof catalog>>, locale: string, current: { id?: string; state?: string; choice?: Choice } = {}): string {
     const t = (key: MessageKey) => messages.text(key, locale);
-    const items = [`<li><a href="${h(`${root}/`)}">${h(t('inspector.title'))}</a></li>`];
-    if (def) items.push(`<li><a href="${h(journeyHref(def.id))}">${h(def.name ?? def.id)}</a></li>`);
-    return `<nav class="inspector-breadcrumbs" aria-label="${h(t('inspector.title'))}"><ol>${items.join('')}</ol></nav>`;
+    const here = (yes: boolean) => (yes ? ' aria-current="page"' : '');
+    const keep: Choice | undefined = current.choice && { locale: current.choice.locale, example: undefined, width: current.choice.width };
+    const journeys = cat.journeys.map((j, i) => {
+      const def = cat.defs[i];
+      const open = current.id === j.id;
+      const groups = def
+        ? stateGroups(def).map(({ stage, states }) => {
+            const links = states
+              .map((name) => `<li><a href="${h(stateHref(j.id, name, keep))}" data-kind="${kindOf(def.machine.states[name]!)}"${here(open && current.state === name)}>${h(name)}</a></li>`)
+              .join('');
+            if (stage === null && !def.stages?.length) return links;
+            return `<li class="inspector-tree-stage"><span>${h(stage ?? t('inspector.noStage'))}</span><ul>${links}</ul></li>`;
+          })
+        : [];
+      return `<li><details${open ? ' open' : ''}><summary>${h(j.name)} <span class="journey-id">${h(j.id)}</span></summary><ul>` +
+        `<li><a href="${h(journeyHref(j.id))}" data-kind="overview"${here(open && current.state === undefined)}>${h(t('inspector.overview'))}</a></li>` +
+        `${groups.join('')}</ul></details></li>`;
+    });
+    return `<nav class="inspector-sidebar" aria-label="${h(t('inspector.journeys'))}">
+<a class="inspector-brand" href="${h(`${root}/`)}"${here(current.id === undefined)}>${h(t('inspector.title'))}</a>
+<div class="inspector-search" hidden><input type="search" placeholder="${h(t('inspector.find'))}" aria-label="${h(t('inspector.find'))}" aria-keyshortcuts="/"></div>
+<ul class="inspector-tree">
+${journeys.join('\n')}
+</ul>
+<p class="inspector-no-match" hidden>${h(t('inspector.noMatch'))}</p>
+</nav>`;
   }
 
   /** `<basePath>/inspector/`: every journey with its record and health. */
   async function listPage(locale: string): Promise<InspectorPage> {
     const t = (key: MessageKey) => messages.text(key, locale);
-    const journeys = await engine.journeys(base, undefined);
-    const [defs, health] = await Promise.all([Promise.all(journeys.map((j) => engine.definition(base, j.id))), engine.health(base)]);
+    const [cat, health] = await Promise.all([catalog(), engine.health(base)]);
+    const { journeys, defs } = cat;
     if (journeys.length && defs.every((d) => d === null)) return notice('inspector.off', locale, 200);
     const ratings = new Map((health?.journeys ?? []).map((j) => [j.id, j.overall]));
     const rows = journeys.map((j, i) => {
@@ -161,13 +202,13 @@ export function createInspector({ engine, base, messages, mapping, page, warn }:
         `<td>${rating ? `<span class="inspector-rating" data-rating="${h(rating)}">${h(rating)}</span>` : ''}</td></tr>`;
     });
     const head = ['inspector.journey', 'inspector.version', 'inspector.tier', 'inspector.lifecycle', 'inspector.owner', 'inspector.health'] as const;
-    return ok(page(t('inspector.title'), locale, `<h1>${h(t('inspector.title'))}</h1>
+    return ok(shell(t('inspector.title'), locale, `<h1>${h(t('inspector.title'))}</h1>
 <table class="inspector-table">
 <thead><tr>${head.map((k) => `<th scope="col">${h(t(k))}</th>`).join('')}</tr></thead>
 <tbody>
 ${rows.join('\n')}
 </tbody>
-</table>`, 'inspector'));
+</table>`, sidebar(cat, locale)));
   }
 
   /** A journey's definition, or the page to show instead: not found, or the engine's inspector is off. */
@@ -195,7 +236,7 @@ ${rows.join('\n')}
   /** `<basePath>/inspector/journeys/{id}`: the journey's record and its states by stage. */
   async function journeyPage(id: string, locale: string): Promise<InspectorPage> {
     const t = (key: MessageKey) => messages.text(key, locale);
-    const def = await load(id, locale);
+    const [def, cat] = await Promise.all([load(id, locale), catalog()]);
     if ('html' in def) return def;
     const record: [MessageKey, string][] = [
       ['inspector.version', h(String(def.version))],
@@ -230,8 +271,7 @@ ${rows.join('\n')}
       description: t('inspector.flowDescription'),
       words: { otherwise: t('inspector.otherwise'), onError: t('inspector.onError').toLowerCase(), onLoadError: t('inspector.onLoadError') },
     });
-    return ok(page(def.name ?? def.id, locale, `${breadcrumbs(locale)}
-<h1>${h(def.name ?? def.id)} <span class="journey-id">${h(def.id)}</span></h1>
+    return ok(shell(def.name ?? def.id, locale, `<h1>${h(def.name ?? def.id)} <span class="journey-id">${h(def.id)}</span></h1>
 <dl class="inspector-record">${dl}</dl>
 <h2>${h(t('inspector.flow'))}</h2>
 <figure class="inspector-flow">${chart}${
@@ -241,7 +281,7 @@ ${rows.join('\n')}
 <table class="inspector-table">
 <thead><tr>${head.map((k) => `<th scope="col">${h(t(k))}</th>`).join('')}</tr></thead>
 ${bodies.join('\n')}
-</table>`, 'inspector'));
+</table>`, sidebar(cat, locale, { id: def.id })));
   }
 
   /** The preview's choices from the query, checked against the journey; null when they name what it does not have. */
@@ -276,7 +316,7 @@ ${bodies.join('\n')}
       ? `<optgroup label="${h(t('inspector.stateExamples'))}">${options(own)}</optgroup><optgroup label="${h(t('inspector.journeyExamples'))}">${options(journey)}${option('', t('inspector.emptyContext'), choice.example === null)}</optgroup>`
       : `${options(journey)}${option('', t('inspector.emptyContext'), choice.example === null)}`;
     const widths = (['narrow', 'wide'] as const).map((w) => option(w, t(`inspector.${w}`), w === choice.width)).join('');
-    return `<form method="get" action="${h(stateHref(def.id, state))}" class="inspector-controls">
+    return `<form method="get" action="${h(stateHref(def.id, state))}" class="inspector-controls" aria-label="${h(t('inspector.previewOptions'))}">
 <label>${h(t('inspector.locales'))} <select name="locale">${locales}</select></label>
 <label>${h(t('inspector.example'))} <select name="example">${examples}</select></label>
 <label>${h(t('inspector.width'))} <select name="width">${widths}</select></label>
@@ -361,7 +401,7 @@ ${rows.join('\n')}
   /** `<basePath>/inspector/journeys/{id}/states/{state}`: the preview, the ways in and out, and the copy. */
   async function statePage(id: string, name: string, url: URL, locale: string, acceptLanguage: string | undefined): Promise<InspectorPage> {
     const t = (key: MessageKey) => messages.text(key, locale);
-    const def = await load(id, locale);
+    const [def, cat] = await Promise.all([load(id, locale), catalog()]);
     if ('html' in def) return def;
     const s = def.machine.states[name];
     const choice = choose(def, name, url);
@@ -374,33 +414,47 @@ ${rows.join('\n')}
     const kind = kindOf(s);
     const stage = def.stages?.find((st) => st.states.includes(name))?.id;
     const facts = [
+      `<a href="${h(journeyHref(def.id))}">${h(def.name ?? def.id)}</a>`,
       h(t(`inspector.${kind}`)) + (kind === 'final' && s.outcome ? `: ${h(s.outcome)}` : ''),
       ...(stage ? [`${h(t('inspector.stage'))}: ${h(stage)}`] : []),
       ...(name === def.machine.initial ? [h(t('inspector.initial'))] : []),
     ];
     let shown: string;
+    let tools = '';
     if (kind === 'decision') {
       const branches = (preview.always ?? []).map((b) =>
         `<li>${stateLink(def, b.target, choice)}${b.guard ? ` <code>${h(b.guard)}</code> <span class="inspector-holds" data-holds="${b.passes}">${h(t(b.passes ? 'inspector.yes' : 'inspector.no'))}</span>` : ''}</li>`);
-      shown = `<h2>${h(t('inspector.decision'))}</h2>
+      shown = `<div class="inspector-decision">
+<h2>${h(t('inspector.decision'))}</h2>
 <ol class="inspector-list">${branches.join('')}</ol>
-${preview.next ? `<p>${h(t('inspector.decisionNext'))} ${stateLink(def, preview.next, choice)}.</p>` : ''}`;
+${preview.next ? `<p>${h(t('inspector.decisionNext'))} ${stateLink(def, preview.next, choice)}.</p>` : ''}
+</div>`;
     } else {
       const frame = `${journeyHref(id)}/states/${enc(name)}/frame?${query(choice)}`;
-      shown = `<h2>${h(t('inspector.preview'))}</h2>
-<iframe class="inspector-frame" data-width="${choice.width}" src="${h(frame)}" title="${h(t('inspector.previewOf').replace('{state}', name))}"></iframe>`;
+      shown = `<iframe class="inspector-frame" data-width="${choice.width}" src="${h(frame)}" title="${h(t('inspector.previewOf').replace('{state}', name))}"></iframe>`;
+      tools = `<a class="inspector-open" href="${h(frame)}" target="_blank" rel="noopener">${h(t('inspector.openFrame'))}</a>`;
     }
-    const source = s.view ? `<details class="inspector-source"><summary>${h(t('inspector.source'))}</summary><pre><code>${h(JSON.stringify(s.view, null, 2))}</code></pre></details>` : '';
-    return ok(page(`${name}: ${def.name ?? def.id}`, locale, `${breadcrumbs(locale, def)}
-<h1>${h(name)}</h1>
-<p class="inspector-facts">${facts.join(' · ')}</p>
+    // The panel's tabs; each is a section whose heading names it, so without the workspace script they read in order.
+    const tab = (key: string, content: string) => (content.trim() ? `<section class="inspector-tab" id="inspector-tab-${key}" data-tab="${key}">\n${content}\n</section>` : '');
+    const source = s.view ? `<h2>${h(t('inspector.source'))}</h2>\n<pre class="inspector-source"><code>${h(JSON.stringify(s.view, null, 2))}</code></pre>` : '';
+    const tabs = [
+      tab('out', `${waysOut(def, s, preview, choice, locale)}\n${kind === 'step' ? anyStateList(def, locale) : ''}`),
+      tab('in', waysIn(def, name, choice, locale)),
+      tab('copy', await copyTable(def, s, name, choice, locale)),
+      tab('source', source),
+    ].filter(Boolean);
+    return ok(shell(`${name}: ${def.name ?? def.id}`, locale, `<div class="inspector-toolbar">
+<div class="inspector-heading"><h1>${h(name)}</h1>
+<p class="inspector-facts">${facts.join(' · ')}</p></div>
 ${controls(def, name, choice, locale)}
+${tools}
+</div>
+<div class="inspector-canvas" data-width="${choice.width}">
 ${shown}
-${waysOut(def, s, preview, choice, locale)}
-${kind === 'step' ? anyStateList(def, locale) : ''}
-${waysIn(def, name, choice, locale)}
-${await copyTable(def, s, name, choice, locale)}
-${source}`, 'inspector'));
+</div>
+<div class="inspector-panel">
+${tabs.join('\n')}
+</div>`, sidebar(cat, locale, { id: def.id, state: name, choice }), 'canvas'));
   }
 
   /**

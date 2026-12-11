@@ -157,7 +157,9 @@ test('the journey list shows each journey with its record and health', async () 
     // Inspector pages load the renderer's styles, but no design system and no htmx.
     assert.ok(html.includes('<link rel="stylesheet" href="/atlas/assets/renderer/inspector.css">'));
     assert.ok(!html.includes('acme.css') && !html.includes('htmx') && !html.includes('acme.js'));
-    assert.ok(html.includes('<main class="atlas-inspector">'));
+    assert.ok(html.includes('<div class="atlas-inspector inspector-shell">\n<nav class="inspector-sidebar" aria-label="Journeys">'));
+    assert.ok(html.includes('<main class="inspector-main" data-layout="document">'));
+    assert.ok(html.includes('<script src="/atlas/assets/renderer/workspace.js" defer></script>'));
     assert.equal((await app.get('/atlas/inspector')).status, 200);
     assert.equal((await app.get('/atlas/inspector/', { 'Accept-Language': 'sv' })).html.includes('<h1>Resinspektör</h1>'), true);
   } finally {
@@ -215,7 +217,7 @@ test('a state page previews the step with the first example, and lists its ways 
   try {
     const { status, html } = await app.get('/atlas/inspector/journeys/T-1/states/edit', { 'Accept-Language': 'en-GB' });
     assert.equal(status, 200);
-    assert.ok(html.includes('<p class="inspector-facts">Step · Stage: enter · initial</p>'));
+    assert.ok(html.includes('<p class="inspector-facts"><a href="/atlas/inspector/journeys/T-1">Test journey</a> · Step · Stage: enter · initial</p>'));
     assert.ok(
       html.includes(
         '<iframe class="inspector-frame" data-width="narrow" src="/atlas/inspector/journeys/T-1/states/edit/frame?locale=en&amp;example=named" title="Preview of edit"></iframe>',
@@ -236,7 +238,7 @@ test('a state page previews the step with the first example, and lists its ways 
     assert.ok(html.includes('<h2>Ways in</h2>\n<ul class="inspector-list"><li>initial</li><li><a href="/atlas/inspector/journeys/T-1/states/check?locale=en&amp;example=named">check</a>: decision</li></ul>'));
     assert.ok(html.includes('<tr><th scope="row"><code>t1.edit.title</code></th><td lang="en">Who are you?</td><td lang="sv">Vem är du?</td></tr>'));
     assert.ok(html.includes('<tr><th scope="row"><code>common.save</code></th><td lang="en">Save</td><td lang="sv">Spara</td></tr>'));
-    assert.ok(html.includes('<summary>View source</summary>'));
+    assert.ok(html.includes('<h2>Source</h2>\n<pre class="inspector-source"><code>{\n  &quot;component&quot;: &quot;Form@3&quot;,'));
     // One preview for the page, then one per locale for the copy; all with the example's context.
     const previews = calls.filter((c) => c.path.endsWith('/preview'));
     assert.deepEqual(previews.map((c) => [c.language, c.body]), [['en-GB', { name: 'Kim' }], ['en', { name: 'Kim' }], ['sv', { name: 'Kim' }]]);
@@ -293,11 +295,51 @@ test("a state's own examples come first, and apply only to that state", async ()
   }
 });
 
+test('every page has the sidebar of journeys and states, and a state page its toolbar, canvas and tabs', async () => {
+  const app = await serve();
+  try {
+    const { html } = await app.get('/atlas/inspector/journeys/T-1/states/edit?locale=sv&example=&width=wide');
+    // The tree: the journey open, its overview, its states by stage with their kinds, and this state current.
+    // Links to states keep the language and width, but not the example.
+    assert.ok(html.includes('<a class="inspector-brand" href="/atlas/inspector/">Journey inspector</a>'));
+    assert.ok(html.includes('<input type="search" placeholder="Find a journey or state" aria-label="Find a journey or state" aria-keyshortcuts="/">'));
+    assert.ok(
+      html.includes(
+        '<li><details open><summary>Test journey <span class="journey-id">T-1</span></summary><ul>' +
+          '<li><a href="/atlas/inspector/journeys/T-1" data-kind="overview">Overview</a></li>' +
+          '<li class="inspector-tree-stage"><span>enter</span><ul><li><a href="/atlas/inspector/journeys/T-1/states/edit?locale=sv&amp;width=wide" data-kind="step" aria-current="page">edit</a></li></ul></li>' +
+          '<li class="inspector-tree-stage"><span>done</span><ul><li><a href="/atlas/inspector/journeys/T-1/states/sent?locale=sv&amp;width=wide" data-kind="final">sent</a></li></ul></li>' +
+          '<li class="inspector-tree-stage"><span>Not in a stage</span><ul><li><a href="/atlas/inspector/journeys/T-1/states/check?locale=sv&amp;width=wide" data-kind="decision">check</a>',
+      ),
+    );
+    assert.ok(html.includes('<main class="inspector-main" data-layout="canvas">\n<div class="inspector-toolbar">\n<div class="inspector-heading"><h1>edit</h1>'));
+    assert.ok(html.includes('<form method="get" action="/atlas/inspector/journeys/T-1/states/edit" class="inspector-controls" aria-label="Preview options">'));
+    assert.ok(html.includes('<a class="inspector-open" href="/atlas/inspector/journeys/T-1/states/edit/frame?locale=sv&amp;example=&amp;width=wide" target="_blank" rel="noopener">Open preview alone</a>'));
+    assert.ok(html.includes('<div class="inspector-canvas" data-width="wide">\n<iframe class="inspector-frame" data-width="wide"'));
+    // The panel's sections, in order; the workspace script makes them tabs.
+    const tabs = [...html.matchAll(/<section class="inspector-tab" id="inspector-tab-(\w+)" data-tab="\w+">\n<h2>([^<]*)<\/h2>/g)].map((m) => [m[1], m[2]]);
+    assert.deepEqual(tabs, [['out', 'Ways out'], ['in', 'Ways in'], ['copy', 'Copy'], ['source', 'Source']]);
+
+    // The overview and the list are current in the tree when shown.
+    assert.ok((await app.get('/atlas/inspector/journeys/T-1')).html.includes('<a href="/atlas/inspector/journeys/T-1" data-kind="overview" aria-current="page">Overview</a>'));
+    assert.ok((await app.get('/atlas/inspector/')).html.includes('<a class="inspector-brand" href="/atlas/inspector/" aria-current="page">Journey inspector</a>'));
+    // A decision state shows its branches on the canvas, with no frame to open.
+    const check = await app.get('/atlas/inspector/journeys/T-1/states/check');
+    assert.ok(check.html.includes('<div class="inspector-canvas" data-width="narrow">\n<div class="inspector-decision">\n<h2>Decision</h2>'));
+    assert.ok(!check.html.includes('inspector-open'));
+    // A page with nothing to list has no sidebar.
+    assert.ok((await app.get('/atlas/inspector/journeys/T-9')).html.includes('<div class="atlas-inspector inspector-shell" data-plain>'));
+    assert.equal((await app.get('/atlas/assets/renderer/workspace.js')).status, 200);
+  } finally {
+    app.close();
+  }
+});
+
 test('copy a locale has no text for is marked missing', async () => {
   const app = await serve();
   try {
     const { html } = await app.get('/atlas/inspector/journeys/T-1/states/sent');
-    assert.ok(html.includes('<p class="inspector-facts">Final: success · Stage: done</p>'));
+    assert.ok(html.includes('<p class="inspector-facts"><a href="/atlas/inspector/journeys/T-1">Test journey</a> · Final: success · Stage: done</p>'));
     assert.ok(html.includes('<tr><th scope="row"><code>t1.sent</code></th><td lang="en">Thanks, &lt;b&gt;{name}&lt;/b&gt;</td><td class="inspector-missing">Missing</td></tr>'));
     assert.ok(!html.includes('<h2>From any step</h2>'));
     assert.ok(!html.includes('<h2>Ways out</h2>'));

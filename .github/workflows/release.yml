@@ -72,8 +72,11 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
+  # A job is skipped when any job before it was, as release-please is on a manual run, unless its
+  # condition says otherwise: these two only need the job just before them.
   build:
     needs: target
+    if: ${{ !cancelled() && needs.target.result == 'success' }}
     uses: ./.github/workflows/build.yml
     with:
       ref: ${{ needs.target.outputs.tag }}
@@ -81,6 +84,7 @@ jobs:
   attach:
     name: Attach packages
     needs: [target, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

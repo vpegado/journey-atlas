@@ -1,70 +1,84 @@
-/* Page layout around the design system's elements. Every value comes from tokens.css. */
+/* Page layout around the design system's elements: the journey list and the space around a step.
+   Every value is an --atlas-* custom property, so a host can set it from its own tokens; the
+   value after each name is used when the host does not. */
 html {
-  background: var(--ds-color-background);
-  color: var(--ds-color-text);
-  font-family: var(--ds-font-family-sans);
-  line-height: var(--ds-font-line-height-normal);
+  background: var(--atlas-color-background, #ffffff);
+  color: var(--atlas-color-text, #15181e);
+  font-family: var(--atlas-font-family-sans, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+  line-height: var(--atlas-font-line-height-normal, 1.5);
 }
 body {
   margin: 0;
 }
 main {
   box-sizing: border-box;
-  max-width: calc(var(--ds-content-width) + 2 * var(--ds-space-5));
+  max-width: calc(var(--atlas-content-width, 36rem) + 2 * var(--atlas-space-5, 1.5rem));
   margin: 0 auto;
-  padding: var(--ds-space-6) var(--ds-space-5);
+  padding: var(--atlas-space-6, 2rem) var(--atlas-space-5, 1.5rem);
 }
 #journey {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-5);
+  gap: var(--atlas-space-5, 1.5rem);
 }
 h1 {
-  font-size: var(--ds-font-size-xl);
-  margin: 0 0 var(--ds-space-5);
+  font-size: var(--atlas-font-size-xl, 1.625rem);
+  margin: 0 0 var(--atlas-space-5, 1.5rem);
 }
 .journeys {
   list-style: none;
   padding: 0;
   margin: 0;
   display: grid;
-  gap: var(--ds-space-3);
+  gap: var(--atlas-space-3, 0.75rem);
 }
 .journeys form {
   display: flex;
-  gap: var(--ds-space-4);
+  gap: var(--atlas-space-4, 1rem);
   align-items: center;
   justify-content: space-between;
-  padding: var(--ds-space-4);
-  border: var(--ds-border-width) solid var(--ds-color-border);
-  border-radius: var(--ds-radius-lg);
-  background: var(--ds-color-surface);
+  padding: var(--atlas-space-4, 1rem);
+  border: var(--atlas-border-width, 1px) solid var(--atlas-color-border, #d3d8df);
+  border-radius: var(--atlas-radius-lg, 12px);
+  background: var(--atlas-color-surface, #f5f6f8);
 }
 .journey-name {
-  font-weight: var(--ds-font-weight-medium);
+  font-weight: var(--atlas-font-weight-medium, 500);
 }
 .journey-id {
-  color: var(--ds-color-text-muted);
+  color: var(--atlas-color-text-muted, #525a68);
   font-weight: normal;
-  font-family: var(--ds-font-family-mono);
-  font-size: var(--ds-font-size-sm);
-  margin-inline-start: var(--ds-space-2);
+  font-family: var(--atlas-font-family-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  font-size: var(--atlas-font-size-sm, 0.875rem);
+  margin-inline-start: var(--atlas-space-2, 0.5rem);
 }
 .journeys button {
-  min-height: var(--ds-control-height);
-  padding: 0 var(--ds-space-5);
+  min-height: var(--atlas-control-height, 2.75rem);
+  padding: 0 var(--atlas-space-5, 1.5rem);
   border: 0;
-  border-radius: var(--ds-radius-md);
-  background: var(--ds-color-accent);
-  color: var(--ds-color-on-accent);
+  border-radius: var(--atlas-radius-md, 8px);
+  background: var(--atlas-color-accent, #2c57cc);
+  color: var(--atlas-color-on-accent, #ffffff);
   font: inherit;
-  font-weight: var(--ds-font-weight-medium);
+  font-weight: var(--atlas-font-weight-medium, 500);
   cursor: pointer;
 }
 .journeys button:hover {
-  background: var(--ds-color-accent-hover);
+  background: var(--atlas-color-accent-hover, #2246a8);
 }
 .journeys button:focus-visible {
-  outline: var(--ds-focus-width) solid var(--ds-color-focus);
-  outline-offset: var(--ds-focus-offset);
+  outline: var(--atlas-focus-width, 3px) solid var(--atlas-color-focus, #2c57cc);
+  outline-offset: var(--atlas-focus-offset, 2px);
+}
+/* The renderer's own notices, when the design system's mapping has no Notice component. */
+.atlas-notice {
+  padding: var(--atlas-space-4, 1rem);
+  border-inline-start: 4px solid var(--atlas-color-border, #c9ced8);
+  background: var(--atlas-color-surface, #f6f7f9);
+}
+.atlas-notice[data-tone='warning'] {
+  border-color: #b26b00;
+}
+.atlas-notice[data-tone='critical'] {
+  border-color: #c4213b;
 }

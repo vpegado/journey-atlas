@@ -45,11 +45,11 @@ The scope is optional. Leave it out when a change spans several areas.
 | --- | --- |
 | `engines` | The shared contract, or all three engines at once |
 | `node`, `elixir`, `java` | One engine library |
-| `hosts` | This repository's hosts in `hosts/` |
+| `hosts` | This repository's hosts in `hosts/`, including the web front end |
 | `conformance` | The conformance suite |
 | `bench` | The benchmark |
 | `design-system` | Tokens, component schemas and web components |
-| `renderer` | The web renderer |
+| `renderer` | The web renderer library |
 | `journeys`, `schemas`, `copy` | This repository's journeys, JSON Schemas and copy catalog |
 | `deps` | Dependency updates |
 | `release` | Release pull requests, written by release-please |

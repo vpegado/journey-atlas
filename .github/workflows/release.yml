@@ -1,7 +1,8 @@
 # Keeps a release pull request open on main, built from the Conventional Commits since the last
 # release. Merging it bumps the version everywhere it is written, updates CHANGELOG.md, tags the
-# merge commit vX.Y.Z and publishes the GitHub release. The engines are then built, tested and
-# packed from that commit by the Build workflow, and their packages attached to the release.
+# merge commit vX.Y.Z and publishes the GitHub release. The engines and the web renderer are then
+# built, tested and packed from that commit by the Build workflow, and their packages attached to
+# the release.
 # See CONTRIBUTING.md.
 name: Release
 
@@ -48,7 +49,6 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: engine-*
           path: packages
       - name: Upload to the release
         env:
@@ -60,7 +60,9 @@ jobs:
           cp packages/engine-node/*.tgz "upload/journey-atlas-engine-node-$VERSION.tgz"
           cp packages/engine-elixir/journey_atlas.tar "upload/journey_atlas-$VERSION.tar"
           cp packages/engine-java/journey-atlas-engine.jar "upload/journey-atlas-engine-$VERSION.jar"
+          cp packages/web-renderer/*.tgz "upload/journey-atlas-web-renderer-$VERSION.tgz"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             "upload/journey-atlas-engine-node-$VERSION.tgz#Node engine (npm package)" \
             "upload/journey_atlas-$VERSION.tar#Elixir engine (Hex package)" \
-            "upload/journey-atlas-engine-$VERSION.jar#Java engine (Maven jar)"
+            "upload/journey-atlas-engine-$VERSION.jar#Java engine (Maven jar)" \
+            "upload/journey-atlas-web-renderer-$VERSION.tgz#Web renderer (npm package)"

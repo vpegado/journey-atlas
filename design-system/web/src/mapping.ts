@@ -1,12 +1,20 @@
-// How each component schema becomes web elements. A server-side web renderer follows this map,
-// and the tests check it against the schemas and the elements, so the three cannot drift apart.
+// How each component schema becomes web elements. The web renderer follows this map (it has the
+// shape of the renderer's WebMapping), and the tests check it against the schemas and the
+// elements, so the three cannot drift apart.
 
 /** How one schema prop appears on the web. */
 export type PropMapping =
-  /** An attribute on the element. With `fromContext`, the prop is a context path, and the attribute gets the value found there. */
-  | { attribute: string; fromContext?: true }
-  /** The element's text content, for the prop that is its main copy. */
-  | { content: true }
+  /**
+   * An attribute on the element. With `fromContext`, the prop is a context path, and the attribute
+   * gets the value found there. With `action`, the prop names an engine action: the renderer
+   * leaves the element out when the engine does not offer it.
+   */
+  | { attribute: string; fromContext?: true; action?: true }
+  /**
+   * The element's text content, for the prop that is its main copy. With `fromContext`, the prop
+   * is a context path, and the text is the value found there, formatted by `format`.
+   */
+  | { content: true; fromContext?: true }
   /** A nested component placed in a named slot. */
   | { slot: string }
   /** Data the renderer turns into child elements; see `note`. */
@@ -22,7 +30,7 @@ export interface ComponentMapping {
 export const WEB_MAPPING: Record<string, ComponentMapping> = {
   Button: {
     tag: 'ds-button',
-    props: { label: { content: true }, action: { attribute: 'action' }, variant: { attribute: 'variant' } },
+    props: { label: { content: true }, action: { attribute: 'action', action: true }, variant: { attribute: 'variant' } },
   },
   Form: {
     tag: 'ds-form',
@@ -104,7 +112,7 @@ export const WEB_MAPPING: Record<string, ComponentMapping> = {
     tag: 'ds-summary-item',
     props: {
       label: { attribute: 'label' },
-      value: { renderer: 'The value at this context path becomes the element\'s text, formatted by `format`.' },
+      value: { content: true, fromContext: true },
       format: { renderer: 'text, number, currency or date, formatted for the step\'s locale.' },
       currency: { renderer: 'The currency code the currency format uses.' },
       action: { slot: 'action' },

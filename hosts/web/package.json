@@ -1,0 +1,24 @@
+{
+  "name": "journey-atlas-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "This repository's web front end: the web renderer with the design system in design-system/web",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build:design-system": "npm --prefix ../../design-system/web run build",
+    "start": "node --conditions=source src/main.ts",
+    "dev": "node --conditions=source --watch-path=src --watch-path=../../web-renderer/src --watch-path=../../web-renderer/public --watch-path=../../design-system/web/src/mapping.ts src/main.ts",
+    "typecheck": "tsc -p .",
+    "test": "node --conditions=source --test --test-concurrency=1"
+  },
+  "dependencies": {
+    "@journey-atlas/web-renderer": "file:../../web-renderer"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2"
+  }
+}

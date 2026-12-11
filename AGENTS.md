@@ -7,10 +7,11 @@ Journey Atlas is a framework for journey portfolio management. Start with [READM
 | Folder | What it is |
 | --- | --- |
 | `engines/` | The journey runtime as libraries in Node, Elixir and Java, and their shared contract in `engines/README.md` |
-| `hosts/` | This repository's projects on each engine library: its journeys' handlers, configuration and startup |
+| `hosts/` | This repository's projects on each library: its journeys' handlers, configuration and startup on each engine, and its web front end in `hosts/web` |
 | `conformance/` | Black-box tests every engine must pass |
 | `journeys/`, `schemas/`, `copy/` | This repository's journeys, JSON Schemas and copy catalog |
-| `design-system/`, `web-renderer/` | The design system and the HTML renderer in front of any engine |
+| `design-system/` | This repository's design system: tokens, component schemas and web components |
+| `web-renderer/` | The HTML renderer in front of any engine, as a library with the host's design system |
 | `bench/` | The benchmark |
 | `docs/design/` | Design documents |
 
@@ -28,7 +29,8 @@ Tool versions are in `mise.toml`. Start Postgres first with `engines/postgres.sh
 | `hosts/java` | `mvn package`, `java -jar target/journey-atlas-host.jar --validate` |
 | Conformance | `conformance/run.sh node` (or `elixir`, `java`), from the repository root |
 | `design-system/web` | `npm install`, `npm run typecheck`, `npm test`, `npm run build` |
-| `web-renderer` | `npm install`, `npm run typecheck`, `npm test` (needs the design system built) |
+| `web-renderer` | `npm install`, `npm run typecheck`, `npm test` |
+| `hosts/web` | `npm install`, `npm run typecheck`, `npm test` (needs the design system built, `hosts/node` installed and Postgres) |
 
 A change to the shared contract goes into all three engines and `engines/README.md` together, with a conformance test, and must pass `conformance/run.sh` on every engine.
 

@@ -1,9 +1,9 @@
 // Turns a step's view, as the engine returns it, into HTML made of design system elements.
-// Which prop becomes an attribute, a slot or text content comes from the design system's mapping.
-import { WEB_MAPPING } from '../../design-system/web/src/mapping.ts';
+// Which prop becomes an attribute, a slot or text content comes from the host's mapping.
 import { formatValue } from './format.ts';
 import type { Format } from './format.ts';
-import { message } from './messages.ts';
+import type { WebMapping } from './mapping.ts';
+import type { Messages } from './messages.ts';
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
@@ -14,6 +14,9 @@ export interface ViewNode {
 }
 
 export interface RenderContext {
+  /** The host design system's elements for each component. */
+  mapping: WebMapping;
+  messages: Messages;
   locale: string;
   /** The instance's context, for prefilled values and summary items. */
   context: { [key: string]: Json };
@@ -56,21 +59,40 @@ function attribute(name: string, value: Json | undefined): string {
 
 const componentName = (ref: string) => ref.split('@')[0]!;
 
+export type Tone = 'info' | 'warning' | 'critical';
+
+/**
+ * A notice from the renderer itself, such as a conflict or an error, as the design system's
+ * `Notice` component with its `tone` and `message` props, or as a plain element without one.
+ */
+export function renderNotice(tone: Tone, text: string, ctx: RenderContext, extra = '', slot?: string): string {
+  const notice = ctx.mapping.Notice;
+  if (notice?.props.tone && notice.props.message) {
+    return renderNode({ component: 'Notice', props: { tone, message: text } }, ctx, slot, extra);
+  }
+  return `<div role="${tone === 'info' ? 'status' : 'alert'}" class="atlas-notice" data-tone="${tone}"${attribute('slot', slot)}${extra}>${escapeHtml(text)}</div>`;
+}
+
 /**
  * Renders one node and everything under it. `slot` places it in a parent's named slot, and
  * `extra` adds attributes, such as `data-step` on a step's root element.
  */
 export function renderNode(node: ViewNode, ctx: RenderContext, slot?: string, extra = ''): string {
   const name = componentName(node.component);
-  const mapping = WEB_MAPPING[name];
+  const mapping = Object.hasOwn(ctx.mapping, name) ? ctx.mapping[name] : undefined;
   if (!mapping) {
     ctx.warn?.(`no web mapping for component "${node.component}"`);
-    return `<ds-notice tone="warning"${attribute('slot', slot)}${extra}>${escapeHtml(message('unsupported', ctx.locale))}</ds-notice>`;
+    return renderNotice('warning', ctx.messages.text('unsupported', ctx.locale), ctx, extra, slot);
   }
   const props = node.props ?? {};
 
-  // A button for an action the engine does not offer, because its guard fails, is left out.
-  if (name === 'Button' && !ctx.actions.has(String(props.action))) return '';
+  // An element for an action the engine does not offer, because its guard fails, is left out.
+  let actionAttr = '';
+  for (const [prop, m] of Object.entries(mapping.props)) {
+    if (!('action' in m && m.action) || props[prop] === undefined) continue;
+    if (!ctx.actions.has(String(props[prop]))) return '';
+    actionAttr += attribute('data-action', String(props[prop]));
+  }
 
   let attrs = attribute('slot', slot) + extra;
   let content = '';
@@ -86,6 +108,11 @@ export function renderNode(node: ViewNode, ctx: RenderContext, slot?: string, ex
       const shown = m.fromContext && typeof value === 'string' ? (getPath(ctx.context, value) ?? null) : value;
       attrs += attribute(m.attribute, shown);
     }
+    else if ('content' in m && m.fromContext && typeof value === 'string') {
+      // A context path: the text is the value found there, formatted for the locale.
+      const currency = typeof props.currency === 'string' ? props.currency : undefined;
+      content += escapeHtml(formatValue(getPath(ctx.context, value), props.format as Format | undefined, ctx.locale, currency));
+    }
     else if ('content' in m) content += escapeHtml(typeof value === 'string' ? value : String(value));
     else if ('slot' in m && isObject(value)) slotted += renderNode(value as unknown as ViewNode, ctx, m.slot);
   }
@@ -96,13 +123,8 @@ export function renderNode(node: ViewNode, ctx: RenderContext, slot?: string, ex
     attrs += attribute('error', ctx.errors?.get(props.bind));
   }
 
-  if (name === 'SummaryItem' && typeof props.value === 'string') {
-    const currency = typeof props.currency === 'string' ? props.currency : undefined;
-    content = escapeHtml(formatValue(getPath(ctx.context, props.value), props.format as Format | undefined, ctx.locale, currency));
-  }
-
   const children = mapping.children ? (node.children ?? []).map((child) => renderNode(child, ctx)).join('') : '';
-  return `<${mapping.tag}${attrs}>${content}${slotted}${children}</${mapping.tag}>`;
+  return `<${mapping.tag}${attrs}${actionAttr}>${content}${slotted}${children}</${mapping.tag}>`;
 }
 
 /** The heading of a view, for the page title. */

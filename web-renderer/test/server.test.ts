@@ -1,0 +1,173 @@
+// The renderer as a host mounts it: under a base path, with its own design system and messages,
+// in front of a fake engine.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { createRenderer, EngineClient } from '../src/index.ts';
+import type { RendererHandler, RendererOptions } from '../src/index.ts';
+import { DESIGN_SYSTEM } from './fixture.ts';
+
+const MEDIA = 'application/vnd.journey-atlas+json; version=1';
+
+const step = {
+  journey: 'T-1',
+  version: 1,
+  instance: 'i1',
+  state: 'edit',
+  view: {
+    component: 'Form@1',
+    props: { title: 'Who?', submit: { component: 'Button', props: { label: 'Save', action: 'save' } } },
+    children: [{ component: 'TextField', props: { bind: 'name', label: 'Name' } }],
+  },
+  context: { name: 'Kim' },
+  actions: { save: { method: 'POST', href: '/atlas/journeys/T-1/instances/i1/events/save' } },
+  links: { self: { href: '/atlas/journeys/T-1/instances/i1' } },
+};
+
+/** An engine under /atlas that knows one journey and one instance, and records what it is asked. */
+function fakeEngine(calls: string[]): EngineClient {
+  const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': MEDIA, 'Content-Language': 'en', ETag: '"v1"', ...headers } });
+  return new EngineClient('http://engine.test', async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    calls.push(`${init?.method ?? 'GET'} ${path}`);
+    if (path === '/atlas/journeys') return json(200, { journeys: [{ id: 'T-1', name: 'Test journey', version: 1 }] });
+    if (path === '/atlas/journeys/T-1/instances' && init?.method === 'POST') return json(201, step, { Location: step.links.self.href });
+    if (path === '/atlas/journeys/T-1/instances/i1' && init?.method !== 'POST') return json(200, step);
+    if (path.endsWith('/events/save')) {
+      return new Response(JSON.stringify({ type: 'https://atlas.example.com/problems/invalid-input', title: 'Invalid', status: 422, errors: [{ field: 'name', message: 'is required' }] }), {
+        status: 422,
+        headers: { 'Content-Type': 'application/problem+json' },
+      });
+    }
+    return new Response(JSON.stringify({ type: 'https://atlas.example.com/problems/not-found', title: 'Not found', status: 404 }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/problem+json' },
+    });
+  });
+}
+
+async function serve(handler: RendererHandler, fallback = false) {
+  const server = createServer((req, res) =>
+    handler(req, res, fallback ? () => void res.writeHead(200, { 'Content-Type': 'text/plain' }).end('the host app') : undefined),
+  );
+  await new Promise<void>((r) => server.listen(0, r));
+  return { base: `http://localhost:${(server.address() as AddressInfo).port}`, close: () => server.close() };
+}
+
+const renderer = (calls: string[], over: Partial<RendererOptions> = {}) =>
+  createRenderer({ engine: fakeEngine(calls), designSystem: DESIGN_SYSTEM, basePath: '/atlas/', log: () => {}, ...over });
+
+test('pages load the design system and the renderer under the base path', async () => {
+  const calls: string[] = [];
+  const app = await serve(renderer(calls));
+  try {
+    const html = await (await fetch(`${app.base}/atlas/`)).text();
+    assert.ok(html.includes('<link rel="stylesheet" href="/atlas/assets/acme.css">'));
+    assert.ok(html.includes('<link rel="stylesheet" href="/atlas/assets/renderer/renderer.css">'));
+    assert.ok(html.includes('<script type="module" src="https://cdn.example.com/acme.js"></script>'));
+    assert.ok(html.includes('<script src="/atlas/assets/legacy.js"></script>'));
+    assert.ok(html.includes('<script src="/atlas/assets/renderer/journey.js" data-action-event="acme-action"></script>'));
+    assert.ok(html.includes('action="/atlas/journeys/T-1/instances"'));
+    assert.deepEqual(calls, ['GET /atlas/journeys']);
+
+    for (const path of ['/atlas/assets/acme.css', '/atlas/assets/renderer/htmx.min.js', '/atlas/assets/renderer/journey.js']) {
+      assert.equal((await fetch(`${app.base}${path}`)).status, 200, path);
+    }
+    for (const path of ['/atlas/assets/journey.js', '/atlas/assets/renderer/acme.css', '/atlas/assets/constructor']) {
+      assert.equal((await fetch(`${app.base}${path}`)).status, 404, path);
+    }
+  } finally {
+    app.close();
+  }
+});
+
+test('the engine paths are pages, and the engine is called with the base path', async () => {
+  const calls: string[] = [];
+  const app = await serve(renderer(calls));
+  try {
+    const started = await fetch(`${app.base}/atlas/journeys/T-1/instances`, { method: 'POST', redirect: 'manual' });
+    assert.equal(started.status, 303);
+    assert.equal(started.headers.get('location'), '/atlas/journeys/T-1/instances/i1');
+
+    const html = await (await fetch(`${app.base}/atlas/journeys/T-1/instances/i1`)).text();
+    assert.ok(html.includes('hx-trigger="acme-action"'));
+    assert.ok(html.includes('<acme-button slot="submit" action="save" data-action="save">Save</acme-button>'));
+    assert.ok(html.includes('<acme-text-field name="name" label="Name" value="Kim"></acme-text-field>'));
+
+    const failed = await fetch(`${app.base}/atlas/journeys/T-1/instances/i1/events/save`, {
+      method: 'POST',
+      headers: { 'HX-Request': 'true', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '' }),
+    });
+    const section = await failed.text();
+    assert.ok(section.includes('<acme-notice data-renderer-notice tone="critical">Check the highlighted fields.</acme-notice>'));
+    assert.ok(section.includes('error="Fill in this field."'));
+    assert.deepEqual(calls, [
+      'POST /atlas/journeys/T-1/instances',
+      'GET /atlas/journeys/T-1/instances/i1',
+      'POST /atlas/journeys/T-1/instances/i1/events/save',
+      'GET /atlas/journeys/T-1/instances/i1',
+    ]);
+  } finally {
+    app.close();
+  }
+});
+
+test('other paths are left to the host, or answered 404 without one', async () => {
+  const calls: string[] = [];
+  const mounted = await serve(renderer(calls), true);
+  const alone = await serve(renderer(calls));
+  try {
+    for (const path of ['/', '/elsewhere', '/atlas/nowhere', '/atlasx/journeys']) {
+      assert.equal(await (await fetch(`${mounted.base}${path}`)).text(), 'the host app', path);
+      assert.equal((await fetch(`${alone.base}${path}`)).status, 404, path);
+    }
+    assert.deepEqual(calls, []);
+  } finally {
+    mounted.close();
+    alone.close();
+  }
+});
+
+test('a host can add languages, change messages and turn the journey list off', async () => {
+  const calls: string[] = [];
+  const app = await serve(
+    renderer(calls, {
+      journeyList: false,
+      messages: { de: { invalidInput: 'Bitte prüfen Sie die markierten Felder.' }, en: { 'field.required': 'Required.' } },
+    }),
+  );
+  try {
+    assert.equal((await fetch(`${app.base}/atlas/`)).status, 404);
+    const failed = await fetch(`${app.base}/atlas/journeys/T-1/instances/i1/events/save`, {
+      method: 'POST',
+      headers: { 'HX-Request': 'true', 'Content-Type': 'application/json', 'Accept-Language': 'de-DE' },
+      body: '{}',
+    });
+    const section = await failed.text();
+    // The step's language comes from the engine; the renderer's own text for German falls back to English.
+    assert.ok(section.includes('Check the highlighted fields.'));
+    assert.ok(section.includes('error="Required."'));
+    const missing = await fetch(`${app.base}/atlas/journeys/T-1/instances/nope`, { headers: { 'Accept-Language': 'de-DE' } });
+    assert.equal(missing.status, 404);
+  } finally {
+    app.close();
+  }
+});
+
+test('without a Notice in the mapping, the renderer draws its notices as plain elements', async () => {
+  const { Notice: _, ...mapping } = DESIGN_SYSTEM.mapping;
+  const app = await serve(renderer([], { designSystem: { ...DESIGN_SYSTEM, mapping } }));
+  try {
+    const failed = await fetch(`${app.base}/atlas/journeys/T-1/instances/i1/events/save`, {
+      method: 'POST',
+      headers: { 'HX-Request': 'true', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.ok((await failed.text()).includes('<div role="alert" class="atlas-notice" data-tone="critical" data-renderer-notice>Check the highlighted fields.</div>'));
+  } finally {
+    app.close();
+  }
+});

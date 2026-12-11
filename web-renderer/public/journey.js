@@ -1,18 +1,21 @@
-// The htmx extension that connects the design system's ds-action event to the engine's events.
-// A step's <section> carries hx-trigger="ds-action" and the available actions in data-actions;
-// this extension posts to the action's URL, with the values a ds-form attached, as JSON.
+// The htmx extension that connects the design system's action event to the engine's events.
+// The event's name is in this script's data-action-event. A step's <section> carries it in
+// hx-trigger and the available actions in data-actions; this extension posts to the action's
+// URL, with the values a form attached to the event, as JSON.
 (function () {
   'use strict';
+
+  var ACTION = document.currentScript.dataset.actionEvent;
 
   var shownState = null; // the state on screen when the last request was sent
   var pending = null; // a user action that arrived while a request was in flight
   var behind = 0; // a newer version the engine announced while a request was in flight
 
-  htmx.defineExtension('ds-journey', {
+  htmx.defineExtension('atlas-journey', {
     onEvent: function (name, evt) {
       if (name === 'htmx:configRequest') {
         var trigger = evt.detail.triggeringEvent;
-        if (!trigger || trigger.type !== 'ds-action') return true;
+        if (!trigger || trigger.type !== ACTION) return true;
         var actions = JSON.parse(evt.detail.elt.dataset.actions || '{}');
         var href = actions[trigger.detail.action];
         if (!href) {
@@ -50,7 +53,7 @@
   // While a request is in flight, htmx drops new ones. A waiting step's automatic check can be
   // dropped, but not a person's click: keep the last one and send it once the step is updated.
   document.addEventListener(
-    'ds-action',
+    ACTION,
     function (e) {
       var section = document.getElementById('journey');
       if (!section || !section.contains(e.target) || !section.classList.contains('htmx-request')) return;
@@ -63,9 +66,9 @@
   function replay(section, action) {
     var actions = JSON.parse(section.dataset.actions || '{}');
     if (!actions[action]) return;
-    var source = section.querySelector('ds-button[action="' + CSS.escape(action) + '"]');
+    var source = section.querySelector('[data-action="' + CSS.escape(action) + '"]');
     // From the button itself, so a surrounding form checks and adds its fields as usual.
-    (source || section).dispatchEvent(new CustomEvent('ds-action', { detail: { action: action }, bubbles: true, composed: true }));
+    (source || section).dispatchEvent(new CustomEvent(ACTION, { detail: { action: action }, bubbles: true, composed: true }));
   }
 
   // Every window that shows an instance follows it, wherever it changes: in another window, on
@@ -121,8 +124,9 @@
   document.addEventListener('visibilitychange', follow);
 
   function focusStep(step) {
-    customElements
-      .whenDefined(step.localName)
+    // A custom element may still be loading; a plain element is ready now.
+    var ready = step.localName.indexOf('-') > 0 ? customElements.whenDefined(step.localName) : Promise.resolve();
+    ready
       .then(function () {
         return step.updateComplete;
       })
@@ -156,18 +160,14 @@
     } else behind = 0;
   });
 
-  // When the renderer cannot be reached, say so above the step instead of doing nothing.
+  // When the renderer cannot be reached, say so above the step instead of doing nothing, with the
+  // notice the renderer put in the section's template, in the step's language.
   function offline() {
     var section = document.getElementById('journey');
-    if (!section || section.querySelector('[data-offline]')) return;
-    var notice = document.createElement('ds-notice');
-    notice.setAttribute('tone', 'critical');
-    notice.setAttribute('data-offline', '');
-    notice.textContent =
-      section.lang === 'sv'
-        ? 'Det gick inte att nå tjänsten. Kontrollera anslutningen och försök igen.'
-        : "We couldn't reach the service. Check your connection and try again.";
-    section.prepend(notice);
+    var template = section && section.querySelector('template[data-offline-notice]');
+    if (!template || section.querySelector('[data-offline]')) return;
+    var notice = template.content.firstElementChild;
+    if (notice) template.after(notice.cloneNode(true));
   }
   document.addEventListener('htmx:sendError', offline);
   document.addEventListener('htmx:responseError', offline);

@@ -27,7 +27,7 @@ Triggers one journey action. Its label says what happens, such as Send invoice. 
 | Prop | Type | Required | Web | Notes |
 | --- | --- | --- | --- | --- |
 | `label` | copy key | Yes | Text content |  |
-| `action` | action name | Yes | `action` attribute |  |
+| `action` | action name | Yes | `action` attribute; left out when the engine does not offer the action |  |
 | `variant` | `primary` \| `secondary` \| `danger` |  | `variant` attribute |  |
 
 ## Confirmation
@@ -133,7 +133,7 @@ One label and value in a SummaryList. The value is read from the journey context
 | Prop | Type | Required | Web | Notes |
 | --- | --- | --- | --- | --- |
 | `label` | copy key | Yes | `label` attribute |  |
-| `value` | string | Yes | Renderer: The value at this context path becomes the element's text, formatted by `format`. | Context path of the value, such as invoice.amount. |
+| `value` | string | Yes | Text content: the value at this context path, formatted by `format` | Context path of the value, such as invoice.amount. |
 | `format` | `text` \| `number` \| `currency` \| `date` |  | Renderer: text, number, currency or date, formatted for the step's locale. | How to show the value. Defaults to text. |
 | `currency` | string |  | Renderer: The currency code the currency format uses. | ISO 4217 code, required by the currency format. |
 | `action` | [Button](#button) |  | `action` slot | A way to change this value, such as Change client. It leads to the step where the value is entered. |

@@ -1,18 +1,28 @@
 {
-  "name": "journey-atlas-web-renderer",
+  "name": "@journey-atlas/web-renderer",
   "version": "0.1.0",
-  "private": true,
-  "description": "Serves journeys to browsers as HTML: renders each step from an engine's JSON API with the design system's web components and htmx",
+  "description": "Serves journeys to browsers as HTML: renders each step from an engine's JSON API with the host's design system and htmx",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "public"
+  ],
   "scripts": {
-    "build:design-system": "npm --prefix ../design-system/web run build",
-    "start": "node src/main.ts",
-    "dev": "node --watch src/main.ts",
-    "typecheck": "tsc -p .",
-    "test": "node --test --test-concurrency=1"
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "test": "node --test",
+    "typecheck": "tsc -p ."
   },
   "dependencies": {
     "htmx.org": "^2.0.11",

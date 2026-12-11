@@ -10,15 +10,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
+import { createServer } from 'node:http';
 import type { Server } from 'node:http';
-import { EngineClient } from '../src/engine.ts';
-import { createRenderer } from '../src/server.ts';
-import { ASSETS } from '../src/main.ts';
+import { renderer } from '../src/main.ts';
 
-const root = fileURLToPath(new URL('../../', import.meta.url));
+const root = fileURLToPath(new URL('../../../', import.meta.url));
 const ENGINE_PORT = 4199;
 const work = mkdtempSync(join(tmpdir(), 'renderer-e2e-'));
-const postgres = (...args: string[]) => spawnSync(join(root, 'engines/postgres.sh'), args, { stdio: ['ignore', 'ignore', 'inherit'] });
+// With POSTGRES_URL=postgres://user@host:port, as in CI, the database is made on that server with psql.
+const postgresUrl = process.env.POSTGRES_URL;
+const sql = (statement: string) => spawnSync('psql', [`${postgresUrl}/postgres`, '-qXc', statement], { stdio: ['ignore', 'ignore', 'inherit'] });
+const postgres = (...args: string[]) => {
+  if (!postgresUrl) return spawnSync(join(root, 'engines/postgres.sh'), args, { stdio: ['ignore', 'ignore', 'inherit'] });
+  if (args[0] === 'start') return { status: 0 };
+  return sql(args[0] === 'createdb' ? `CREATE DATABASE ${args[1]}` : `DROP DATABASE IF EXISTS ${args.at(-1)} WITH (FORCE)`);
+};
 const database = `atlas_renderer_e2e_${process.pid}`;
 let engine: ChildProcess;
 let server: Server;
@@ -34,7 +40,9 @@ before(async () => {
       ...process.env,
       PORT: String(ENGINE_PORT),
       WORKERS: '1',
-      DATABASE_URL: `postgres://atlas@localhost:${process.env.PGPORT ?? 5432}/${database}?host=${encodeURIComponent(join(root, 'engines/.postgres'))}`,
+      DATABASE_URL: postgresUrl
+        ? `${postgresUrl}/${database}`
+        : `postgres://atlas@localhost:${process.env.PGPORT ?? 5432}/${database}?host=${encodeURIComponent(join(root, 'engines/.postgres'))}`,
       ANALYTICS_LOG: join(work, 'analytics.ndjson'),
     },
     stdio: 'ignore',
@@ -47,7 +55,7 @@ before(async () => {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
-  server = createRenderer({ engine: new EngineClient(`http://localhost:${ENGINE_PORT}`), assets: ASSETS, log: (l) => logs.push(l) });
+  server = createServer(renderer(`http://localhost:${ENGINE_PORT}`, (l) => logs.push(l)));
   await new Promise<void>((r) => server.listen(0, r));
   base = `http://localhost:${(server.address() as AddressInfo).port}`;
 });
@@ -92,12 +100,13 @@ test('the start page lists the journeys, and serves the assets', async () => {
   assert.equal(res.status, 200);
   assert.match(html, /<html lang="sv">/);
   assert.ok(html.includes('action="/journeys/J-014/instances"'));
-  for (const name of ['tokens.css', 'ds.js', 'htmx.min.js', 'idiomorph-ext.min.js', 'journey.js', 'renderer.css']) {
+  for (const name of ['tokens.css', 'ds.js', 'atlas-theme.css', 'renderer/htmx.min.js', 'renderer/idiomorph-ext.min.js', 'renderer/journey.js', 'renderer/renderer.css']) {
     const asset = await fetch(`${base}/assets/${name}`);
     assert.equal(asset.status, 200, name);
     assert.match(asset.headers.get('content-type')!, name.endsWith('.css') ? /text\/css/ : /text\/javascript/);
   }
   assert.equal((await fetch(`${base}/assets/../package.json`)).status, 404);
+  assert.equal((await fetch(`${base}/assets/renderer/../../package.json`)).status, 404);
 });
 
 test('J-014 from start to sent, in Swedish', async () => {
@@ -123,7 +132,7 @@ test('J-014 from start to sent, in Swedish', async () => {
   assert.ok(confirm.html.includes('<ds-summary-item label="Förfallodag">31 december 2026</ds-summary-item>'));
 
   // Change client leads back to the first step, with the client as entered.
-  assert.ok(confirm.html.includes('<ds-summary-item label="Kund">Acme AB<ds-button slot="action" action="edit-client">Ändra kund</ds-button></ds-summary-item>'));
+  assert.ok(confirm.html.includes('<ds-summary-item label="Kund">Acme AB<ds-button slot="action" action="edit-client" data-action="edit-client">Ändra kund</ds-button></ds-summary-item>'));
   const client = await act(confirm.html, 'edit-client', {}, lang);
   assert.ok(client.html.includes('data-state="add-client"'));
   assert.ok(client.html.includes('value="billing@acme.example"'));
@@ -154,7 +163,7 @@ test('invalid input shows the step again with field errors and the values entere
   const res = await act(html, 'save', { 'client.name': '', 'client.email': 'not-an-email' }, 'en');
   assert.equal(res.status, 200);
   assert.ok(res.html.includes('data-state="add-client"'));
-  assert.ok(res.html.includes('<ds-notice tone="critical" data-renderer-notice>Check the highlighted fields.</ds-notice>'));
+  assert.ok(res.html.includes('<ds-notice data-renderer-notice tone="critical">Check the highlighted fields.</ds-notice>'));
   assert.match(res.html, /<ds-text-field name="client\.name"[^>]* error="Fill in this field\."/);
   assert.ok(res.html.includes('value="not-an-email"'));
 });
@@ -162,7 +171,7 @@ test('invalid input shows the step again with field errors and the values entere
 test('a failed guard keeps the values and says why', async () => {
   const { html } = await start('en');
   const res = await act(html, 'save', { 'client.name': 'Acme AB', 'client.email': 'not-an-email' }, 'en');
-  assert.ok(res.html.includes('data-renderer-notice>Some details are missing or not valid.'));
+  assert.ok(res.html.includes('data-renderer-notice tone="critical">Some details are missing or not valid.'));
   assert.ok(res.html.includes('value="Acme AB"'));
 });
 
@@ -194,14 +203,14 @@ test('J-015: BankID on another device, polled until identified, in Swedish', asy
   const path = res.headers.get('location')!;
   const first = await (await fetch(`${base}${path}`, { headers: { 'Accept-Language': lang } })).text();
   assert.ok(first.includes('data-state="choose-device"'));
-  assert.ok(first.includes('slot="secondary-action" action="this-device">BankID på den här enheten</ds-button>'));
+  assert.ok(first.includes('slot="secondary-action" action="this-device" data-action="this-device">BankID på den här enheten</ds-button>'));
 
   const waiting = await act(first, 'other-device', {}, lang);
   assert.ok(waiting.html.includes('data-state="waiting-qr"'));
   assert.match(waiting.html, /<ds-waiting data-step heading="Identifiera dig med BankID" message="Starta BankID-appen i din mobil[^"]*" action="collect" interval="2">/);
   const qr = (html: string) => html.match(/<ds-qr-code value="(bankid\.[^"]+)"/)![1]!;
   assert.match(qr(waiting.html), /^bankid\.[0-9a-f-]{36}\.0\.[0-9a-f]{64}$/);
-  assert.ok(waiting.html.includes('slot="cancel" action="cancel">Avbryt</ds-button>'));
+  assert.ok(waiting.html.includes('slot="cancel" action="cancel" data-action="cancel">Avbryt</ds-button>'));
 
   const poll1 = await act(waiting.html, 'collect', {}, lang);
   assert.ok(poll1.html.includes('data-state="waiting-qr"'));

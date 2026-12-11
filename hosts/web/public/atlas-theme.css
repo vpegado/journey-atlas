@@ -1,0 +1,30 @@
+/* The web renderer's page style (--atlas-*) from this repository's design system tokens. */
+:root {
+  --atlas-border-width: var(--ds-border-width);
+  --atlas-color-accent: var(--ds-color-accent);
+  --atlas-color-accent-hover: var(--ds-color-accent-hover);
+  --atlas-color-background: var(--ds-color-background);
+  --atlas-color-border: var(--ds-color-border);
+  --atlas-color-focus: var(--ds-color-focus);
+  --atlas-color-on-accent: var(--ds-color-on-accent);
+  --atlas-color-surface: var(--ds-color-surface);
+  --atlas-color-text: var(--ds-color-text);
+  --atlas-color-text-muted: var(--ds-color-text-muted);
+  --atlas-content-width: var(--ds-content-width);
+  --atlas-control-height: var(--ds-control-height);
+  --atlas-focus-offset: var(--ds-focus-offset);
+  --atlas-focus-width: var(--ds-focus-width);
+  --atlas-font-family-mono: var(--ds-font-family-mono);
+  --atlas-font-family-sans: var(--ds-font-family-sans);
+  --atlas-font-line-height-normal: var(--ds-font-line-height-normal);
+  --atlas-font-size-sm: var(--ds-font-size-sm);
+  --atlas-font-size-xl: var(--ds-font-size-xl);
+  --atlas-font-weight-medium: var(--ds-font-weight-medium);
+  --atlas-radius-lg: var(--ds-radius-lg);
+  --atlas-radius-md: var(--ds-radius-md);
+  --atlas-space-2: var(--ds-space-2);
+  --atlas-space-3: var(--ds-space-3);
+  --atlas-space-4: var(--ds-space-4);
+  --atlas-space-5: var(--ds-space-5);
+  --atlas-space-6: var(--ds-space-6);
+}

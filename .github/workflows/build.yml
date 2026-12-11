@@ -1,5 +1,6 @@
-# Builds, tests and packs the three engine libraries, and checks that this repository's hosts
-# still build and run their tests on them, then runs the conformance suite on each engine.
+# Builds, tests and packs the three engine libraries and the web renderer, and checks that this
+# repository's hosts still build and run their tests on them, then runs the conformance suite on
+# each engine.
 # Tool versions follow mise.toml; Maven is the one on the runner image, which matches it.
 # The Release workflow also calls it, and attaches the packages it uploads to the release.
 name: Build
@@ -158,6 +159,65 @@ jobs:
         with:
           name: engine-java
           path: engines/java/target/journey-atlas-engine.jar
+          if-no-files-found: error
+
+  web-renderer:
+    name: Web renderer
+    runs-on: ubuntu-24.04
+    services:
+      postgres: *postgres
+    env:
+      # The end-to-end test makes its throwaway database on this server, with the runner's psql.
+      POSTGRES_URL: postgres://atlas@localhost:5432
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            web-renderer/package-lock.json
+            design-system/web/package-lock.json
+            hosts/web/package-lock.json
+            engines/node/package-lock.json
+            hosts/node/package-lock.json
+
+      - name: Install
+        working-directory: web-renderer
+        run: npm ci
+      - name: Typecheck
+        working-directory: web-renderer
+        run: npm run typecheck
+      - name: Test
+        working-directory: web-renderer
+        run: npm test
+      - name: Pack
+        working-directory: web-renderer
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
+
+      - name: Design system
+        working-directory: design-system/web
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+      # This repository's web front end, end to end against the Node engine.
+      - name: Host
+        run: |
+          npm ci --prefix engines/node
+          npm ci --prefix hosts/node
+          npm ci --prefix hosts/web
+          npm run typecheck --prefix hosts/web
+          npm test --prefix hosts/web
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-renderer
+          path: ${{ runner.temp }}/package/*.tgz
           if-no-files-found: error
 
   conformance:

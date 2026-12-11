@@ -29,9 +29,10 @@ export class EngineClient {
     this.fetch = fetchImpl;
   }
 
-  async journeys(acceptLanguage: string | undefined): Promise<JourneySummary[]> {
-    const res = await this.call('GET', '/journeys', { acceptLanguage });
-    if (!res.ok) throw new EngineUnavailable(`GET /journeys answered ${res.status}`);
+  /** The engine's journeys, at `<basePath>/journeys`. */
+  async journeys(basePath: string, acceptLanguage: string | undefined): Promise<JourneySummary[]> {
+    const res = await this.call('GET', `${basePath}/journeys`, { acceptLanguage });
+    if (!res.ok) throw new EngineUnavailable(`GET ${basePath}/journeys answered ${res.status}`);
     return ((await res.json()) as { journeys: JourneySummary[] }).journeys;
   }
 

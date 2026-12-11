@@ -1,8 +1,85 @@
 # Web renderer
 
-Serves journeys to browsers as HTML. A separate service in front of any of the three [engines](../engines/README.md): it reads the engine's JSON API and turns each step into the [design system's](../design-system/README.md) web components, and htmx moves the user from step to step. The renderer holds no journey logic and no journey-specific code.
+`@journey-atlas/web-renderer`: serves journeys to browsers as HTML, as a library. It sits in front of any of the three [engines](../engines/README.md), reads the engine's JSON API, and turns each step into the web components of the host's design system, and htmx moves the user from step to step. The renderer holds no journey logic, no journey-specific code and no design system of its own: the host project gives it its components' mapping, scripts and style sheets.
+
+This repository's own front end, with the [design system](../design-system/README.md) in this repository, is in [`hosts/web`](../hosts/web/).
 
 [Back to Overview](../docs/design/Overview.md)
+
+## Using it in a project
+
+```sh
+npm install @journey-atlas/web-renderer
+```
+
+```ts
+import { createServer } from 'node:http';
+import { createRenderer } from '@journey-atlas/web-renderer';
+import type { DesignSystem } from '@journey-atlas/web-renderer';
+
+const designSystem: DesignSystem = {
+  mapping: {
+    Button: { tag: 'acme-button', props: { label: { content: true }, action: { attribute: 'action', action: true } } },
+    Form: { tag: 'acme-form', props: { title: { attribute: 'heading' }, submit: { slot: 'submit' } }, children: true },
+    TextField: { tag: 'acme-text-field', props: { bind: { attribute: 'name' }, label: { attribute: 'label' } } },
+    Notice: { tag: 'acme-notice', props: { tone: { attribute: 'tone' }, message: { content: true } } },
+  },
+  actionEvent: 'acme-action',
+  assets: { 'acme.js': '/srv/acme/dist/acme.js', 'acme.css': '/srv/acme/dist/acme.css' },
+  stylesheets: ['acme.css'],
+  scripts: ['acme.js'],
+};
+
+const handler = createRenderer({ engine: 'http://localhost:4001', designSystem });
+createServer(handler).listen(4000);
+```
+
+The handler also works as Express-style middleware: paths that are not the renderer's go to `next`. Without `next` they answer 404.
+
+### Options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `engine` | | The engine's URL without its base path, or an `EngineClient` |
+| `designSystem` | | The host's design system; see below |
+| `basePath` | `""` | The engine's base path. The renderer serves the same paths as the engine, so every link in the engine's answers is a page here; mount it at the same base path |
+| `messages` | | More languages, or other text, for the renderer's own messages; see [Messages](#messages) |
+| `journeyList` | `true` | Whether `<basePath>/` lists the engine's journeys, each with a Start button |
+| `log` | `console.log` | Receives one line per request, and warnings about views the mapping cannot show |
+
+### What the design system provides
+
+| `designSystem` field | Meaning |
+| --- | --- |
+| `mapping` | For each component a journey's view names, its element's tag and how each prop appears; see below |
+| `actionEvent` | The event the elements fire for an action: it bubbles and is composed, with the action's name in `detail.action`, a form's values in `detail.values`, and `detail.auto` when no person fired it, such as a waiting step's check |
+| `assets` | Files served under `<basePath>/assets/`, by name: name → path on disk |
+| `stylesheets`, `scripts` | What every page loads, in order: asset names or URLs. Scripts load as modules unless given as `{ src, module: false }` |
+
+A component's `props` map each schema prop to one of:
+
+| Mapping | Meaning |
+| --- | --- |
+| `{ attribute: 'name' }` | An attribute. With `fromContext: true` the prop is a context path, and the attribute gets the value there. With `action: true` the prop names an engine action: the element is left out when the engine does not offer it, and gets `data-action` |
+| `{ content: true }` | The element's text. With `fromContext: true` the prop is a context path, and the text is the value there, formatted for the locale by the component's `format` (`text`, `number`, `currency`, `date`) and `currency` props |
+| `{ slot: 'name' }` | A nested component, in that slot |
+| `{ renderer: 'why' }` | A prop the renderer reads for another one, such as `format`, and does not show |
+
+`children: true` puts the component's children in the element's default slot. A component that has no mapping is shown as a warning notice, and logged.
+
+The renderer shows its own notices with the mapping's `Notice` component, through its `tone` (`info`, `warning`, `critical`) and `message` props. Without one, it draws a plain `<div class="atlas-notice">`. An element with a `focusHeading()` method gets focus through it when its step is shown; any other step element is focused itself.
+
+The page around a step, and the journey list, are styled by the renderer's own `renderer.css`, from `--atlas-*` custom properties with defaults, such as `--atlas-color-accent` and `--atlas-space-5`. A host sets them from its own tokens in one of its style sheets, as [`hosts/web`](../hosts/web/public/atlas-theme.css) does.
+
+### Messages
+
+The renderer's own text, such as "This step changed in another window or tab", is in English and Swedish in [`src/messages.ts`](src/messages.ts). The `messages` option adds languages and changes any text, by language and key, and keys left out fall back to English:
+
+```ts
+createRenderer({ engine, designSystem, messages: { de: { invalidInput: 'Bitte prüfen Sie die markierten Felder.' } } });
+```
+
+Pages with no journey, such as the journey list, are in the first language of `Accept-Language` that the renderer has text in. A step's notices are in the step's language, as the engine chose it.
 
 ## How it works
 
@@ -15,19 +92,21 @@ The renderer mirrors the engine's URL space, so every link the engine returns is
 | `GET /journeys/{id}/instances/{iid}` | The current step as a full page, or as its `<section>` alone for htmx (`HX-Request: true`) |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Forwards the JSON body and `If-Match` to the engine and returns the next step |
 | `GET /journeys/{id}/instances/{iid}/changes` | Passes the engine's change stream on, and closes it when the browser goes |
-| `GET /assets/…` | `tokens.css` and `ds.js` from the design system build, htmx, and the files in `public/` |
+| `GET /assets/…` | The design system's assets, and under `/assets/renderer/` htmx, idiomorph and the files in `public/` |
 | `GET /healthz` | `ok` |
+
+Every path is under the `basePath`. The examples below use [`hosts/web`](../hosts/web/), with this repository's design system.
 
 The step for a Swedish user at Confirm details:
 
 ```html
 <section id="journey" lang="sv" data-journey="J-014" data-state="confirm-details"
          data-actions='{"send": "/journeys/J-014/instances/8f3c/events/send", "edit": "…/events/edit"}'
-         hx-ext="ds-journey" hx-trigger="ds-action" hx-target="this" hx-swap="outerHTML"
+         hx-ext="atlas-journey, morph" hx-trigger="ds-action" hx-target="this" hx-swap="outerHTML"
          hx-headers='{"If-Match": "\"v3\""}'>
   <ds-review-and-confirm data-step heading="Kontrollera din faktura">
-    <ds-button slot="primary-action" action="send" variant="primary">Skicka faktura</ds-button>
-    <ds-button slot="secondary-action" action="edit">Ändra</ds-button>
+    <ds-button slot="primary-action" action="send" variant="primary" data-action="send">Skicka faktura</ds-button>
+    <ds-button slot="secondary-action" action="edit" data-action="edit">Ändra</ds-button>
     <ds-summary-list>
       <ds-summary-item label="Kund">Acme AB</ds-summary-item>
       <ds-summary-item label="Belopp">12 500 kr</ds-summary-item>
@@ -37,14 +116,15 @@ The step for a Swedish user at Confirm details:
 </section>
 ```
 
-- **Rendering.** [`src/render.ts`](src/render.ts) follows the design system's [`mapping.ts`](../design-system/web/src/mapping.ts) for every prop: attribute, slot or text content. Copy arrives already localized from the engine. All text is HTML-escaped.
-- **Actions.** Every button fires `ds-action`. The section catches it, and [`public/journey.js`](public/journey.js), a small htmx extension, posts to that action's URL with the values a `ds-form` attached, as JSON, and with the step's `ETag` in `If-Match`. The answer replaces the section. A button for an action the engine does not offer, because its guard fails, is left out.
+- **Rendering.** [`src/render.ts`](src/render.ts) follows the host's mapping for every prop: attribute, slot or text content. Copy arrives already localized from the engine. All text is HTML-escaped.
+- **Actions.** Every button fires the design system's action event. The section catches it, and [`public/journey.js`](public/journey.js), a small htmx extension, posts to that action's URL with the values a form attached, as JSON, and with the step's `ETag` in `If-Match`. The answer replaces the section. An element for an action the engine does not offer, because its guard fails, is left out.
 - **Fields** start from the values in the context, so going back to edit shows what was entered.
-- **Summaries** read each `SummaryItem`'s context path and format it for the locale: `number`, `currency` or `date`.
+- **Summaries** read a context path, such as a `SummaryItem`'s value, and format it for the locale: `number`, `currency` or `date`.
 - **Focus.** After each swap, focus moves to the new step's heading, or to the renderer's notice when there is one, and the page title follows the step.
-- **Waiting steps.** A `ds-waiting` element fires its action on its own, such as `collect` every two seconds in [J-015](../journeys/J-015.md). When the answer is the same step again, the section is updated in place with [idiomorph](https://github.com/bigskysoftware/idiomorph) instead of replaced, so the status message is announced through its live region, focus stays where it was, and the QR code changes without a flash. A new step always replaces the old one, so no field carries over from one step to another.
+- **Waiting steps.** A waiting element, such as `ds-waiting`, fires its action on its own, such as `collect` every two seconds in [J-015](../journeys/J-015.md). When the answer is the same step again, the section is updated in place with [idiomorph](https://github.com/bigskysoftware/idiomorph) instead of replaced, so the status message is announced through its live region, focus stays where it was, and the QR code changes without a flash. A new step always replaces the old one, so no field carries over from one step to another.
 - **Several windows and devices.** Every window that shows an instance follows it, wherever it changes: in another window or browser, on another device, through another renderer, or by a timer. While the window is visible, [`public/journey.js`](public/journey.js) listens to the instance's change stream, which the renderer passes on from the engine (see [Changes](../engines/README.md#changes)). Whenever the stream is ahead of the step on screen, the window fetches the current step. A fetch that finds the version already shown changes nothing, so a notice or what the person was typing stays. A hidden window closes its stream and opens it again when it is shown. The stream's first event is the current version, so the window catches up at once. A finished journey needs no stream.
 - **Clicks during a request.** htmx drops a request while another is in flight. An automatic check can be dropped, but a click, such as Cancel during a check, is kept and sent once the step is updated, if the action is still offered.
+- **Offline.** When the renderer cannot be reached, a notice says so above the step, in the step's language. The renderer puts it in each section as a template, so the browser needs no text of its own.
 
 ### When an event fails
 
@@ -59,28 +139,17 @@ The step is shown again, as a `200` for htmx because htmx swaps only successful 
 | `502 invoke-failed` | The current step: "The service isn't responding." |
 | Engine unreachable | A notice in place of the step (`502` for a full page) |
 
-The renderer's own messages, in English and Swedish, are in [`src/messages.ts`](src/messages.ts).
+The texts are the renderer's own; see [Messages](#messages).
 
-## Running it
-
-Needs Node 24 (see [`mise.toml`](../mise.toml)) and a running engine.
+## Developing it
 
 ```sh
-(cd design-system/web && npm install && npm run build)
-cd web-renderer
 npm install
-ENGINE_URL=http://localhost:4001 PORT=4000 npm start   # then open http://localhost:4000
-npm run dev       # the same, restarting when the renderer's code or the design system mapping changes
-npm test          # rendering, plus J-014 end to end against the Node engine
-npm run typecheck
+npm run typecheck   # tsc, strict
+npm test            # rendering and the request handler, with a fixture design system and a fake engine
 ```
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `ENGINE_URL` | `http://localhost:4001` | The engine's JSON API; the Node engine's default port |
-| `PORT` | `4000` | The renderer's port |
-
-For development, run the Node engine with `npm run dev` too, so both restart on their own: the engine when a journey, schema or copy file changes, and the renderer when its code or [`mapping.ts`](../design-system/web/src/mapping.ts) changes. The engine's dev script watches the default `journeys`, `schemas` and `copy` folders, not other `JOURNEY_DIRS` or `COPY_FILES`. The renderer serves `ds.js` and `tokens.css` from the design system's `dist/` on each request, so after changing a component or a token, run `npm run build` in `design-system/web` and reload the page.
+[`test/fixture.ts`](test/fixture.ts) is a small design system of the tests' own, with `acme-*` elements, so the tests show that nothing in the renderer is tied to this repository's. The end-to-end test, against the Node engine, is in [`hosts/web`](../hosts/web/). Projects that install the package get JavaScript with type declarations, built from `src/` into `dist/` when it is packed; inside this repository, hosts run the TypeScript source through the `source` export condition.
 
 Each visible window holds one change stream open. Browsers allow only six connections to one server over HTTP/1.1, so with more than six visible windows on the renderer, new requests wait. Hidden tabs hold none. Behind a gateway that speaks HTTP/2, the streams share one connection, so the limit goes away.
 
@@ -88,7 +157,7 @@ Each visible window holds one change stream open. Browsers allow only six connec
 
 [Channel renderers](../docs/design/Architecture.md#channel-renderers) has the engine serve HTML and JSON from one instance URL. Here the renderer is its own service with the same paths, so one URL still works: put both behind a gateway that sends `Accept: text/html` to the renderer and everything else to the engine. The engines stay JSON-only and need no change to add a channel.
 
-Architecture also shows `hx-post` on each button. The renderer catches `ds-action` on the section instead, so a form can check its fields and attach their values first, and every component fires actions the same way.
+Architecture also shows `hx-post` on each button. The renderer catches the action event on the section instead, so a form can check its fields and attach their values first, and every component fires actions the same way.
 
 ## Not yet
 

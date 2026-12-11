@@ -1,0 +1,30 @@
+# Web host
+
+This repository's web front end on the [web renderer library](../../web-renderer/): it serves journeys from one engine with the [design system](../../design-system/README.md) in [`design-system/web`](../../design-system/web/). It is also an example of a host: a project of your own would give the renderer its own design system instead.
+
+| File | Role |
+| --- | --- |
+| [`src/main.ts`](src/main.ts) | The design system as the renderer uses it: its mapping, its built `ds.js` and `tokens.css`, and the `ds-action` event its components fire. Starts the renderer on `PORT` in front of `ENGINE_URL` |
+| [`public/atlas-theme.css`](public/atlas-theme.css) | Sets the renderer's `--atlas-*` page style from the design system's tokens |
+| [`test/e2e.test.ts`](test/e2e.test.ts) | J-014 and J-015 end to end, against the Node engine on a throwaway database |
+
+Needs Node 24 (see [`mise.toml`](../../mise.toml)) and a running engine.
+
+```sh
+(cd ../../design-system/web && npm install && npm run build)
+(cd ../../web-renderer && npm install)   # the renderer's own dependencies
+npm install         # links the renderer from web-renderer
+ENGINE_URL=http://localhost:4001 PORT=4000 npm start   # then open http://localhost:4000
+npm run dev         # the same, restarting when the renderer's code or the design system mapping changes
+npm run typecheck
+npm test            # end to end against the Node engine; needs it installed (hosts/node) and Postgres
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ENGINE_URL` | `http://localhost:4001` | The engine's JSON API; the Node engine's default port |
+| `PORT` | `4000` | The renderer's port |
+
+For development, run the Node engine with `npm run dev` too, so both restart on their own: the engine when a journey, schema or copy file changes, and the renderer when its code or [`mapping.ts`](../../design-system/web/src/mapping.ts) changes. The engine's dev script watches the default `journeys`, `schemas` and `copy` folders, not other `JOURNEY_DIRS` or `COPY_FILES`. The renderer serves `ds.js` and `tokens.css` from the design system's `dist/` on each request, so after changing a component or a token, run `npm run build` in `design-system/web` and reload the page.
+
+The end-to-end test makes its database on the local Postgres (`engines/postgres.sh`), or, with `POSTGRES_URL=postgres://user@host:port`, on that server with `psql`, as CI does.

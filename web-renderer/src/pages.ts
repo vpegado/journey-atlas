@@ -1,8 +1,8 @@
 // HTML documents and fragments: the page shell, the step section, the journey list and errors.
-import { escapeHtml, renderNode, viewTitle } from './render.ts';
-import type { Json, RenderContext, ViewNode } from './render.ts';
-import { message } from './messages.ts';
-import type { MessageKey } from './messages.ts';
+import { escapeHtml, renderNode, renderNotice, viewTitle } from './render.ts';
+import type { Json, RenderContext, Tone, ViewNode } from './render.ts';
+import type { WebMapping } from './mapping.ts';
+import type { MessageKey, Messages } from './messages.ts';
 
 /** The engine's JSON representation of an instance; see engines/README.md. */
 export interface Representation {
@@ -21,64 +21,9 @@ export interface StepOptions {
   locale: string;
   etag: string;
   /** A notice above the step, such as a conflict or a failed guard. */
-  notice?: { key: MessageKey; tone: 'info' | 'warning' | 'critical' };
+  notice?: { key: MessageKey; tone: Tone };
   errors?: ReadonlyMap<string, string>;
   warn?: (text: string) => void;
-}
-
-const attr = (value: string) => escapeHtml(value);
-
-/**
- * The step as a `<section id="journey">`. htmx posts to it on every `ds-action` that reaches it;
- * the client script picks the action's URL from `data-actions` and sends the form's values as
- * JSON with the step's ETag, and the response replaces the section.
- */
-export function stepSection(rep: Representation, opts: StepOptions): string {
-  const actions = Object.fromEntries(Object.entries(rep.actions).map(([name, a]) => [name, a.href]));
-  const ctx: RenderContext = {
-    locale: opts.locale,
-    context: rep.context,
-    actions: new Set(Object.keys(actions)),
-    ...(opts.errors ? { errors: opts.errors } : {}),
-    ...(opts.warn ? { warn: opts.warn } : {}),
-  };
-  const notice = opts.notice
-    ? `<ds-notice tone="${opts.notice.tone}" data-renderer-notice>${escapeHtml(message(opts.notice.key, opts.locale))}</ds-notice>`
-    : '';
-  const body = rep.view
-    ? renderNode(rep.view, ctx, undefined, ' data-step')
-    : `<ds-notice tone="info" data-step>${escapeHtml(message('ended', opts.locale))}</ds-notice>`;
-  return `<section id="journey" lang="${attr(opts.locale)}" data-journey="${attr(rep.journey)}" data-state="${attr(rep.state)}"${
-    rep.outcome ? ` data-outcome="${attr(rep.outcome)}"` : ''
-  } data-etag="${attr(opts.etag)}" data-title="${attr(viewTitle(rep.view) ?? rep.journey)}" data-actions="${attr(JSON.stringify(actions))}" hx-ext="ds-journey, morph" hx-post="${attr(rep.links.self?.href ?? '')}" hx-trigger="ds-action" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-headers="${attr(
-    JSON.stringify({ 'If-Match': opts.etag }),
-  )}">${notice}${body}</section>`;
-}
-
-/** A full HTML document around a body. */
-export function page(title: string, locale: string, body: string): string {
-  return `<!doctype html>
-<html lang="${attr(locale)}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)}</title>
-<link rel="stylesheet" href="/assets/tokens.css">
-<link rel="stylesheet" href="/assets/renderer.css">
-<script type="module" src="/assets/ds.js"></script>
-<script src="/assets/htmx.min.js"></script>
-<script src="/assets/idiomorph-ext.min.js"></script>
-<script src="/assets/journey.js"></script>
-</head>
-<body>
-<main>${body}</main>
-</body>
-</html>
-`;
-}
-
-export function stepPage(rep: Representation, opts: StepOptions): string {
-  return page(viewTitle(rep.view) ?? rep.journey, opts.locale, stepSection(rep, opts));
 }
 
 export interface JourneySummary {
@@ -87,24 +32,114 @@ export interface JourneySummary {
   version: number;
 }
 
-/** The start page: every journey the engine serves, each with a button that starts it. */
-export function journeyListPage(journeys: JourneySummary[], locale: string): string {
-  const items = journeys
-    .map(
-      (j) => `<li><form method="post" action="/journeys/${encodeURIComponent(j.id)}/instances">
+/** A script a page loads: an asset name or a URL, as a module unless `module` is false. */
+export type Script = string | { src: string; module?: boolean };
+
+export interface PagesOptions {
+  mapping: WebMapping;
+  messages: Messages;
+  /** The path everything is served under, without a trailing slash; "" for the root. */
+  base: string;
+  /** The event the design system's elements fire for an action. */
+  actionEvent: string;
+  stylesheets: readonly string[];
+  scripts: readonly Script[];
+}
+
+export type Pages = ReturnType<typeof createPages>;
+
+const attr = (value: string) => escapeHtml(value);
+
+export function createPages(opts: PagesOptions) {
+  const { mapping, messages, base, actionEvent } = opts;
+  const text = (key: MessageKey, locale: string) => messages.text(key, locale);
+  const context = (locale: string): RenderContext => ({ mapping, messages, locale, context: {}, actions: new Set() });
+
+  /** An asset name becomes its URL under the base path; anything with a slash or colon is a URL already. */
+  const url = (ref: string) => (/^[\w.-]+$/.test(ref) ? `${base}/assets/${ref}` : ref);
+
+  /** Kept in every section, so the browser can say it is offline in the step's language. */
+  const offlineTemplate = (locale: string) =>
+    `<template data-offline-notice>${renderNotice('critical', text('offline', locale), context(locale), ' data-offline')}</template>`;
+
+  /**
+   * The step as a `<section id="journey">`. htmx posts to it on every action event that reaches
+   * it; the client script picks the action's URL from `data-actions` and sends the form's values
+   * as JSON with the step's ETag, and the response replaces the section.
+   */
+  function stepSection(rep: Representation, step: StepOptions): string {
+    const actions = Object.fromEntries(Object.entries(rep.actions).map(([name, a]) => [name, a.href]));
+    const ctx: RenderContext = {
+      mapping,
+      messages,
+      locale: step.locale,
+      context: rep.context,
+      actions: new Set(Object.keys(actions)),
+      ...(step.errors ? { errors: step.errors } : {}),
+      ...(step.warn ? { warn: step.warn } : {}),
+    };
+    const notice = step.notice ? renderNotice(step.notice.tone, text(step.notice.key, step.locale), ctx, ' data-renderer-notice') : '';
+    const body = rep.view ? renderNode(rep.view, ctx, undefined, ' data-step') : renderNotice('info', text('ended', step.locale), ctx, ' data-step');
+    return `<section id="journey" lang="${attr(step.locale)}" data-journey="${attr(rep.journey)}" data-state="${attr(rep.state)}"${
+      rep.outcome ? ` data-outcome="${attr(rep.outcome)}"` : ''
+    } data-etag="${attr(step.etag)}" data-title="${attr(viewTitle(rep.view) ?? rep.journey)}" data-actions="${attr(JSON.stringify(actions))}" hx-ext="atlas-journey, morph" hx-post="${attr(rep.links.self?.href ?? '')}" hx-trigger="${attr(actionEvent)}" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-headers="${attr(
+      JSON.stringify({ 'If-Match': step.etag }),
+    )}">${offlineTemplate(step.locale)}${notice}${body}</section>`;
+  }
+
+  /** A full HTML document around a body. */
+  function page(title: string, locale: string, body: string): string {
+    const styles = [...opts.stylesheets.map(url), `${base}/assets/renderer/renderer.css`]
+      .map((href) => `<link rel="stylesheet" href="${attr(href)}">`)
+      .join('\n');
+    const scripts = opts.scripts
+      .map((s) => (typeof s === 'string' ? { src: s, module: true } : s))
+      .map((s) => `<script${s.module === false ? '' : ' type="module"'} src="${attr(url(s.src))}"></script>`)
+      .join('\n');
+    return `<!doctype html>
+<html lang="${attr(locale)}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)}</title>
+${styles}
+${scripts}
+<script src="${base}/assets/renderer/htmx.min.js"></script>
+<script src="${base}/assets/renderer/idiomorph-ext.min.js"></script>
+<script src="${base}/assets/renderer/journey.js" data-action-event="${attr(actionEvent)}"></script>
+</head>
+<body>
+<main>${body}</main>
+</body>
+</html>
+`;
+  }
+
+  function stepPage(rep: Representation, step: StepOptions): string {
+    return page(viewTitle(rep.view) ?? rep.journey, step.locale, stepSection(rep, step));
+  }
+
+  /** The start page: every journey the engine serves, each with a button that starts it. */
+  function journeyListPage(journeys: JourneySummary[], locale: string): string {
+    const items = journeys
+      .map(
+        (j) => `<li><form method="post" action="${base}/journeys/${encodeURIComponent(j.id)}/instances">
 <span class="journey-name">${escapeHtml(j.name)} <span class="journey-id">${escapeHtml(j.id)}</span></span>
-<button type="submit">${escapeHtml(message('start', locale))}</button>
+<button type="submit">${escapeHtml(text('start', locale))}</button>
 </form></li>`,
-    )
-    .join('\n');
-  return page(message('journeys', locale), locale, `<h1>${escapeHtml(message('journeys', locale))}</h1>\n<ul class="journeys">\n${items}\n</ul>`);
-}
+      )
+      .join('\n');
+    return page(text('journeys', locale), locale, `<h1>${escapeHtml(text('journeys', locale))}</h1>\n<ul class="journeys">\n${items}\n</ul>`);
+  }
 
-/** A notice on its own, as a fragment, for when there is no step to show. */
-export function noticeSection(key: MessageKey, locale: string): string {
-  return `<section id="journey" lang="${attr(locale)}"><ds-notice tone="critical" data-step>${escapeHtml(message(key, locale))}</ds-notice></section>`;
-}
+  /** A notice on its own, as a fragment, for when there is no step to show. */
+  function noticeSection(key: MessageKey, locale: string): string {
+    return `<section id="journey" lang="${attr(locale)}">${offlineTemplate(locale)}${renderNotice('critical', text(key, locale), context(locale), ' data-step')}</section>`;
+  }
 
-export function errorPage(key: MessageKey, locale: string): string {
-  return page(message(key, locale), locale, noticeSection(key, locale));
+  function errorPage(key: MessageKey, locale: string): string {
+    return page(text(key, locale), locale, noticeSection(key, locale));
+  }
+
+  return { stepSection, page, stepPage, journeyListPage, noticeSection, errorPage };
 }

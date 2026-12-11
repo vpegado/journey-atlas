@@ -44,8 +44,12 @@ function typeOf(p: Prop): string {
 
 function web(m: PropMapping | undefined): string {
   if (!m) return '';
-  if ('attribute' in m) return m.fromContext ? `\`${m.attribute}\` attribute, from the context` : `\`${m.attribute}\` attribute`;
-  if ('content' in m) return 'Text content';
+  if ('attribute' in m) {
+    if (m.fromContext) return `\`${m.attribute}\` attribute, from the context`;
+    if (m.action) return `\`${m.attribute}\` attribute; left out when the engine does not offer the action`;
+    return `\`${m.attribute}\` attribute`;
+  }
+  if ('content' in m) return m.fromContext ? 'Text content: the value at this context path, formatted by `format`' : 'Text content';
   if ('slot' in m) return `\`${m.slot}\` slot`;
   return `Renderer: ${m.renderer}`;
 }

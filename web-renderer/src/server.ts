@@ -1,26 +1,69 @@
-// The renderer's HTTP server. It mirrors the engine's URL space, so a link the engine returns is
-// also a page here: GET an instance for its step, POST an event to move on. htmx requests (with
+// The renderer's request handler. It mirrors the engine's URL space, so a link the engine returns
+// is also a page here: GET an instance for its step, POST an event to move on. htmx requests (with
 // HX-Request) get the step's <section> alone; others get a whole page.
-import { createServer } from 'node:http';
-import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { extname } from 'node:path';
 import { EngineClient, EngineUnavailable } from './engine.ts';
 import type { EngineResult } from './engine.ts';
-import { errorPage, journeyListPage, noticeSection, page, stepPage, stepSection } from './pages.ts';
-import type { Representation, StepOptions } from './pages.ts';
+import { createPages } from './pages.ts';
+import type { Representation, Script, StepOptions } from './pages.ts';
+import type { WebMapping } from './mapping.ts';
 import type { Json } from './render.ts';
-import { fieldMessage, pickLocale } from './messages.ts';
-import type { MessageKey } from './messages.ts';
+import { Messages } from './messages.ts';
+import type { MessageKey, MessageOverrides } from './messages.ts';
+
+/** The host's design system, as the renderer uses it. */
+export interface DesignSystem {
+  /** How each component that journeys' views name becomes the design system's elements. */
+  mapping: WebMapping;
+  /**
+   * The event the design system's elements fire for an action, bubbling and composed, with the
+   * action's name in `detail.action`, a form's values in `detail.values`, and `detail.auto` when
+   * no person fired it, such as a waiting step's check.
+   */
+  actionEvent: string;
+  /** Files served under `<basePath>/assets/`, by name: name → path on disk. */
+  assets?: Record<string, string>;
+  /** Style sheets every page loads, in order: asset names or URLs. */
+  stylesheets?: string[];
+  /** Scripts every page loads, in order: asset names or URLs, as modules unless `module` is false. */
+  scripts?: Script[];
+}
 
 export interface RendererOptions {
-  engine: EngineClient;
-  /** Served path under /assets/ → file on disk. */
-  assets: Record<string, string>;
+  /** The engine's URL without its base path, such as `http://localhost:4001`, or a client for it. */
+  engine: string | EngineClient;
+  designSystem: DesignSystem;
+  /**
+   * The engine's base path. The renderer serves the same paths as the engine, so the links in
+   * the engine's answers are pages here, and needs to be mounted at the same base path.
+   */
+  basePath?: string;
+  /** More languages, or other text for the renderer's own messages; see DEFAULT_MESSAGES. */
+  messages?: MessageOverrides;
+  /** Whether `<basePath>/` lists the engine's journeys with a button to start each. Default true. */
+  journeyList?: boolean;
   log?: (line: string) => void;
 }
+
+/** For `node:http` (`createServer(handler)`) or Express-style middleware, which passes `next`. */
+export type RendererHandler = (req: IncomingMessage, res: ServerResponse, next?: (err?: unknown) => void) => void;
+
+const require = createRequire(import.meta.url);
+const here = (rel: string) => fileURLToPath(new URL(rel, import.meta.url));
+
+/** The renderer's own assets, served under `<basePath>/assets/renderer/`. */
+const OWN_ASSETS: Record<string, string> = {
+  'htmx.min.js': require.resolve('htmx.org/dist/htmx.min.js'),
+  'idiomorph-ext.min.js': require.resolve('idiomorph/dist/idiomorph-ext.min.js'),
+  'journey.js': here('../public/journey.js'),
+  'renderer.css': here('../public/renderer.css'),
+};
 
 const INSTANCE = /^\/journeys\/([^/]+)\/instances\/([^/]+)$/;
 const EVENT = /^\/journeys\/([^/]+)\/instances\/([^/]+)\/events\/([^/]+)$/;
@@ -65,9 +108,22 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function createRenderer(opts: RendererOptions): Server {
-  const { engine } = opts;
+/** The web renderer, in front of one engine, with the host's design system. */
+export function createRenderer(opts: RendererOptions): RendererHandler {
+  const engine = typeof opts.engine === 'string' ? new EngineClient(opts.engine) : opts.engine;
   const log = opts.log ?? ((line: string) => console.log(line));
+  const base = (opts.basePath ?? '').replace(/\/+$/, '');
+  const ds = opts.designSystem;
+  const messages = new Messages(opts.messages);
+  const pickLocale = (acceptLanguage: string | undefined) => messages.pick(acceptLanguage);
+  const { errorPage, journeyListPage, noticeSection, page, stepPage, stepSection } = createPages({
+    mapping: ds.mapping,
+    messages,
+    base,
+    actionEvent: ds.actionEvent,
+    stylesheets: ds.stylesheets ?? [],
+    scripts: ds.scripts ?? [],
+  });
 
   const send = (res: ServerResponse, status: number, html: string, headers: Record<string, string> = {}) => {
     res.writeHead(status, {
@@ -96,7 +152,10 @@ export function createRenderer(opts: RendererOptions): Server {
   };
 
   async function asset(res: ServerResponse, name: string): Promise<void> {
-    const file = opts.assets[name];
+    const own = name.startsWith('renderer/') ? name.slice('renderer/'.length) : null;
+    const files = own === null ? (ds.assets ?? {}) : OWN_ASSETS;
+    const key = own ?? name;
+    const file = Object.hasOwn(files, key) ? files[key] : undefined;
     if (!file) return void send(res, 404, errorPage('notFound', 'en'));
     try {
       const body = await readFile(file);
@@ -107,7 +166,7 @@ export function createRenderer(opts: RendererOptions): Server {
       });
       res.end(body);
     } catch {
-      log(`error: asset ${name} is missing at ${file}; run npm run build:design-system`);
+      log(`error: asset ${name} is missing at ${file}`);
       send(res, 404, errorPage('notFound', 'en'));
     }
   }
@@ -144,7 +203,7 @@ export function createRenderer(opts: RendererOptions): Server {
       for (const [bind, value] of Object.entries(values)) setPath(context, bind, value);
       rep.context = context;
     }
-    const errors = new Map((result.problem.errors ?? []).map((e) => [e.field, fieldMessage(e.message, current.locale)]));
+    const errors = new Map((result.problem.errors ?? []).map((e) => [e.field, messages.field(e.message, current.locale)]));
     const tone = result.slug === 'invoke-failed' || keep ? 'critical' : 'warning';
     sendStep(res, htmx, rep, { locale: current.locale, etag: current.etag, notice: { key: notice, tone }, errors }, result.status);
   }
@@ -175,46 +234,78 @@ export function createRenderer(opts: RendererOptions): Server {
     body.pipe(res);
   }
 
-  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  /** Answers a request under the base path; false when it is not the renderer's. */
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     const url = new URL(req.url ?? '/', 'http://renderer');
-    const path = url.pathname;
+    // The engine's links carry the base path: match without it, and pass the whole path on.
+    if (base && url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return false;
+    const full = url.pathname;
+    const path = full.slice(base.length) || '/';
     const htmx = req.headers['hx-request'] === 'true';
     const acceptLanguage = req.headers['accept-language'];
     const method = req.method ?? 'GET';
     let match: RegExpMatchArray | null;
 
-    if (method === 'GET' && path.startsWith('/assets/')) return asset(res, path.slice('/assets/'.length));
-    if (method === 'GET' && path === '/healthz') return void res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok\n');
+    if (method === 'GET' && path.startsWith('/assets/')) {
+      await asset(res, path.slice('/assets/'.length));
+      return true;
+    }
+    if (method === 'GET' && path === '/healthz') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok\n');
+      return true;
+    }
 
-    if (method === 'GET' && path === '/') {
+    if (method === 'GET' && path === '/' && opts.journeyList !== false) {
       const locale = pickLocale(acceptLanguage);
-      return send(res, 200, journeyListPage(await engine.journeys(acceptLanguage), locale));
+      send(res, 200, journeyListPage(await engine.journeys(base, acceptLanguage), locale));
+      return true;
     }
 
     if (method === 'POST' && (match = path.match(START))) {
-      const result = await engine.post(path, {}, { acceptLanguage });
-      if (result.kind === 'ok' && result.location) return void res.writeHead(303, { Location: result.location }).end();
-      return sendError(res, htmx, result.kind === 'problem' ? result.status : 502, result.kind === 'problem' && result.status === 404 ? 'notFound' : 'unavailable', pickLocale(acceptLanguage));
+      const result = await engine.post(full, {}, { acceptLanguage });
+      if (result.kind === 'ok' && result.location) {
+        res.writeHead(303, { Location: result.location }).end();
+        return true;
+      }
+      sendError(res, htmx, result.kind === 'problem' ? result.status : 502, result.kind === 'problem' && result.status === 404 ? 'notFound' : 'unavailable', pickLocale(acceptLanguage));
+      return true;
     }
 
     if (method === 'GET' && (match = path.match(INSTANCE))) {
-      const result: EngineResult = await engine.get(path, acceptLanguage);
-      if (result.kind === 'ok') return sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag });
+      const result: EngineResult = await engine.get(full, acceptLanguage);
+      if (result.kind === 'ok') {
+        sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag });
+        return true;
+      }
       const status = result.kind === 'problem' ? result.status : 502;
-      return sendError(res, htmx, status, status === 404 ? 'notFound' : 'unavailable', pickLocale(acceptLanguage));
+      sendError(res, htmx, status, status === 404 ? 'notFound' : 'unavailable', pickLocale(acceptLanguage));
+      return true;
     }
 
-    if (method === 'POST' && (match = path.match(EVENT))) return event(req, res, path, htmx, acceptLanguage);
+    if (method === 'POST' && (match = path.match(EVENT))) {
+      await event(req, res, full, htmx, acceptLanguage);
+      return true;
+    }
 
-    if (method === 'GET' && (match = path.match(CHANGES))) return changes(req, res, path);
+    if (method === 'GET' && (match = path.match(CHANGES))) {
+      await changes(req, res, full);
+      return true;
+    }
 
-    sendError(res, htmx, 404, 'notFound', pickLocale(acceptLanguage));
+    return false;
   }
 
-  return createServer((req, res) => {
+  return (req, res, next) => {
     const started = Date.now();
-    res.on('finish', () => log(`${req.method} ${req.url} ${res.statusCode} ${Date.now() - started}ms`));
-    handle(req, res).catch((err: unknown) => {
+    const logged = () => log(`${req.method} ${req.url} ${res.statusCode} ${Date.now() - started}ms`);
+    res.on('finish', logged);
+    handle(req, res).then((handled) => {
+      if (handled) return;
+      res.off('finish', logged);
+      if (next) return next();
+      res.on('finish', logged);
+      sendError(res, req.headers['hx-request'] === 'true', 404, 'notFound', pickLocale(req.headers['accept-language']));
+    }, (err: unknown) => {
       const locale = pickLocale(req.headers['accept-language']);
       if (err instanceof EngineUnavailable) log(`error: engine unavailable: ${err.message}`);
       else log(`error: ${(err as Error).stack ?? String(err)}`);
@@ -222,5 +313,5 @@ export function createRenderer(opts: RendererOptions): Server {
       if (req.headers['hx-request'] === 'true') send(res, 200, noticeSection('unavailable', locale));
       else send(res, 502, page('Error', locale, noticeSection('unavailable', locale)));
     });
-  });
+  };
 }

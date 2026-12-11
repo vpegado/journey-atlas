@@ -1,0 +1,206 @@
+# Native renderers
+
+[← Overview](Overview.md)
+
+A feature plan: renderer libraries for iOS, in Swift, and Android, in Kotlin, that do for apps what the [web renderer](../../web-renderer/README.md) does for browsers. Each reads an engine's JSON API and draws every step with the host app's own design system, so an app can run any journey without code written for that journey. The plan also covers this repository's own native design system and a sample app on each platform, which the libraries need to be shown working. [Channel renderers](Architecture.md#ios-and-android) in Architecture describes the target; this plan says how to get there from what exists today, and where it differs.
+
+## Goals
+
+- **Same behaviour as the web renderer.** Actions, field values, `ETag` and `If-Match`, waiting steps, change streams, error notices and focus all work the way they do on the web, so a journey behaves the same in every channel.
+- **Libraries, not apps.** Like the web renderer, each library holds no journey logic, no journey-specific code and no design system of its own. The host app gives it a component registry, and adds its own authentication, deep links and navigation around it.
+- **Native feel.** Components are SwiftUI views and Compose composables that follow each platform's conventions, built from the same [tokens](../../design-system/tokens/tokens.json) and [component schemas](../../schemas/components/) as the web components.
+- **Accessible.** VoiceOver and TalkBack announce each new step, every field has a label, and text scales with Dynamic Type and Android font scaling, to the same WCAG 2.2 AA bar as the web.
+- **Tested like the rest.** Each library is tested against a fake engine, each design system against every state of J-014 and J-015, and each sample app end to end against the Node engine.
+
+## Not in scope
+
+- **Kotlin Multiplatform or Compose Multiplatform.** See [Shared code or not](#shared-code-or-not).
+- **Offline journeys.** Apps show the last step read-only when offline, as Architecture says, but nothing is queued to send later.
+- **Push notifications.** A notification can carry an instance URL, which opens through deep links; sending them belongs to the host.
+- **Version negotiation in the engines.** The `Journey-Components` header from Architecture needs a contract change in all three engines. The libraries send it from the start, so the engines can use it later; see [Later](#later).
+- **Opening the BankID app from J-015.** Identifying on the same device needs a component that opens another app with a start token. J-015 stays on the web for now; the pilot journey for both apps is J-014.
+
+## What exists today
+
+- **The engine's API is enough.** The [representation](../../engines/README.md#representation) holds the state, the view with every copy key resolved, the context, the available actions with their URLs, and links. The `Journey-Channel` header already selects copy variants and records the channel, so `ios` and `android` need no change in the engines. [Changes](../../engines/README.md#changes) streams versions as server-sent events.
+- **The component schemas** in `schemas/components/` are the contract, with a version per component. Views name a component with its major version, such as `ReviewAndConfirm@2`.
+- **The design system** has tokens and a web package. Its open items already list SwiftUI and Compose libraries.
+- **Journeys.** J-014 lists `web`, `ios` and `email` as channels, J-015 only `web`. Engines record the channel but do not enforce the list.
+
+## Layout in the repository
+
+The new folders follow the web's:
+
+| Folder | What it is | Web counterpart |
+| --- | --- | --- |
+| `ios-renderer/` | Swift package `JourneyAtlasRenderer`: engine client, journey view, form state, notices | `web-renderer/` |
+| `android-renderer/` | Android library `journey-atlas-renderer`: the same in Kotlin and Compose | `web-renderer/` |
+| `design-system/ios/` | Swift package `AtlasDesignSystem`: the tokens as Swift, one SwiftUI view per component, its registry, and a gallery | `design-system/web/` |
+| `design-system/android/` | Android library `atlas-design-system`: the same in Compose | `design-system/web/` |
+| `hosts/ios/` | Sample app on both packages, for J-014 against a local engine | `hosts/web/` |
+| `hosts/android/` | The same app for Android | `hosts/web/` |
+
+Swift Package Manager only finds a package whose `Package.swift` is at the root of a repository. So `Package.swift` sits at the root, with targets whose sources are in `ios-renderer/` and `design-system/ios/`. Apps then depend on the repository URL, and SwiftPM reads the release tags `vX.Y.Z` as versions, with no other publishing step. Android has a Gradle build in each of its folders, and `hosts/android` includes the two libraries as builds of its own.
+
+## The libraries
+
+Both libraries have the same parts, named alike, so a reader of one can find their way in the other.
+
+### Engine client
+
+| | iOS | Android |
+| --- | --- | --- |
+| HTTP | `URLSession` with `async`/`await` | OkHttp, with coroutines |
+| JSON | `Codable` | `kotlinx.serialization` |
+| Change stream | `URLSession.bytes(for:)`, read line by line | `okhttp-sse` |
+
+Every request sends:
+
+- `Accept: application/vnd.journey-atlas+json; version=1`
+- `Accept-Language` built from the user's preferred languages, in order, with weights
+- `Journey-Channel: ios` or `android`
+- `Journey-Components`, every component and major version in the host's registry, such as `Button@1, ReviewAndConfirm@2`. Engines ignore it today.
+
+The host can add headers to every request, such as its own `Authorization`, through a function it passes in. The engines have no authentication of their own; the host's gateway or the engine's host project provides it.
+
+Links in representations are paths, so the client resolves them against the engine's URL, as the web renderer does with `basePath`.
+
+### Views as data
+
+The view tree is decoded generically, not into one type per component: a node is `component`, `props` as JSON, and `children`. The library does not know which components exist, so a host with its own design system needs no change in it.
+
+The host's registry maps a component name and major version, such as `SummaryList@2`, to a view. A node that names no major version, such as `Button`, means whatever the schema's version is now, as the engines read it; the registry draws it with the newest major it has for that name, and `Journey-Components` tells the engine which that is. The design system's components decode their own props into typed models.
+
+**Typed props from the schemas.** A script reads `schemas/components/` and writes one `Codable` struct per component for Swift and one `@Serializable` class for Kotlin, into each design system. It runs in the design system's Node tooling, next to the script that writes `components.md`, and its tests fail when the generated files are out of date, as the docs' do. Copy props arrive already resolved, so a `text` prop is a `String`; a context path stays a `String` the component reads from the context.
+
+**Unknown components.** A node the registry has no view for is drawn with a fallback the host can replace, and logged. The default fallback says the step needs a newer version of the app and offers to continue in the browser, at the instance's web URL, when the host gives the base URL of its web renderer. The step's actions are left out, so no one sends an event from a step they cannot see.
+
+### The journey view
+
+One view, `JourneyView` in SwiftUI and `Journey()` in Compose, takes an instance URL, or a journey to start with an optional initial context, and shows its current step.
+
+- **One step on screen.** The view shows the current step only, and replaces it with the next. It does not push a screen per step: a step left behind is out of date, and the engine owns where back leads. This differs from Architecture's "one navigation entry per step"; the host can still put the whole journey on its own navigation stack.
+- **Back.** The system back gesture and button fire the step's `back` action if it has one. Otherwise the view asks the host, which by default offers to leave the journey; the instance stays saved on the engine either way.
+- **Actions.** Each component fires actions through one callback, `ActionHandler`, with the action's name, a form's values and whether a person fired it. That is the design system's `ds-action` on the web. The view posts the event with `If-Match` and the values as JSON, keyed by each field's `bind`, and shows the answer.
+- **Actions not offered.** A button whose action is not in the representation's `actions`, because its guard fails, is left out, as on the web.
+- **Fields** start from the values in the context, so going back to edit shows what was entered. Their values live in the view's form state, keyed by `bind`, until the step changes. Required fields and input types are checked on the device before sending; the engine checks again.
+- **Summaries** read a context path and format it for the step's locale, `Content-Language`: `number`, `currency` and `date`, with `FormatStyle` on iOS and `android.icu.text` on Android, so they match the web's `Intl` output.
+- **Waiting steps.** A waiting component fires its action on its own at its interval, while the view is on screen and the app is in the foreground. When the answer is the same step again, the view updates it in place: the status message is announced, focus stays, and the QR code changes without a flash. A new step replaces the old one, so no field carries over.
+- **Clicks during a request.** An automatic check can be dropped while a request is in flight; a tap, such as Cancel during a check, is kept and sent once the step is updated, if the action is still offered.
+- **Other windows and devices.** While the view is on screen and the app in the foreground, it listens to the instance's change stream, and fetches the step when the stream is ahead of the `ETag` it shows. A fetch that finds the version already shown changes nothing, so a notice or what the person was typing stays. In the background the stream is closed; it opens again when the app returns, and its first event catches the view up. A finished journey needs no stream. iPad and Android windows that show the same instance follow each other this way.
+- **Offline.** When the engine cannot be reached, a notice says so above the step, and the step's actions are disabled until a request gets through. The last representation is kept in memory per instance, so returning to the app shows it at once and then checks for a newer version.
+- **Loading.** The first fetch shows the host's placeholder, by default a progress indicator, after a short delay so a fast answer shows no flash.
+
+### When an event fails
+
+The same table as the [web renderer's](../../web-renderer/README.md#when-an-event-fails), with the renderer's own messages in English and Swedish, worded for an app where the web's speak of tabs, which the host can add to or change:
+
+| Engine answer | The user sees |
+| --- | --- |
+| `412`, another device or window moved on | The current step: "This step changed on another device or in another window." |
+| `422 invalid-input` | The same step, with each field's error in their language and everything they typed |
+| `422 guard-failed` | The same step and values: "Some details are missing or not valid." |
+| `409 event-not-allowed`, `409 journey-finished` | The current step, with a notice |
+| `502 invoke-failed` | The current step: "The service isn't responding." |
+| Engine unreachable | The last step, read-only, with a notice |
+
+### Focus and announcements
+
+- **iOS.** After a new step appears, the view posts `UIAccessibility.Notification.screenChanged` with the step's heading, which components mark with `.accessibilityAddTraits(.isHeader)` and a focus binding through `@AccessibilityFocusState`. A notice is announced with `.announcement`.
+- **Android.** The step's heading gets `semantics { heading() }` and is focused with a `FocusRequester` after each new step. A waiting step's message is a polite `liveRegion`, and notices are assertive.
+- In both, an in-place update of the same step does not move focus.
+
+### The host's side
+
+What a host app writes to run journeys, in each platform's form:
+
+```swift
+let renderer = JourneyRenderer(
+  engine: URL(string: "https://atlas.example.com/atlas")!,
+  registry: AtlasDesignSystem.registry,
+  webBase: URL(string: "https://example.com/atlas"),   // for the fallback's "continue in the browser"
+  headers: { ["Authorization": "Bearer \(await session.token())"] }
+)
+
+JourneyView(renderer: renderer, start: "J-014")
+JourneyView(renderer: renderer, instance: url)           // from a Universal Link
+```
+
+```kotlin
+val renderer = JourneyRenderer(
+  engine = "https://atlas.example.com/atlas",
+  registry = AtlasDesignSystem.registry,
+  webBase = "https://example.com/atlas",
+  headers = { mapOf("Authorization" to "Bearer ${session.token()}") },
+)
+
+Journey(renderer, start = "J-014")
+Journey(renderer, instance = uri)                         // from an App Link
+```
+
+Deep links are the host's: it registers Universal Links and App Links on the instance URL, as Architecture says, and passes the URL in.
+
+## The design systems
+
+`design-system/ios` and `design-system/android` implement every component in `schemas/components/`, 13 today.
+
+- **Tokens.** A script turns `tokens.json` into Swift and Kotlin: colours for the light and dark themes, which follow the system, and type, space, radius and motion. Type sizes become text styles that scale with the user's setting, not fixed points. The web build's contrast test reads the same file, so no pairing below AA reaches an app.
+- **Platform idioms.** Components keep each schema's content and behaviour, in the platform's form: Material 3 on Android, the system's controls on iOS. `DateField` uses the system date picker; `ReviewAndConfirm` and `Confirmation` are full screens; a `Notice` with an action stays inline.
+- **QR codes.** iOS draws them with Core Image's `CIQRCodeGenerator`. Android has no QR encoder of its own, so it uses ZXing's `core` module, pinned to an exact version.
+- **Gallery.** Each design system has a gallery app target with every component in both themes and at the largest text size, from the same examples as the web gallery.
+- **The mapping reference.** `components.md` gains iOS and Android columns, generated from the registries, so every channel's form of a prop is in one place.
+
+## Shared code or not
+
+Kotlin Multiplatform could share the engine client, form state and error handling between the two libraries, and Architecture names it as an option. This plan builds each library natively instead:
+
+- **The shared part is small.** HTTP with headers, `ETag`, a change stream, form values by `bind`, and a table of errors: a few hundred lines on each platform, with most of the size in views, which stay native either way.
+- **Swift developers get a Swift API.** A Kotlin framework's `suspend` functions and flows reach Swift through generated wrappers, and an iOS host would need the Kotlin toolchain to build.
+- **One behaviour is kept by tests, not by shared code.** Both libraries run the same scenarios against the same fixtures; see [Tests](#tests). If the two drift in ways the tests miss, moving the client to Kotlin Multiplatform later changes nothing a host sees.
+
+## Tests
+
+- **Fixtures from the engine.** A script calls the [preview endpoint](../../engines/README.md#inspector) for every state of J-014 and J-015, with each example and in each locale, and writes the representations to `conformance/renderer-fixtures/`. Both libraries and both design systems read these. When a journey changes, running the script again updates them, and a check in CI fails if they are out of date.
+- **Library tests** against a fake engine: `URLProtocol` stubs on iOS, OkHttp's `MockWebServer` on Android. They cover the request headers, actions with values and `If-Match`, each row of the error table, waiting steps updating in place, a tap kept during a check, the change stream, offline, and unknown components.
+- **Design system tests.** Every fixture renders with no fallback and with every offered action present, which is Architecture's contract test across channels. Snapshot tests per component in both themes and at the largest text size: [swift-snapshot-testing](https://github.com/pointfreeco/swift-snapshot-testing) on iOS, [Paparazzi](https://github.com/cashapp/paparazzi) on Android, which runs on the JVM with no emulator.
+- **Accessibility.** `performAccessibilityAudit()` in XCUITest on iOS; Compose UI tests with the Accessibility Test Framework's checks on Android.
+- **End to end.** Each sample app runs J-014 from start to `invoice-sent` against the Node engine, as `hosts/web`'s test does: on iOS in the simulator on a macOS runner, with Postgres from Homebrew; on Android in an emulator on a Linux runner with KVM, reaching the engine on the host at `10.0.2.2`.
+
+## Build, CI and releases
+
+- **Toolchains.** iOS needs Xcode, so it builds only on macOS: in CI on GitHub's macOS runners, locally on a Mac. Android builds anywhere with a JDK and the Android SDK, including on Linux. Gradle and the Android Gradle Plugin use a Gradle wrapper and a JDK toolchain, so `mise.toml` gains no Android-specific tool.
+- **Minimum versions.** iOS 17, for `@Observable` and the accessibility audit. Android API 26, for `java.time` without desugaring, which covers almost every device in use.
+- **Dependencies** are pinned to exact versions, as the web renderer pins dagre. The iOS library uses no third-party package; the Android library uses OkHttp, `kotlinx.serialization`, coroutines and the Compose libraries through one BOM.
+- **CI.** The Build workflow gains `iOS` on `macos-15` and `Android` on `ubuntu-24.04`. Each builds its renderer, design system and sample app, and runs their tests. The end-to-end tests run in the same jobs, after the unit tests.
+- **Versions.** The Android libraries' version is in `android-renderer/gradle.properties` and `design-system/android/gradle.properties`, added to release-please's `extra-files`. Swift packages take their version from the tag, so nothing is bumped for iOS.
+- **Releases.** The Release workflow attaches the two Android libraries to each release as AAR files with their POMs, like the other packages. iOS needs no asset: the tag is the release. Publishing to Maven Central is an [open question](#open-questions).
+- **Commit scopes.** `ios` and `android` join the allowed scopes in `AGENTS.md`, `CONTRIBUTING.md` and the PR title workflow.
+
+## Delivery
+
+Each step is one pull request that passes on its own. The two platforms can be built side by side once step 1 is merged; steps 2–6 are listed for iOS and Android together, but each platform's part can land as its own pull request.
+
+| # | Change | Scope | Areas |
+| --- | --- | --- | --- |
+| 1 | Commit scopes, folders and empty CI jobs; renderer fixtures from the preview endpoint, with the script and its check | `build` | `AGENTS.md`, `CONTRIBUTING.md`, `.github/`, `conformance/` |
+| 2 | Tokens as Swift and Kotlin, and props models generated from the schemas, with their freshness checks | `feat(design-system)` | `design-system/` |
+| 3 | The libraries: engine client, view decoding, registry, journey view, actions, form state, error notices, focus; tests against a fake engine | `feat(ios)`, `feat(android)` | `Package.swift`, `ios-renderer/`, `android-renderer/` |
+| 4 | Every component in SwiftUI and Compose, the galleries, the contract and snapshot tests, and the mapping columns in `components.md` | `feat(design-system)` | `design-system/ios`, `design-system/android` |
+| 5 | Waiting steps, change streams and offline | `feat(ios)`, `feat(android)` | `ios-renderer/`, `android-renderer/` |
+| 6 | Sample apps with J-014 end to end; `android` added to J-014's channels; releases attach the Android libraries | `feat(hosts)` | `hosts/ios`, `hosts/android`, `journeys/`, `.github/`, `release-please-config.json` |
+
+No step changes the engines' contract, so none is breaking. Steps 3 and 4 can each be built against the fixtures from step 1 without the other: the library with a small test registry, like the web renderer's `acme-*` fixture, and the design system with a renderer stub.
+
+## Later
+
+- **Version negotiation.** Engines read `Journey-Components` and draw a step with component versions the app knows, or answer with a fallback step, as Architecture describes. A contract change in all three engines, with conformance tests.
+- **J-015 on native.** A component that opens the BankID app with the order's start token and returns to the journey, and `ios` and `android` in J-015's channels.
+- **Previews in the apps.** The galleries render any journey's states from the preview endpoint with its examples, which is the inspector's "Other channels" item in [Journey inspector](Journey%20inspector.md#later).
+- **Prefetching** likely next steps, as Architecture's "Speed" convention suggests, once there is data on where steps are slow.
+- **Kotlin Multiplatform** for the client, if the two libraries drift.
+
+## Open questions
+
+1. **Where should the Android libraries be published?** Maven Central reaches every project with no setup, but needs a verified namespace and signing keys in CI. GitHub Packages needs a token even to read a public package. Release assets work today but need a manual step in each app.
+2. **Does an app need to show a journey inside its own screens,** such as a sheet over a tab, or is a whole screen per journey enough? The view works either way, but back handling and the leave prompt differ.
+3. **Which journey after J-014?** J-015 needs the BankID component above; a new journey made for native could show something the web cannot.

@@ -4,6 +4,23 @@
 
 Journey Atlas is a framework for journey portfolio management: it treats the product as a managed collection of user journeys, each owned, versioned and measured over its whole life.
 
+Most products are built feature by feature. Product watches roadmaps, design keeps journey maps that go out of date, and engineering works through tickets. Nobody can say for sure whether onboarding is getting better, or who owns checkout from start to finish. Journey Atlas makes the user journey the thing you build and manage. Each journey is a single versioned file that holds its owner, its state machine and its screens. The screens are made only from your design system's components. An engine runs the journey on whichever stack you use, any channel renders it without journey-specific code, and every journey has a health score you can track over time. Product, UX and engineering all work from the same journeys, and changes to flow or copy ship from the server with no app release.
+
+## What sets it apart
+
+1. **Consistency is built in.** Screens can only use components that pass the design system's checks. Missing fields, unknown components, unreachable states and dead ends fail in CI before any channel builds them.
+2. **Error paths are designed.** Failures, retries, timeouts and exits are explicit states in the journey. You can see them on the flow chart and preview them before users ever hit them.
+3. **It isn't tied to one stack.** One [shared contract](engines/README.md) is implemented in Node, Elixir and Java, and a [conformance suite](conformance/README.md) proves they behave the same. Teams install it as a library alongside their own design system, side effects and data sources.
+4. **Clients stay generic.** One renderer per channel follows the server's actions, so a new journey or a change to one needs no client code.
+5. **Health is measured, not guessed.** Each engine [scores every journey](engines/README.md#health-dashboard) on effectiveness, efficiency and test coverage against its own thresholds, and every transition is an analytics event.
+6. **Copy is managed separately from layout.** Text lives in a catalog by key with translations, so it can be reviewed, translated and checked apart from the screens. The journey inspector shows every language side by side and marks missing translations.
+7. **You can see every state without running the journey.** The [journey inspector](web-renderer/README.md#journey-inspector) shows every state, including rare failure states, with sample data in each language, alongside a flow chart. Each view has its own link, so a review comment can point straight to it.
+8. **It's managed as a portfolio.** Journeys have tiers, owners, versions and a history, so investment decisions can be made across the portfolio: which journeys to grow, fix, hold or retire.
+
+**Where it fits.** It suits products with several channels and languages, many journeys built from similar patterns, or frequent changes to flow and copy. It also suits regulated flows that need consistency and an audit trail, such as the [BankID journey](journeys/J-015.md). It's a poor fit for small single-channel products, or ones whose value is new, highly interactive UI. Today it's a working pilot; the visual journey composer and the native iOS and Android renderers are [planned for later](docs/design/Overview.md#version-one-scope).
+
+## Contents
+
 - [Design Document](docs/design/Overview.md)
 - [Runtime engines](engines/README.md): the journey runtime in Node, Elixir and Java, with a shared [conformance suite](conformance/README.md) and a [benchmark](bench/README.md). Each engine is a library other projects install with their own design system, side effects and data providers; [`hosts/`](hosts/) runs this repository's journeys on each of them
 - [Design system](design-system/README.md): tokens, component schemas and the web components journeys are built from

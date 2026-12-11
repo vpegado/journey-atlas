@@ -183,7 +183,7 @@ async function main() {
   }
 
   const ENGINES = {
-    node: { port: 4201, dir: 'engines/node', cmd: ['node', 'src/main.ts'] },
+    node: { port: 4201, dir: 'hosts/node', cmd: ['node', '--conditions=source', 'src/main.ts'] },
     elixir: {
       port: 4202,
       dir: 'engines/elixir',

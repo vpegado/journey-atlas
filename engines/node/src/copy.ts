@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { formatMessage, parseMessage } from './icu.ts';
 import type { MessageNode } from './icu.ts';
 import type { Schemas } from './schemas.ts';
@@ -29,12 +28,15 @@ function parseInto(into: Record<string, MessageNode[]>, locale: string, text: un
   }
 }
 
-// Loads and merges catalog files, and parses every message once so syntax errors stop startup.
-export function loadCatalog(files: string[]): Catalog {
+/** A copy catalog, as its JSON file holds it: key to `{ <locale>: text, variants?: { <channel>: { <locale>: text } } }`. */
+export type CopyCatalog = Record<string, Record<string, unknown>>;
+
+// Merges catalogs in order, a later one's key replacing an earlier one's, and parses every message
+// once so syntax errors stop startup.
+export function loadCatalog(catalogs: Iterable<CopyCatalog>): Catalog {
   const entries = new Map<string, Entry>();
   const errors: string[] = [];
-  for (const file of files) {
-    const json = JSON.parse(readFileSync(file, 'utf8')) as Record<string, Record<string, unknown>>;
+  for (const json of catalogs) {
     for (const [key, entry] of Object.entries(json)) {
       const parsed: Entry = { locales: {}, variants: {} };
       for (const [locale, text] of Object.entries(entry)) {

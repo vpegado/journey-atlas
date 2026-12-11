@@ -1,0 +1,24 @@
+{
+  "name": "journey-atlas-host-node",
+  "version": "0.1.0",
+  "private": true,
+  "description": "This repository's Node host: the engine library with the journeys, design system, copy and handlers in this repository",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --conditions=source src/main.ts",
+    "dev": "WORKERS=1 node --conditions=source --watch-path=src --watch-path=../../engines/node/src --watch-path=../../journeys --watch-path=../../schemas --watch-path=../../copy src/main.ts",
+    "validate": "node --conditions=source src/main.ts --validate",
+    "test": "node --conditions=source --test",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@journey-atlas/engine": "file:../../engines/node"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2"
+  }
+}

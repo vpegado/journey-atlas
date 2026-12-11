@@ -1,5 +1,3 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { setup } from 'xstate';
 import type { AnyStateMachine } from 'xstate';
 import type { Copy } from './copy.ts';
@@ -102,7 +100,9 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
           always!.push(tr);
         });
         if (always.length && always.at(-1)!.guard !== null) err(`${at}.always: the last entry needs no guard, so the decision always moves on`);
-        if (final || Object.keys(on).length > 0 || s.view !== undefined) err(`${at}: a decision state has only "always", no "on", view or final type`);
+        if (final || Object.keys(on).length > 0 || s.view !== undefined || s.load !== undefined) {
+          err(`${at}: a decision state has only "always", no "on", view, load or final type`);
+        }
         if (name === initial) err(`${at}: the initial state cannot be a decision state`);
       }
     }
@@ -116,6 +116,22 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
       }
       usedKeys.push(...found.copyKeys);
     }
+    // Context data providers, run whenever an instance comes to rest here.
+    let load: string[] = [];
+    if (s.load !== undefined) {
+      const names = typeof s.load === 'string' ? [s.load] : s.load;
+      if (!Array.isArray(names) || names.length === 0 || names.some((n) => typeof n !== 'string')) {
+        err(`${at}.load: must be a provider name or a list of them`);
+      } else {
+        load = names as string[];
+        for (const p of load) if (!registry.providers[p]) err(`${at}.load: provider "${p}" has no implementation in this engine`);
+      }
+    }
+    const onLoadError = typeof s.onLoadError === 'string' ? s.onLoadError : null;
+    if (s.onLoadError !== undefined) {
+      if (onLoadError === null || !stateNames.includes(onLoadError)) err(`${at}.onLoadError: "${s.onLoadError}" is not a state`);
+      if (s.load === undefined) err(`${at}.onLoadError: only a state with "load" can have onLoadError`);
+    }
     states[name] = {
       name,
       final,
@@ -124,6 +140,8 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
       on,
       always,
       inputs: found.inputs,
+      load,
+      onLoadError,
     };
   }
 
@@ -136,6 +154,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     reached.add(name);
     const s = states[name]!;
     const next = [...Object.values(s.on), ...(s.always ?? [])].flatMap((t) => [t.target, t.onError]);
+    next.push(s.onLoadError);
     if (!s.final) next.push(...Object.values(anyEvents).flatMap((t) => [t.target, t.onError]), ...timers.map((t) => t.target));
     for (const n of next) if (n && states[n] && !reached.has(n)) queue.push(n);
   }
@@ -151,6 +170,14 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
       return (states[name]?.always ?? []).some((t) => walk(t.target));
     };
     if (walk(start.name)) err(`machine.states.${start.name}.always: decision states lead back to ${start.name} in a loop`);
+  }
+
+  // A failed load moves the instance once: its fallback loads nothing and decides nothing, so it rests there.
+  for (const s of Object.values(states)) {
+    const fallback = s.onLoadError === null ? undefined : states[s.onLoadError];
+    if (!fallback) continue;
+    if (fallback.always) err(`machine.states.${s.name}.onLoadError: "${fallback.name}" is a decision state`);
+    if (fallback.load.length) err(`machine.states.${s.name}.onLoadError: "${fallback.name}" has a load of its own`);
   }
 
   const tier = typeof raw.tier === 'string' ? raw.tier : null;
@@ -221,10 +248,3 @@ function buildMachine(journey: Omit<Journey, 'machine'>, registry: Registry): An
   return setup({ guards } as never).createMachine(config as never) as unknown as AnyStateMachine;
 }
 
-export function readJourneyFiles(dirs: string[]): { file: string; raw: Json }[] {
-  const files: string[] = [];
-  for (const dir of dirs) {
-    for (const f of readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) files.push(join(dir, f));
-  }
-  return files.map((file) => ({ file, raw: JSON.parse(readFileSync(file, 'utf8')) as Json }));
-}

@@ -46,6 +46,10 @@ export interface State {
   /** A decision state's transitions, tried in order; null for every other state. */
   always: Transition[] | null;
   inputs: Input[];
+  /** Context data providers that run, in order, whenever an instance comes to rest in this state. */
+  load: string[];
+  /** Where the instance goes instead when a provider in `load` fails; null to fail the transition. */
+  onLoadError: string | null;
 }
 
 export interface Journey {
@@ -95,11 +99,23 @@ export interface AnalyticsEvent extends HistoryEntry {
   outcome: string | null;
 }
 
+/** A named rule a transition or decision checks. Pure: it reads only the context. */
 export type Guard = (context: JsonObject) => boolean;
-/** The signal aborts when the engine stops waiting, after INVOKE_TIMEOUT_MS: pass it to fetch and the like. */
+/**
+ * A side effect a transition names with `invoke`. It returns the part of the context to merge, or
+ * throws to fail. The signal aborts when the engine stops waiting, after `invokeTimeoutMs`: pass
+ * it to fetch and the like.
+ */
 export type Service = (context: JsonObject, signal: AbortSignal) => Promise<JsonObject | undefined>;
+/**
+ * A context data provider a state names with `load`. It runs each time an instance comes to rest
+ * in that state, with the same contract as a side effect, but should only read: it can run more
+ * than once for the same state.
+ */
+export type Provider = Service;
 
 export interface Registry {
   guards: Record<string, Guard>;
   services: Record<string, Service>;
+  providers: Record<string, Provider>;
 }

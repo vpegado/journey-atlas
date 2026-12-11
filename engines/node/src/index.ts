@@ -1,0 +1,215 @@
+// The engine as a library. A host project gives it its journeys, its design system's component
+// schemas and copy, and its own guards, side effects and context data providers, and mounts the
+// handler in its own HTTP server. See README.md.
+import { Changes } from './changes.ts';
+import { Copy, loadCatalog } from './copy.ts';
+import type { CopyCatalog } from './copy.ts';
+import { Engine } from './engine.ts';
+import { createHandler } from './http.ts';
+import type { JourneyHandler } from './http.ts';
+import { compileJourney } from './journeys.ts';
+import { Schemas } from './schemas.ts';
+import { Store } from './store.ts';
+import type { AnalyticsEvent, Guard, Journey, Json, Provider, Registry, Service } from './types.ts';
+import { isPlainObject } from './util.ts';
+
+export { Engine, PreconditionFailed, Problem, etagOf } from './engine.ts';
+export type { Representation } from './engine.ts';
+export { createHandler, MEDIA_TYPE } from './http.ts';
+export type { HandlerOptions, JourneyHandler } from './http.ts';
+export { Store } from './store.ts';
+export { Changes } from './changes.ts';
+export { negotiateLocale } from './copy.ts';
+export type { CopyCatalog } from './copy.ts';
+export { getPath, setPath, deepMerge } from './util.ts';
+export { readJourneyDirs, readJsonDir, readCopyFiles, readNdjson, ndjsonSink } from './files.ts';
+export type * from './types.ts';
+
+/** A journey definition with where it came from, such as its file, which prefixes its errors. */
+export interface JourneySource {
+  source: string;
+  definition: unknown;
+}
+
+/** What journeys are checked against and run with: everything a host provides. */
+export interface Definitions {
+  /** Journey definitions, as their JSON files hold them, or each with its source. */
+  journeys: Iterable<unknown>;
+  /** The host design system's component schemas, as their JSON files hold them. */
+  components: Iterable<unknown>;
+  /** Copy catalogs, merged in order: a later one's key replaces an earlier one's. */
+  copy: Iterable<CopyCatalog>;
+  /** Guards journeys name, by name. */
+  guards?: Record<string, Guard>;
+  /** Side effects transitions name with `invoke`, by name. */
+  services?: Record<string, Service>;
+  /** Context data providers states name with `load`, by name. */
+  providers?: Record<string, Provider>;
+}
+
+export interface Compiled {
+  journeys: Map<string, Journey>;
+  schemas: Schemas;
+  copy: Copy;
+  registry: Registry;
+  /** Every validation error; the journeys must not run unless this is empty. */
+  errors: string[];
+}
+
+const isSource = (j: unknown): j is JourneySource =>
+  isPlainObject(j as Json) && typeof (j as JourneySource).source === 'string' && 'definition' in (j as object) && Object.keys(j as object).length === 2;
+
+/** Validates and compiles journeys against the host's definitions. Needs no database: use it in CI. */
+export function compile(definitions: Definitions, { defaultLocale = 'en' }: { defaultLocale?: string } = {}): Compiled {
+  const schemas = new Schemas(definitions.components as Iterable<Json>);
+  const catalog = loadCatalog(definitions.copy);
+  const copy = new Copy(catalog, defaultLocale);
+  const registry: Registry = { guards: definitions.guards ?? {}, services: definitions.services ?? {}, providers: definitions.providers ?? {} };
+  const errors = [...schemas.errors, ...catalog.errors];
+  const journeys = new Map<string, Journey>();
+  let i = 0;
+  for (const entry of definitions.journeys) {
+    const { source, definition } = isSource(entry) ? entry : { source: `journey #${i}`, definition: entry };
+    i++;
+    const result = compileJourney(definition as Json, { schemas, copy, registry });
+    errors.push(...result.errors.map((e) => `${source}: ${e}`));
+    if (result.journey) {
+      if (journeys.has(result.journey.id)) errors.push(`${source}: journey ${result.journey.id} is defined twice`);
+      journeys.set(result.journey.id, result.journey);
+    }
+  }
+  return { journeys, schemas, copy, registry, errors };
+}
+
+/** Thrown by createEngine when a journey does not validate. */
+export class JourneyValidationError extends Error {
+  readonly errors: string[];
+
+  constructor(errors: string[]) {
+    super(`Journey validation failed:\n  ${errors.join('\n  ')}`);
+    this.errors = errors;
+  }
+}
+
+export interface Logger {
+  warn(message: string): void;
+  error(message: string, error?: unknown): void;
+}
+
+export interface EngineOptions extends Definitions {
+  /** Postgres, where instances live. The engine creates its tables. */
+  databaseUrl: string;
+  /** Most connections this engine keeps to the database. Default 10. */
+  poolSize?: number;
+  /** The product default locale, used when no requested language is supported. Default "en". */
+  defaultLocale?: string;
+  /** The path the host serves the journey API under, such as "/atlas". Default "". */
+  basePath?: string;
+  /** Receives one event per transition. Default: none kept. */
+  analytics?: (event: AnalyticsEvent) => void;
+  /** Analytics events from test runs, for the health dashboard's coverage. */
+  coverage?: () => Iterable<unknown> | Promise<Iterable<unknown>>;
+  /** How long a side effect or a provider may run. Default 10 000 ms. */
+  invokeTimeoutMs?: number;
+  /** Whether this process fires due timers. With several processes on one database, one is enough. Default true. */
+  sweepTimers?: boolean;
+  /** How often due timers are looked for. Default 1000 ms. */
+  timerPollMs?: number;
+  /**
+   * Whether to create the tables and store every journey version before serving. With several
+   * processes, one can do it before the others start. Default true.
+   */
+  install?: boolean;
+  /** Default: console. */
+  logger?: Logger;
+  /** For tests. Default Date.now. */
+  clock?: () => number;
+}
+
+export interface AtlasEngine {
+  /** Starts instances, applies events and reads them, without HTTP. */
+  engine: Engine;
+  journeys: Map<string, Journey>;
+  /** The journey API, to mount in the host's HTTP server, or as Express or Connect middleware. */
+  handler: JourneyHandler;
+  /**
+   * Stops the timer sweeper and ends every open change stream. Call it before closing the HTTP
+   * server, which would otherwise wait for the streams, then call close once requests have ended.
+   */
+  stop(): Promise<void>;
+  /** Stops, if not stopped yet, and closes the database connections. */
+  close(): Promise<void>;
+}
+
+/** Validates the journeys, prepares the database, and returns the engine and its HTTP handler. */
+export async function createEngine(options: EngineOptions): Promise<AtlasEngine> {
+  const logger = options.logger ?? console;
+  const { journeys, schemas, copy, registry, errors } = compile(options, options);
+  if (errors.length) throw new JourneyValidationError(errors);
+
+  if (options.install ?? true) {
+    const setup = new Store(options.databaseUrl, 1);
+    try {
+      await setup.migrate();
+      for (const j of journeys.values()) {
+        if (await setup.saveDefinition(j.id, j.version, JSON.stringify(j.raw))) {
+          logger.warn(`${j.id} v${j.version} changed without a version bump; running instances now use the new definition`);
+        }
+      }
+    } finally {
+      await setup.close();
+    }
+  }
+
+  const store = new Store(options.databaseUrl, options.poolSize ?? 10);
+  const engine = new Engine({
+    journeys,
+    store,
+    schemas,
+    copy,
+    registry,
+    analytics: options.analytics ?? (() => {}),
+    ...(options.clock ? { clock: options.clock } : {}),
+    invokeTimeoutMs: options.invokeTimeoutMs ?? 10_000,
+    basePath: options.basePath ?? '',
+    onError: (error, what) => logger.error(what, error),
+  });
+
+  let sweeping = false;
+  const sweeper =
+    (options.sweepTimers ?? true)
+      ? setInterval(async () => {
+          if (sweeping) return;
+          sweeping = true;
+          try {
+            await engine.sweep();
+          } catch (e) {
+            logger.error('timer sweep failed', e);
+          } finally {
+            sweeping = false;
+          }
+        }, options.timerPollMs ?? 1000)
+      : undefined;
+
+  const changes = new Changes(options.databaseUrl);
+  const handler = createHandler(engine, {
+    defaultLocale: options.defaultLocale ?? 'en',
+    changes,
+    ...(options.coverage ? { coverage: options.coverage } : {}),
+  });
+
+  const stop = async () => {
+    clearInterval(sweeper);
+    await changes.close();
+  };
+  return {
+    engine,
+    journeys,
+    handler,
+    stop,
+    async close() {
+      await stop();
+      await store.close();
+    },
+  };
+}

@@ -28,8 +28,8 @@ const logs: string[] = [];
 before(async () => {
   assert.equal(postgres('start').status, 0, 'engines/postgres.sh start failed');
   assert.equal(postgres('createdb', database).status, 0, `createdb ${database} failed`);
-  engine = spawn(process.execPath, ['src/main.ts'], {
-    cwd: join(root, 'engines/node'),
+  engine = spawn(process.execPath, ['--conditions=source', 'src/main.ts'], {
+    cwd: join(root, 'hosts/node'),
     env: {
       ...process.env,
       PORT: String(ENGINE_PORT),

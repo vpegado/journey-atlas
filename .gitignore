@@ -1,5 +1,7 @@
 node_modules/
 engines/*/data/
+hosts/*/data/
+engines/node/dist/
 engines/.postgres/
 engines/elixir/_build/
 engines/elixir/deps/

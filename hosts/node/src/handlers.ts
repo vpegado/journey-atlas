@@ -1,8 +1,8 @@
-// Named guards and side effects. Journey files refer to these by name; validation fails on a name
-// that is missing here. Guards are pure functions of the context.
+// This repository's guards and side effects, for J-014 and J-015. Journey files refer to them by
+// name; validation fails on a name that is missing here. Guards are pure functions of the context.
 import { createHmac, randomUUID } from 'node:crypto';
-import type { Guard, JsonObject, Service } from './types.ts';
-import { getPath } from './util.ts';
+import { getPath } from '@journey-atlas/engine';
+import type { Guard, JsonObject, Provider, Service } from '@journey-atlas/engine';
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -82,3 +82,6 @@ export const services: Record<string, Service> = {
   'bankid.collect': bankidCollect,
   'bankid.cancel': async () => ({ bankid: { status: 'cancelled', hintCode: null, qr: null } }),
 };
+
+// No journey here loads data on entering a state yet.
+export const providers: Record<string, Provider> = {};

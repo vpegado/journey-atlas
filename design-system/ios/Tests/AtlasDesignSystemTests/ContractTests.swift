@@ -18,7 +18,11 @@
       #expect(Fixtures.all.count == 78)
       for name in Fixtures.all {
         let step = try Fixtures.step(name)
-        let view = try #require(step.view, "\(name) has no view")
+        // A journey that ended with no view, such as one abandoned, offers nothing to draw.
+        guard let view = step.view else {
+          #expect(step.finished && step.actions.isEmpty, "\(name) has actions but no view")
+          continue
+        }
         #expect(registry.unsupported(in: view).isEmpty, "\(name): \(registry.unsupported(in: view).map(\.component))")
         let named = Set(view.allNodes.compactMap { $0.props["action"]?.string })
         for action in step.actions.keys { #expect(named.contains(action), "\(name) offers \(action) with no control") }

@@ -75,6 +75,10 @@ export const DEFAULT_MESSAGES = {
     'inspector.key': 'Key',
     'inspector.missing': 'Missing',
     'inspector.source': 'View source',
+    'inspector.flow': 'Flow',
+    'inspector.flowTitle': 'Flow of {journey}',
+    'inspector.flowDescription': 'Every state with the transitions between them, grouped by stage. Each state links to its page, and the table of states below gives the same as text.',
+    'inspector.otherwise': 'otherwise',
   },
   sv: {
     journeys: 'Resor',
@@ -148,6 +152,10 @@ export const DEFAULT_MESSAGES = {
     'inspector.key': 'Nyckel',
     'inspector.missing': 'Saknas',
     'inspector.source': 'Visa källa',
+    'inspector.flow': 'Flöde',
+    'inspector.flowTitle': 'Flödet i {journey}',
+    'inspector.flowDescription': 'Alla tillstånd med övergångarna mellan dem, grupperade efter etapp. Varje tillstånd länkar till sin sida, och tabellen med tillstånd nedanför ger samma sak som text.',
+    'inspector.otherwise': 'annars',
   },
 } as const;
 

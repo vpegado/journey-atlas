@@ -96,10 +96,10 @@ Query parameters carry the choices, so every view can be linked to from a review
 
 Drawn on the server as inline SVG, so it needs no script, prints, and can be tested by comparing markup.
 
-- **Layout.** [`@dagrejs/dagre`](https://github.com/dagrejs/dagre), a small layered graph layout whose only dependency is its graph library, run in the renderer. Stages become clusters, in the order the journey lists them. Mermaid and ELK were considered: Mermaid lays out in the browser and pulls in far more than the renderer's htmx and idiomorph; ELK lays out better but is much larger. dagre is enough for journeys of tens of states, and the layout sits behind one function, so it can be swapped later.
+- **Layout.** [`@dagrejs/dagre`](https://github.com/dagrejs/dagre), a small layered graph layout whose only dependency is its graph library, run in the renderer. It is pinned to an exact version, as is the graph library through it. Stages become clusters, in the order the journey lists them. Mermaid and ELK were considered: Mermaid lays out in the browser and pulls in far more than the renderer's htmx and idiomorph; ELK lays out better but is much larger. dagre is enough for journeys of tens of states, and the layout sits behind one function, so it can be swapped later.
 - **Nodes.** A step is a box with its name and view component; the initial state has an entry arrow; a decision state is a diamond; a final state has a double border and its outcome. Each node links to its state page.
 - **Edges.** Labelled with the event, and the guard in brackets, such as `send [invoiceIsComplete]`. An `onError` edge is dashed and in the critical colour, a decision's `always` edge is dotted, and an `invoke` is marked with an icon on its edge.
-- **`anyState`** transitions would draw an edge from every state, so they are left out of the chart and shown as a legend line: "From any step: timeout after 30 days → abandoned".
+- **`anyState`** transitions would draw an edge from every state, so they are left out of the chart and shown as a line under it: "From any step: timeout (after P30D) → abandoned".
 - **Accessibility.** The SVG has a title and description, and nodes are links reachable by keyboard. The states table on the same page holds everything the chart shows, as text, for screen readers.
 - **Colours** come from `--atlas-*` properties, so the chart follows the host's theme.
 

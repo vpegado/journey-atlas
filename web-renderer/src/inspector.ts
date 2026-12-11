@@ -6,6 +6,7 @@ import type { DefinitionState, DefinitionTransition, DefinitionView, JourneyDefi
 import type { WebMapping } from './mapping.ts';
 import type { MessageKey, Messages } from './messages.ts';
 import type { PageKind } from './pages.ts';
+import { flowChart } from './flow.ts';
 import { escapeHtml, renderNode, renderNotice } from './render.ts';
 import type { Json, RenderContext, ViewNode } from './render.ts';
 
@@ -157,15 +158,18 @@ ${rows.join('\n')}
     return known ? notice('inspector.off', locale, 200) : notice('notFound', locale, 404);
   }
 
-  function anyStateList(def: JourneyDefinition, locale: string): string {
-    const t = (key: MessageKey) => messages.text(key, locale);
-    const entries = Object.entries(def.machine.anyState ?? {});
-    if (!entries.length) return '';
-    const items = entries.map(([event, tr]) => {
-      const when = tr.after ? ` (${h(t('inspector.after'))} <code>${h(tr.after)}</code>)` : '';
-      return `<li><code>${h(event)}</code>${when} → ${stateLink(def, tr.target)}</li>`;
+  /** The journey's `anyState` transitions, each as `event (after …) → target`. */
+  function anyStateItems(def: JourneyDefinition, locale: string): string[] {
+    return Object.entries(def.machine.anyState ?? {}).map(([event, tr]) => {
+      const when = tr.after ? ` (${h(messages.text('inspector.after', locale))} <code>${h(tr.after)}</code>)` : '';
+      return `<code>${h(event)}</code>${when} → ${stateLink(def, tr.target)}`;
     });
-    return `<h2>${h(t('inspector.anyState'))}</h2>\n<ul class="inspector-list">${items.join('')}</ul>`;
+  }
+
+  function anyStateList(def: JourneyDefinition, locale: string): string {
+    const items = anyStateItems(def, locale);
+    if (!items.length) return '';
+    return `<h2>${h(messages.text('inspector.anyState', locale))}</h2>\n<ul class="inspector-list">${items.map((i) => `<li>${i}</li>`).join('')}</ul>`;
   }
 
   /** `<basePath>/inspector/journeys/{id}`: the journey's record and its states by stage. */
@@ -198,15 +202,26 @@ ${rows.join('\n')}
       const title = stage === null ? h(t('inspector.noStage')) : `${h(t('inspector.stage'))}: ${h(stage)}`;
       return `<tbody><tr><th scope="colgroup" colspan="4" class="inspector-group">${title}</th></tr>\n${rows.join('\n')}</tbody>`;
     });
+    // Transitions from any step would draw an edge from every state, so they are a line under the chart.
+    const anyState = anyStateItems(def, locale);
+    const chart = flowChart(def, {
+      href: (state) => stateHref(def.id, state),
+      title: t('inspector.flowTitle').replace('{journey}', def.name ?? def.id),
+      description: t('inspector.flowDescription'),
+      words: { otherwise: t('inspector.otherwise'), onError: t('inspector.onError').toLowerCase(), onLoadError: t('inspector.onLoadError') },
+    });
     return ok(page(def.name ?? def.id, locale, `${breadcrumbs(locale)}
 <h1>${h(def.name ?? def.id)} <span class="journey-id">${h(def.id)}</span></h1>
 <dl class="inspector-record">${dl}</dl>
+<h2>${h(t('inspector.flow'))}</h2>
+<figure class="inspector-flow">${chart}${
+      anyState.length ? `\n<figcaption>${h(t('inspector.anyState'))}: ${anyState.join('; ')}</figcaption>` : ''
+    }</figure>
 <h2>${h(t('inspector.states'))}</h2>
 <table class="inspector-table">
 <thead><tr>${head.map((k) => `<th scope="col">${h(t(k))}</th>`).join('')}</tr></thead>
 ${bodies.join('\n')}
-</table>
-${anyStateList(def, locale)}`, 'inspector'));
+</table>`, 'inspector'));
   }
 
   /** The preview's choices from the query, checked against the journey; null when they name what it does not have. */

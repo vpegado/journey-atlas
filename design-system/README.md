@@ -8,9 +8,11 @@ The components journeys are built from, as described under [Design system and co
 | Meta-schema | [`schemas/component.schema.json`](../schemas/component.schema.json) | The format every component schema follows, as JSON Schema. |
 | Tokens | [`tokens/tokens.json`](tokens/tokens.json) | Every visual decision: color per theme, type, space, radius, focus and motion. |
 | Web | [`web/`](web/) | One Lit custom element per component schema, and the CSS built from the tokens. |
+| iOS | [`ios/`](ios/) | So far only generated Swift: the tokens, and every component's props as `Decodable` types. |
+| Android | [`android/`](android/) | So far only generated Kotlin: the tokens, and every component's props as `@Serializable` classes. |
 | Reference | [`components.md`](components.md) | Every component, prop and web mapping, generated from the schemas. |
 
-The web is the only channel built so far. SwiftUI and Compose libraries follow the same schemas and tokens; see the open items below.
+The web is the only channel built so far. SwiftUI and Compose libraries follow the same schemas and tokens, as planned in [Native renderers](../docs/design/Native%20renderers.md); for now they have their generated code only.
 
 ## Principles
 
@@ -65,19 +67,37 @@ npm run typecheck
 npm run build       # dist/tokens.css, dist/ds.js, dist/gallery/
 npm run gallery     # serves the gallery at http://localhost:8010/gallery/
 npm run docs        # regenerates components.md
+npm run native      # regenerates the Swift and Kotlin in ios/ and android/
 ```
 
 The gallery shows J-014's steps, every component in both themes, and the token values, with a log of the actions each button fires.
+
+## Generated code for iOS and Android
+
+`npm run native` in `web/` writes the tokens and every component's props as Swift and Kotlin, from `tokens.json` and the schemas:
+
+| File | Holds |
+| --- | --- |
+| [`ios/…/Generated/Tokens.swift`](ios/Sources/AtlasDesignSystem/Generated/Tokens.swift) | `AtlasTokens`, every token named as on the web without `--ds-`, such as `colorText` or `space4` |
+| [`ios/…/Generated/Props.swift`](ios/Sources/AtlasDesignSystem/Generated/Props.swift) | One `Decodable` struct per component, such as `ButtonProps`, with its name and major version |
+| [`android/…/generated/Tokens.kt`](android/src/main/kotlin/journeyatlas/designsystem/generated/Tokens.kt) | The same tokens in Kotlin |
+| [`android/…/generated/Props.kt`](android/src/main/kotlin/journeyatlas/designsystem/generated/Props.kt) | One `@Serializable` class per component, in `journeyatlas.designsystem.generated` |
+
+- **Tokens** are plain values, with no SwiftUI or Compose types, so the files build anywhere; the components turn them into colours and fonts. Colours hold the light and dark value. Dimensions are in points and dp, with 1rem as 16, durations in seconds on iOS and milliseconds on Android. Font families are left out: apps use the system font.
+- **Props** cover the props only, not children, which the renderer draws from the view. Copy props are strings, since the engine resolves them. A nested component, such as a form's submit button, is `Nested<ButtonProps>`. Props from a newer minor version of a schema are ignored: Swift's decoder does that already, and Kotlin needs `ignoreUnknownKeys`.
+- `atlasComponents` lists every component with its major version, for the `Journey-Components` header.
+
+The tests fail when the files are out of date, as they do for `components.md`.
 
 ## Changing a component
 
 1. Edit its schema in `schemas/components/` and bump its version: minor for a new optional prop, major for removing or renaming a prop or changing its children. A major change needs a pattern impact check on every journey that uses the component.
 2. Update the element in `web/src/components/` and its entry in `web/src/mapping.ts`.
-3. Run `npm run docs`, `npm test`, and the [conformance suite](../conformance/) for each engine, since the engines validate journeys against the schemas.
+3. Run `npm run docs`, `npm run native`, `npm test`, and the [conformance suite](../conformance/) for each engine, since the engines validate journeys against the schemas.
 
 A new component follows the same steps, plus a new schema file, an element registered in `web/src/index.ts`, and an example in the gallery. The tests fail until the schema, mapping and element agree.
 
 ## Open items
 
-- **Native channels.** SwiftUI and Compose libraries, with models generated from the schemas, as Architecture describes. They need a macOS build machine and the Android SDK.
+- **Native channels.** SwiftUI and Compose components, as planned in [Native renderers](../docs/design/Native%20renderers.md). Their tokens and props models are generated already. They need a macOS build machine and the Android SDK.
 - **Messages with numbers and dates.** The [web renderer](../web-renderer/README.md) formats summary values for the locale, but values inside a message are shown as stored until the copy resolver supports ICU `number` and `date` arguments.

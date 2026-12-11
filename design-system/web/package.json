@@ -15,6 +15,7 @@
     "build": "node scripts/build.ts",
     "gallery": "node scripts/build.ts --serve",
     "docs": "node scripts/docs.ts",
+    "native": "node scripts/native.ts",
     "typecheck": "tsc -p .",
     "test": "node --test"
   },

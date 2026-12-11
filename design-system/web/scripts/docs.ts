@@ -8,7 +8,7 @@ import type { PropMapping } from '../src/mapping.ts';
 const SCHEMAS = fileURLToPath(new URL('../../../schemas/components/', import.meta.url));
 export const DOCS_FILE = fileURLToPath(new URL('../../components.md', import.meta.url));
 
-interface Prop {
+export interface Prop {
   type?: string;
   component?: string;
   required?: boolean;
@@ -17,7 +17,7 @@ interface Prop {
   description?: string;
 }
 
-interface Schema {
+export interface Schema {
   component: string;
   version: string;
   description: string;
@@ -54,11 +54,16 @@ function web(m: PropMapping | undefined): string {
   return `Renderer: ${m.renderer}`;
 }
 
-export function generate(): string {
-  const schemas = readdirSync(SCHEMAS)
+/** Every component schema in schemas/components, by component name. */
+export function loadSchemas(): Schema[] {
+  return readdirSync(SCHEMAS)
     .filter((f) => f.endsWith('.json'))
     .map((f) => JSON.parse(readFileSync(`${SCHEMAS}${f}`, 'utf8')) as Schema)
     .sort((a, b) => a.component.localeCompare(b.component));
+}
+
+export function generate(): string {
+  const schemas = loadSchemas();
 
   const out = [
     '# Components',

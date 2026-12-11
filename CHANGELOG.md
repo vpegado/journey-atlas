@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/vpegado/journey-atlas/compare/v0.2.0...v0.3.0) (2026-12-11)
+
+
+### Features
+
+* **engines:** let a transition skip the required-field check ([2b0f643](https://github.com/vpegado/journey-atlas/commit/2b0f64378b447426eb2c4844ffb93abb16b9f60caf1c98f238c63138f633bf86))
+
 ## [0.2.0](https://github.com/vpegado/journey-atlas/compare/v0.1.0...v0.2.0) (2026-12-11)
 
 

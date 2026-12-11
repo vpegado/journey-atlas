@@ -3,12 +3,14 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
+    `maven-publish`
     alias(libs.plugins.kotlin.serialization)
     // Snapshot tests on the JVM, with no emulator; the images are in src/test/snapshots.
     alias(libs.plugins.paparazzi)
 }
 
 android {
+    publishing { singleVariant("release") { withSourcesJar() } }
     namespace = "journeyatlas.designsystem"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
@@ -45,4 +47,10 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.launcher)
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("release") { afterEvaluate { from(components["release"]) } }
+    }
 }

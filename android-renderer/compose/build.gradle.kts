@@ -2,9 +2,11 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
+    `maven-publish`
 }
 
 android {
+    publishing { singleVariant("release") { withSourcesJar() } }
     namespace = "journeyatlas.renderer.ui"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
@@ -36,4 +38,10 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.launcher)
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("release") { afterEvaluate { from(components["release"]) } }
+    }
 }

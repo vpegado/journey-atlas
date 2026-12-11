@@ -7,7 +7,7 @@ Journey Atlas is a framework for journey portfolio management. Start with [READM
 | Folder | What it is |
 | --- | --- |
 | `engines/` | The journey runtime as libraries in Node, Elixir and Java, and their shared contract in `engines/README.md` |
-| `hosts/` | This repository's projects on each library: its journeys' handlers, configuration and startup on each engine, and its web front end in `hosts/web` |
+| `hosts/` | This repository's projects on each library: its journeys' handlers, configuration and startup on each engine, its web front end in `hosts/web`, and sample apps in `hosts/ios` and `hosts/android` |
 | `conformance/` | Black-box tests every engine must pass |
 | `journeys/`, `schemas/`, `copy/` | This repository's journeys, JSON Schemas and copy catalog |
 | `design-system/` | This repository's design system: tokens, component schemas and web components |
@@ -34,6 +34,8 @@ Tool versions are in `mise.toml`. Start Postgres first with `engines/postgres.sh
 | `ios-renderer` | `swift test` from the repository root (the SwiftUI views build only on macOS) |
 | `android-renderer` | `./gradlew build` (needs a JDK and the Android SDK) |
 | `hosts/web` | `npm install`, `npm run typecheck`, `npm test` (needs the design system built, `hosts/node` installed and Postgres) |
+| `hosts/android` | `./gradlew build`; add `-Patlas.test-engine=http://localhost:4001/` with the Node host running for the end-to-end test |
+| `hosts/ios` | `xcodegen`, then `xcodebuild test` with `TEST_RUNNER_ATLAS_ENGINE` set (macOS only; see its README) |
 
 A change to the shared contract goes into all three engines and `engines/README.md` together, with a conformance test, and must pass `conformance/run.sh` on every engine.
 

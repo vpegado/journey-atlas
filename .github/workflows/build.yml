@@ -264,7 +264,46 @@ jobs:
           done
           if [ -z "$udid" ]; then xcrun simctl list; echo "No iPhone simulator found"; exit 1; fi
           xcrun simctl list devices | grep "$udid"
+          echo "$udid" > "$RUNNER_TEMP/simulator"
           xcodebuild test -quiet -scheme JourneyAtlas-Package -destination "id=$udid"
+
+      # The sample app, end to end against the Node host, with the accessibility audit.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Engine
+        run: |
+          brew install postgresql@18
+          pg="$(brew --prefix postgresql@18)/bin"
+          "$pg/initdb" -D "$RUNNER_TEMP/pg" -U atlas --auth=trust -E UTF8 --locale=C > /dev/null
+          "$pg/pg_ctl" -D "$RUNNER_TEMP/pg" -l "$RUNNER_TEMP/pg.log" -w -o "-p 5432 -c listen_addresses=localhost" start
+          "$pg/createdb" -h localhost -U atlas atlas_node
+          npm ci --prefix engines/node
+          npm ci --prefix hosts/node
+          (cd hosts/node && PORT=4001 WORKERS=1 ANALYTICS_LOG=- DATABASE_URL=postgres://atlas@localhost:5432/atlas_node \
+            nohup node --conditions=source src/main.ts > "$RUNNER_TEMP/engine.log" 2>&1 &)
+          for i in $(seq 1 30); do curl -sf -H 'Accept: application/json' localhost:4001/journeys > /dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/engine.log"; exit 1
+      - name: XcodeGen
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
+          echo "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec hosts/ios/project.yml
+      - name: Sample app
+        working-directory: hosts/ios
+        env:
+          TEST_RUNNER_ATLAS_ENGINE: http://localhost:4001/
+        run: |
+          xcodebuild test -quiet -project JourneyAtlasSample.xcodeproj -scheme JourneyAtlasSample \
+            -destination "id=$(cat "$RUNNER_TEMP/simulator")" -resultBundlePath "$RUNNER_TEMP/sample.xcresult"
+      - name: Upload the sample app's results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-sample-results
+          path: ${{ runner.temp }}/sample.xcresult
+          if-no-files-found: ignore
       # A snapshot that is new or changed fails the test and is recorded: download it from here.
       - name: Upload snapshots
         if: failure()
@@ -277,6 +316,8 @@ jobs:
   android:
     name: Android renderer
     runs-on: ubuntu-24.04
+    services:
+      postgres: *postgres
     steps:
       - uses: actions/checkout@v7
         with:
@@ -292,6 +333,35 @@ jobs:
       - name: Build and test
         working-directory: android-renderer
         run: ./gradlew build verifyPaparazziDebug
+      # The sample app against the Node host: J-014 end to end, and every step's accessibility.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Engine
+        env:
+          DATABASE_URL: postgres://atlas@localhost:5432/atlas_node
+        run: |
+          psql postgres://atlas@localhost:5432/postgres -qXc 'CREATE DATABASE atlas_node'
+          npm ci --prefix engines/node
+          npm ci --prefix hosts/node
+          (cd hosts/node && PORT=4001 WORKERS=1 ANALYTICS_LOG=- nohup node --conditions=source src/main.ts > "$RUNNER_TEMP/engine.log" 2>&1 &)
+          for i in $(seq 1 30); do curl -sf -H 'Accept: application/json' localhost:4001/journeys > /dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/engine.log"; exit 1
+      - name: Sample app
+        working-directory: hosts/android
+        run: ./gradlew build -Patlas.test-engine=http://localhost:4001/
+      # The libraries as a Maven repository, with their POMs and sources, for the release.
+      - name: Package
+        working-directory: android-renderer
+        run: |
+          ./gradlew publish
+          mkdir -p "$RUNNER_TEMP/package"
+          (cd build/repository && zip -qr "$RUNNER_TEMP/package/android-libraries.zip" .)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-libraries
+          path: ${{ runner.temp }}/package/android-libraries.zip
+          if-no-files-found: error
       - name: Upload snapshot differences
         if: failure()
         uses: actions/upload-artifact@v7

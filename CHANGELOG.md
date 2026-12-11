@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/vpegado/journey-atlas/compare/v0.11.0...v0.12.0) (2026-12-11)
+
+
+### Features
+
+* recover from offline at once and reopen instances from a cache in the native renderers ([#25](https://github.com/vpegado/journey-atlas/issues/25)) ([5cfb7e3](https://github.com/vpegado/journey-atlas/commit/5cfb7e30df6b91c933c49128ebd1ba723f87b90582b331566ec0768925749a08))
+
 ## [0.11.0](https://github.com/vpegado/journey-atlas/compare/v0.10.0...v0.11.0) (2026-12-11)
 
 

@@ -13,7 +13,7 @@
 
   <groupId>journeyatlas</groupId>
   <artifactId>journey-atlas-engine</artifactId>
-  <version>0.11.0</version> <!-- x-release-please-version -->
+  <version>0.12.0</version> <!-- x-release-please-version -->
   <packaging>jar</packaging>
   <name>Journey Atlas runtime engine (Java)</name>
   <description>The journey runtime as a library for Spring Boot: runs journeys with the host's design system, side effects and data providers</description>

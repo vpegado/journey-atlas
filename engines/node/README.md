@@ -77,6 +77,7 @@ A journey that names a guard, side effect, provider or component the host has no
 | `defaultLocale` | `"en"` | Used when no requested language is supported |
 | `analytics` | none kept | Receives one event per transition. `ndjsonSink(file)` appends them to a file, or to stdout for `"-"` |
 | `coverage` | none | Returns analytics events from test runs, for the health dashboard. `() => readNdjson(files)` reads them from files |
+| `inspector` | `false` | Whether to serve the inspector's definition and preview endpoints, which show how journeys work inside; see [Inspector](../README.md#inspector) |
 | `invokeTimeoutMs` | `10000` | How long a side effect or a provider may run |
 | `sweepTimers` | `true` | Whether this process fires due timers. With several processes on one database, one is enough |
 | `timerPollMs` | `1000` | How often due timers are looked for |

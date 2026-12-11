@@ -32,11 +32,11 @@ It is the journey file normalised, not a new model, so it costs each engine litt
 
 ### `POST /journeys/{id}/states/{state}/preview`
 
-A representation of the state without an instance: `state`, `outcome`, `view` with copy resolved for `Accept-Language` and `Journey-Channel`, `context`, and `actions`. The optional body is the context to render with; without one, the journey's first example (below) is used, or `{}`.
+A representation of the state without an instance: `state`, `outcome`, `view` with copy resolved for `Accept-Language` and `Journey-Channel`, `context`, and `actions`. The optional body is the context to render with, `{}` without one. The client picks an example from the definition and sends it: the engine has no default example, because Elixir's JSON maps do not keep key order, so "the first example" would differ between engines.
 
-- Nothing is saved, and no history, analytics event, side effect, provider or timer runs.
+- Nothing is saved, and no history, analytics event, side effect, provider or timer runs. A guard that fails with an error on a hand-written context counts as not holding.
 - `actions` lists the state's events with `target` instead of `href`, and `guard` with `passes: true|false` from the guard run on the given context, so a client can show which actions a person would see. Guards are pure functions of the context, so running them is safe.
-- A decision state answers `200` with `view: null` and its `always` entries, each with whether its guard passes; the inspector shows the state it would rest in.
+- A decision state answers `200` with `view: null`, its `always` entries, each with whether its guard passes, and `next`, the state an instance would rest in.
 - An unknown state is `404 not-found`. A context with top-level keys the journey does not declare is `422 invalid-context`, as for starting an instance.
 - No `ETag`: a preview has no version.
 
@@ -44,7 +44,7 @@ A representation of the state without an instance: `state`, `outcome`, `view` wi
 
 ### Exposing them
 
-Both endpoints show how a journey works inside: guard names, side effects and context shape. Each engine gets one setting, `INSPECTOR` (`false` by default, `true` in the hosts' development configuration). When it is off, both answer `404 not-found`, as if they did not exist.
+Both endpoints show how a journey works inside: guard names, side effects and context shape. Each engine gets one option, `inspector`, `false` by default, and the hosts here read it from `INSPECTOR`, like the engines' other settings. When it is off, both answer `404 not-found`, as if they did not exist. The contract is in [Inspector](../../engines/README.md#inspector) in engines/README.md.
 
 ### Example contexts
 
@@ -126,7 +126,7 @@ Steps 1 and 2 add to the contract without changing anything that exists, so they
 
 ### Tests
 
-- **Conformance**: the definition of a conformance journey equals the expected JSON on every engine; a preview resolves copy by locale and channel, lists guard results, saves nothing (the instance count is unchanged), and runs no side effect.
+- **Conformance**: the definition of a conformance journey equals the expected JSON on every engine; a preview resolves copy by locale and channel, lists guard results, writes no analytics event, and runs no provider. The runner restarts the engine without `INSPECTOR` and checks that both endpoints are gone.
 - **Renderer**: the pages against the fake engine; the chart for a fixture journey, as SVG markup; that the frame never posts; that `inspector: false` answers 404 under `/inspector/`.
 - **Host**: `hosts/web` serves the inspector for J-014 and J-015 against the Node engine.
 
@@ -134,4 +134,3 @@ Steps 1 and 2 add to the contract without changing anything that exists, so they
 
 1. **Exposure in production.** Off by default in both engine and renderer is the safe start. Should a later version allow it behind the host's own authentication, for support staff following instances?
 2. **Examples per state.** One context per journey is simple, but a state such as `send-failed` may want its own. Per-state examples can be added later as `"examples": { "send-failed": { … } }` keyed by state, without breaking the first form; is that needed from the start?
-3. **Where `INSPECTOR` lives.** An environment variable like the engines' other settings, or an option each host passes in code?

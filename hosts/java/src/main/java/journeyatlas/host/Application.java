@@ -37,6 +37,7 @@ public class Application {
                 .coverage(() -> JourneyFiles.readNdjson(CONFIG.coverageFiles()))
                 .invokeTimeout(java.time.Duration.ofMillis(CONFIG.invokeTimeoutMs()))
                 .timerPoll(java.time.Duration.ofMillis(CONFIG.timerPollMs()))
+                .inspector(CONFIG.inspector())
                 .build();
     }
 

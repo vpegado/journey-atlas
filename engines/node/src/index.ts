@@ -111,6 +111,11 @@ export interface EngineOptions extends Definitions {
   coverage?: () => Iterable<unknown> | Promise<Iterable<unknown>>;
   /** How long a side effect or a provider may run. Default 10 000 ms. */
   invokeTimeoutMs?: number;
+  /**
+   * Whether to serve GET /journeys/{id}/definition and POST /journeys/{id}/states/{state}/preview,
+   * which show how journeys work inside. Default false.
+   */
+  inspector?: boolean;
   /** Whether this process fires due timers. With several processes on one database, one is enough. Default true. */
   sweepTimers?: boolean;
   /** How often due timers are looked for. Default 1000 ms. */
@@ -195,6 +200,7 @@ export async function createEngine(options: EngineOptions): Promise<AtlasEngine>
   const handler = createHandler(engine, {
     defaultLocale: options.defaultLocale ?? 'en',
     changes,
+    inspector: options.inspector ?? false,
     ...(options.coverage ? { coverage: options.coverage } : {}),
   });
 

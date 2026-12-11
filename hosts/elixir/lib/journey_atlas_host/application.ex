@@ -27,6 +27,7 @@ defmodule JourneyAtlasHost.Application do
            analytics: if(config.analytics_log == "-", do: :stdout, else: {:file, config.analytics_log}),
            coverage: fn -> JourneyAtlas.Files.read_ndjson(config.coverage_files) end,
            invoke_timeout_ms: config.invoke_timeout_ms,
+           inspector: config.inspector,
            timer_poll_ms: config.timer_poll_ms
          ]},
       {Bandit, plug: {JourneyAtlas.Plug, pass_through: false}, port: config.port, startup_log: false}

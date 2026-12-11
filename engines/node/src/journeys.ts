@@ -231,6 +231,23 @@ function checkExamples(examples: Json | undefined, contextKeys: string[], err: (
   }
 }
 
+/**
+ * The journey file as loaded, for the definition endpoint: a copy in which every transition, in
+ * `on`, `always` and `anyState`, is in object form. See "Inspector" in engines/README.md.
+ */
+export function definitionOf(journey: Journey): JsonObject {
+  const def = structuredClone(journey.raw);
+  const asTransition = (t: Json): Json => (typeof t === 'string' ? { target: t } : t);
+  const machine = asObject(def.machine);
+  for (const state of Object.values(asObject(machine.states))) {
+    if (!isPlainObject(state)) continue;
+    if (isPlainObject(state.on)) for (const [event, t] of Object.entries(state.on)) state.on[event] = asTransition(t);
+    if (Array.isArray(state.always)) state.always = state.always.map(asTransition);
+  }
+  if (isPlainObject(machine.anyState)) for (const [event, t] of Object.entries(machine.anyState)) machine.anyState[event] = asTransition(t);
+  return def;
+}
+
 // The XState machine the interpreter drives. A transition that invokes a side effect also gets an
 // internal "<event>:error" transition to its onError state; timers are root-level events.
 function buildMachine(journey: Omit<Journey, 'machine'>, registry: Registry): AnyStateMachine {

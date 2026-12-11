@@ -50,6 +50,7 @@ function engineOptions(config: Config, defs: Definitions) {
     defaultLocale: config.defaultLocale,
     invokeTimeoutMs: config.invokeTimeoutMs,
     timerPollMs: config.timerPollMs,
+    inspector: config.inspector,
     coverage: () => readNdjson(config.coverageFiles),
   };
 }

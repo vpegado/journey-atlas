@@ -41,15 +41,20 @@ class JourneyController {
             Pattern.compile("^/journeys/[^/]+/instances/[^/]+/history$"),
             Pattern.compile("^/journeys/[^/]+/instances/[^/]+/changes$"),
             Pattern.compile("^/journeys/[^/]+/instances/[^/]+/events/[^/]+$"));
+    private static final List<Pattern> INSPECTOR = List.of(
+            Pattern.compile("^/journeys/[^/]+/definition$"),
+            Pattern.compile("^/journeys/[^/]+/states/[^/]+/preview$"));
 
     private final Engine engine;
     private final Changes changes;
     private final String base;
+    private final boolean inspector;
 
     JourneyController(JourneyAtlas atlas) {
         this.engine = atlas.engine();
         this.changes = atlas.changes();
         this.base = atlas.basePath();
+        this.inspector = engine.options.inspector();
     }
 
     @GetMapping("/journeys")
@@ -100,6 +105,26 @@ class JourneyController {
                 "self", Map.of("href", base + "/journeys/" + j.id()),
                 "instances", Map.of("href", base + "/journeys/" + j.id() + "/instances", "method", "POST")));
         sendJson(res, 200, body);
+    }
+
+    @GetMapping("/journeys/{id}/definition")
+    void getDefinition(@PathVariable String id, HttpServletRequest req, HttpServletResponse res) throws IOException {
+        if (!inspector) notFound(req, base, false);
+        checkAccept(req);
+        sendJson(res, 200, Engine.definition(engine.journey(id)));
+    }
+
+    @PostMapping("/journeys/{id}/states/{state}/preview")
+    void previewState(@PathVariable String id, @PathVariable String state, HttpServletRequest req, HttpServletResponse res)
+            throws IOException {
+        if (!inspector) notFound(req, base, false);
+        checkAccept(req);
+        Journey journey = engine.journey(id);
+        Object body = readJson(req);
+        String locale = Copy.negotiate(req.getHeader("Accept-Language"), journey.locales(), engine.options.defaultLocale());
+        res.setHeader("Content-Language", locale);
+        res.setHeader("Vary", "Accept-Language");
+        sendJson(res, 200, engine.preview(id, state, body, locale, channel(req)));
     }
 
     @PostMapping("/journeys/{id}/instances")
@@ -158,20 +183,24 @@ class JourneyController {
      */
     @RequestMapping({"/journeys", "/health"})
     void fallback(HttpServletRequest req) {
-        notFound(req, base);
+        notFound(req, base, inspector);
     }
 
     @RequestMapping("/journeys/**")
     void fallbackBelow(HttpServletRequest req) {
-        notFound(req, base);
+        notFound(req, base, inspector);
     }
 
-    /** Answers 405 for a path of the API with another method, and 404 for any other path. */
-    static void notFound(HttpServletRequest req, String base) {
+    /**
+     * Answers 405 for a path of the API with another method, and 404 for any other path. The
+     * inspector's paths are the API's only when it is on.
+     */
+    static void notFound(HttpServletRequest req, String base, boolean inspector) {
         checkAccept(req);
         String uri = req.getRequestURI().substring(req.getContextPath().length());
         String path = uri.startsWith(base) ? uri.substring(base.length()) : uri;
-        if (KNOWN.stream().anyMatch(p -> p.matcher(path).matches())) {
+        if (KNOWN.stream().anyMatch(p -> p.matcher(path).matches())
+                || (inspector && INSPECTOR.stream().anyMatch(p -> p.matcher(path).matches()))) {
             throw new Problem(405, "method-not-allowed", "Method not allowed", req.getMethod() + " is not allowed here");
         }
         throw new Problem(404, "not-found", "Not found", "No resource at " + req.getRequestURI());

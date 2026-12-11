@@ -54,6 +54,7 @@ defmodule JourneyAtlas.Engine do
       default_locale: Keyword.get(opts, :default_locale, "en"),
       invoke_timeout_ms: Keyword.get(opts, :invoke_timeout_ms, 10_000),
       base_path: opts |> Keyword.get(:base_path, "") |> String.trim_trailing("/"),
+      inspector: Keyword.get(opts, :inspector, false),
       coverage: Keyword.get(opts, :coverage, fn -> [] end)
     }
 
@@ -134,19 +135,7 @@ defmodule JourneyAtlas.Engine do
 
   def start(journey_id, context, channel) do
     journey = journey!(journey_id)
-    context = context || %{}
-
-    unless is_map(context),
-      do: raise(Problem.new(400, "bad-request", "Bad request", "The initial context must be a JSON object"))
-
-    case Map.keys(context) -- journey.context_keys do
-      [] ->
-        :ok
-
-      undeclared ->
-        raise Problem.new(422, "invalid-context", "Invalid initial context",
-                "Not declared in the journey's context: #{Enum.join(undeclared, ", ")}")
-    end
+    context = check_context!(journey, context, "initial context")
 
     {state_name, context} =
       case arrive(journey, journey.initial, context) do
@@ -452,6 +441,23 @@ defmodule JourneyAtlas.Engine do
     header |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.any?(&(&1 == "*" or &1 == "\"v#{etag}\""))
   end
 
+  # A context sent to the engine: a JSON object with only the top-level keys the journey declares.
+  defp check_context!(journey, context, what) do
+    context = context || %{}
+
+    unless is_map(context),
+      do: raise(Problem.new(400, "bad-request", "Bad request", "The #{what} must be a JSON object"))
+
+    case Map.keys(context) -- journey.context_keys do
+      [] ->
+        context
+
+      undeclared ->
+        raise Problem.new(422, "invalid-context", "Invalid #{what}",
+                "Not declared in the journey's context: #{Enum.join(undeclared, ", ")}")
+    end
+  end
+
   ## Representation
 
   def etag(instance), do: "\"v#{instance.etag}\""
@@ -497,6 +503,97 @@ defmodule JourneyAtlas.Engine do
       }
     }
     |> then(&if(state.final, do: Map.put(&1, "outcome", state.outcome), else: &1))
+  end
+
+  ## Inspector
+
+  @doc """
+  The journey file as loaded, for the definition endpoint: every transition, in `on`, `always` and
+  `anyState`, in object form. See "Inspector" in engines/README.md.
+  """
+  def definition(journey) do
+    as_transition = fn
+      t when is_binary(t) -> %{"target" => t}
+      t -> t
+    end
+
+    raw = journey.raw
+    machine = raw["machine"]
+
+    states =
+      Map.new(machine["states"], fn {name, s} ->
+        s = if is_map(s["on"]), do: Map.put(s, "on", Map.new(s["on"], fn {e, t} -> {e, as_transition.(t)} end)), else: s
+        s = if is_list(s["always"]), do: Map.put(s, "always", Enum.map(s["always"], as_transition)), else: s
+        {name, s}
+      end)
+
+    machine = Map.put(machine, "states", states)
+
+    machine =
+      if is_map(machine["anyState"]),
+        do: Map.put(machine, "anyState", Map.new(machine["anyState"], fn {e, t} -> {e, as_transition.(t)} end)),
+        else: machine
+
+    Map.put(raw, "machine", machine)
+  end
+
+  @doc """
+  A state of a journey's current version, drawn on the given context without an instance: nothing
+  is saved, and no side effect, provider or timer runs. Guards do run, on that context.
+  """
+  def preview(journey_id, state_name, context, locale, channel) do
+    rt = runtime()
+    journey = journey!(journey_id)
+
+    state =
+      journey.states[state_name] ||
+        raise Problem.new(404, "not-found", "State not found", "No state \"#{state_name}\" in #{journey.id}")
+
+    context = check_context!(journey, context, "context")
+    passes = fn tr -> %{"target" => tr.target, "guard" => tr.guard, "passes" => guard_holds?(tr, context)} end
+
+    actions =
+      if state.final or state.always != nil do
+        %{}
+      else
+        any = Map.drop(journey.any_events, Map.keys(state.on))
+        Map.new(Map.merge(state.on, any), fn {event, tr} -> {event, passes.(tr)} end)
+      end
+
+    opts = %{locale: locale, channel: channel, context: context, default_locale: rt.default_locale}
+    href = "#{rt.base_path}/journeys/#{journey.id}"
+
+    %{
+      "journey" => journey.id,
+      "version" => journey.version,
+      "state" => state.name,
+      "view" => state.view && Copy.resolve_view(state.view, rt.catalog, rt.schemas, opts),
+      "context" => context,
+      "actions" => actions,
+      "links" => %{"journey" => %{"href" => href}, "definition" => %{"href" => "#{href}/definition"}}
+    }
+    |> then(&if(state.final, do: Map.put(&1, "outcome", state.outcome), else: &1))
+    |> then(fn p ->
+      if state.always,
+        do: Map.merge(p, %{"always" => Enum.map(state.always, passes), "next" => preview_decide(journey, state.name, context)}),
+        else: p
+    end)
+  end
+
+  # A guard that fails with an error does not hold. Only previews ask, on a context someone wrote.
+  defp guard_holds?(%{guard: nil}, _ctx), do: true
+
+  defp guard_holds?(tr, ctx) do
+    guard_passes?(tr, ctx) == true
+  rescue
+    _ -> false
+  end
+
+  defp preview_decide(journey, name, context) do
+    case journey.states[name].always do
+      nil -> name
+      always -> preview_decide(journey, Enum.find(always, &guard_holds?(&1, context)).target, context)
+    end
   end
 
   ## Analytics

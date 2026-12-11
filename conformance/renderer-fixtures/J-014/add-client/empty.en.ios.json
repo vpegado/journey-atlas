@@ -1,0 +1,68 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "save": {
+        "href": "/journeys/J-014/instances/fixture/events/save",
+        "method": "POST"
+      }
+    },
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-014",
+    "links": {
+      "history": {
+        "href": "/journeys/J-014/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-014"
+      },
+      "self": {
+        "href": "/journeys/J-014/instances/fixture"
+      }
+    },
+    "state": "add-client",
+    "version": 10,
+    "view": {
+      "children": [
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "client.name",
+            "label": "Client name",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "client.email",
+            "inputType": "email",
+            "label": "Client email"
+          }
+        }
+      ],
+      "component": "Form@3",
+      "props": {
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "save",
+            "label": "Save"
+          }
+        },
+        "title": "Who is the invoice for?"
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "empty",
+    "journey": "J-014",
+    "locale": "en",
+    "state": "add-client"
+  }
+}

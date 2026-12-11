@@ -1,0 +1,46 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {
+      "bankid": {
+        "hintCode": "outstandingTransaction",
+        "polls": 1,
+        "qr": "bankid.67df3917-fa0d-44e5-b327-edcc928297f8.4.dd67b1b4e4c5d5c5f4f1a9a2bc8e7b0c6d5a3f8e1b2c4d6e8f0a1b3c5d7e9f0a",
+        "status": "pending"
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-015",
+    "links": {
+      "history": {
+        "href": "/journeys/J-015/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-015"
+      },
+      "self": {
+        "href": "/journeys/J-015/instances/fixture"
+      }
+    },
+    "outcome": "success",
+    "state": "identified",
+    "version": 1,
+    "view": {
+      "component": "Confirmation@1",
+      "props": {
+        "message": "Du är identifierad som {name}"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "scan-qr",
+    "journey": "J-015",
+    "locale": "sv",
+    "state": "identified"
+  }
+}

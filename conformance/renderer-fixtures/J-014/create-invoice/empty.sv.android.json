@@ -1,0 +1,79 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "next": {
+        "href": "/journeys/J-014/instances/fixture/events/next",
+        "method": "POST"
+      }
+    },
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-014",
+    "links": {
+      "history": {
+        "href": "/journeys/J-014/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-014"
+      },
+      "self": {
+        "href": "/journeys/J-014/instances/fixture"
+      }
+    },
+    "state": "create-invoice",
+    "version": 10,
+    "view": {
+      "children": [
+        {
+          "component": "LineItems@1",
+          "props": {
+            "addLabel": "Lägg till rad",
+            "amountLabel": "Belopp",
+            "bind": "invoice.lines",
+            "currency": "SEK",
+            "descriptionLabel": "Beskrivning",
+            "label": "Fakturarader",
+            "removeLabel": "Ta bort"
+          }
+        },
+        {
+          "component": "MoneyField@1",
+          "props": {
+            "bind": "invoice.amount",
+            "currency": "SEK",
+            "label": "Totalt belopp"
+          }
+        },
+        {
+          "component": "DateField@2",
+          "props": {
+            "bind": "invoice.dueDate",
+            "label": "Förfallodag"
+          }
+        }
+      ],
+      "component": "Form@3",
+      "props": {
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "next",
+            "label": "Nästa"
+          }
+        },
+        "title": "Vad fakturerar du för?"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "empty",
+    "journey": "J-014",
+    "locale": "sv",
+    "state": "create-invoice"
+  }
+}

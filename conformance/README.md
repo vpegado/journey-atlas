@@ -6,12 +6,27 @@ Checks that every runtime engine implements the same [contract](../engines/READM
 conformance/run.sh node     # or elixir, java
 ```
 
-The runner does four things against a throwaway database on the local Postgres, which it starts with `engines/postgres.sh` if it is not running. With `POSTGRES_URL=postgres://user@host:port` it makes the database on that server instead, with `psql`, as CI does:
+The runner does five things against a throwaway database on the local Postgres, which it starts with `engines/postgres.sh` if it is not running. With `POSTGRES_URL=postgres://user@host:port` it makes the database on that server instead, with `psql`, as CI does:
 
 1. **Validation.** The real journeys must pass validation, and each file in [`invalid/`](invalid/) must fail with the message in its `$expect` field. There is one fixture per validation rule.
 2. **API.** It starts the engine and runs [`suite.test.mjs`](suite.test.mjs), black-box HTTP tests over J-014 and J-900, including analytics events read from the engine's log.
-3. **Restart.** It starts a J-900 instance, stops the engine, waits past the instance's two-second timeout, and checks that the timer fires after the restart.
-4. **Inspector off.** The API tests run with `INSPECTOR=true`. It restarts the engine without it, and checks that the definition and preview endpoints answer 404.
+3. **Renderer fixtures.** It draws every state in [`renderer-fixtures/`](renderer-fixtures/) with the engine's preview endpoint and compares the result with the files. See below.
+4. **Restart.** It starts a J-900 instance, stops the engine, waits past the instance's two-second timeout, and checks that the timer fires after the restart.
+5. **Inspector off.** The API tests run with `INSPECTOR=true`. It restarts the engine without it, and checks that the definition and preview endpoints answer 404.
+
+## Renderer fixtures
+
+[`renderer-fixtures/`](renderer-fixtures/) holds every step and final state of J-014 and J-015 as the representation an instance in that state would have: one file per example, locale and native channel, such as `J-014/confirm-details/filled-in.sv.ios.json`. Renderers that cannot run an engine in their tests, such as the planned [iOS and Android libraries](../docs/design/Native%20renderers.md), render these files instead.
+
+Each file has the `request` it was made for, the response `headers` (`Content-Language`, and `ETag` as `"v1"`), and the `representation`. Its instance id is `fixture`, so action and link URLs are stable. A state's own examples come first, then the journey's. The actions are those an instance would offer: the events whose guard holds, or every event on a step with input fields.
+
+[`renderer-fixtures.mjs`](renderer-fixtures.mjs) makes them from an engine's preview endpoint. Every object's keys are sorted, so the files do not depend on an engine's key order, and since the runner checks them on every engine, they also show that the three engines draw every state alike. After changing a journey, its copy or the engines' output, write them again from any engine:
+
+```sh
+RENDERER_FIXTURES=write conformance/run.sh node
+```
+
+## Conformance journeys
 
 [`journeys/J-900.json`](journeys/J-900.json) exists only for these tests: it has a two-second timeout and messages that use ICU `plural` and `select`. Its copy is in [`copy.json`](copy.json).
 
@@ -20,4 +35,5 @@ To run the API tests against an engine you started yourself, load the conformanc
 ```sh
 JOURNEY_DIRS=journeys:conformance/journeys COPY_FILES=copy/catalog.json:conformance/copy.json TIMER_POLL_MS=200 INVOKE_TIMEOUT_MS=300 INSPECTOR=true <start the engine>
 BASE_URL=http://localhost:4001 node --test --test-concurrency=1 conformance/suite.test.mjs
+BASE_URL=http://localhost:4001 node conformance/renderer-fixtures.mjs check
 ```

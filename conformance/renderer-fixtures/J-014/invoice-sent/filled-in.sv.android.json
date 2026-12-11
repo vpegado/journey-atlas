@@ -1,0 +1,58 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {
+      "client": {
+        "email": "billing@acme.example",
+        "name": "Acme AB"
+      },
+      "invoice": {
+        "amount": 12500,
+        "dueDate": "2026-12-31",
+        "lines": [
+          {
+            "amount": 9500,
+            "description": "Logo design"
+          },
+          {
+            "amount": 3000,
+            "description": "Business cards"
+          }
+        ]
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-014",
+    "links": {
+      "history": {
+        "href": "/journeys/J-014/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-014"
+      },
+      "self": {
+        "href": "/journeys/J-014/instances/fixture"
+      }
+    },
+    "outcome": "success",
+    "state": "invoice-sent",
+    "version": 10,
+    "view": {
+      "component": "Confirmation@1",
+      "props": {
+        "message": "Faktura på 12500 skickad till Acme AB"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "filled-in",
+    "journey": "J-014",
+    "locale": "sv",
+    "state": "invoice-sent"
+  }
+}

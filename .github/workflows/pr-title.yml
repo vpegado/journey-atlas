@@ -40,6 +40,8 @@ jobs:
             bench
             design-system
             renderer
+            ios
+            android
             journeys
             schemas
             copy

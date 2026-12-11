@@ -1,0 +1,39 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-014",
+    "links": {
+      "history": {
+        "href": "/journeys/J-014/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-014"
+      },
+      "self": {
+        "href": "/journeys/J-014/instances/fixture"
+      }
+    },
+    "outcome": "success",
+    "state": "invoice-sent",
+    "version": 10,
+    "view": {
+      "component": "Confirmation@1",
+      "props": {
+        "message": "Faktura på {amount} skickad till {client}"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "empty",
+    "journey": "J-014",
+    "locale": "sv",
+    "state": "invoice-sent"
+  }
+}

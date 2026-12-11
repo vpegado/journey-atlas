@@ -44,30 +44,23 @@ struct Home: View {
     }
     // The design system's accent, which meets AA contrast in both themes; the system blue does not.
     .tint(AtlasTokens.colorAccent.color)
-    // A journey takes the whole screen. Close goes home; the instance stays saved on the engine.
+    // A journey or the gallery takes the whole screen. Close goes home; an instance stays saved on
+    // the engine.
     .fullScreenCover(item: $shown) { screen in
-      switch screen {
-      case .invoice:
-        NavigationStack {
-          JourneyView(renderer: renderer, start: "J-014")
-            .toolbar { close }
+      VStack(spacing: 0) {
+        HStack {
+          Spacer()
+          Button("Close") { shown = nil }
+            .font(.body.weight(.medium))
+            .padding(.horizontal)
+            .frame(minHeight: 44)
         }
-      case .gallery:
-        // The gallery has its own navigation, so Close sits above it.
-        VStack(spacing: 0) {
-          HStack {
-            Spacer()
-            Button("Close") { shown = nil }.padding()
-          }
-          AtlasGallery(entries: GalleryFixtures.all)
+        switch screen {
+        case .invoice: JourneyView(renderer: renderer, start: "J-014")
+        case .gallery: AtlasGallery(entries: GalleryFixtures.all)
         }
       }
-    }
-  }
-
-  private var close: some ToolbarContent {
-    ToolbarItem(placement: .cancellationAction) {
-      Button("Close") { shown = nil }
+      .tint(AtlasTokens.colorAccent.color)
     }
   }
 }

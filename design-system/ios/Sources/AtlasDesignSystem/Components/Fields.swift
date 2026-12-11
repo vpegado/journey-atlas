@@ -13,17 +13,23 @@
       let binding = context.binding(props.bind)
       let text = Binding<String>(
         get: { binding.wrappedValue?.string ?? "" },
-        set: { binding.wrappedValue = .string($0) })
+        set: { binding.wrappedValue = .string(Self.oneLine($0)) })
       let required = props.required ?? false
       let error = fieldError(context, bind: props.bind, required: required, showMissing: showMissing)
       FieldFrame(label: props.label, required: required, error: error, language: context.language) {
         if let hint = props.hint { Text(hint).font(Atlas.small).foregroundStyle(Atlas.muted) }
-        TextField("", text: text)
+        // Wraps onto more lines rather than clipping at large text sizes; Return adds no line.
+        TextField("", text: text, axis: .vertical)
           .textFieldStyle(.plain)
           .keyboard(props.inputType ?? .text)
           .atlasInput(invalid: error != nil)
           .fieldAccessibility(label: props.label, required: required, error: error, language: context.language)
       }
+    }
+
+    /// What a person typed, on one line: a field that wraps would otherwise take Return as a new line.
+    static func oneLine(_ text: String) -> String {
+      text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: " ")
     }
   }
 
@@ -185,19 +191,19 @@
       return HStack(alignment: .bottom, spacing: Atlas.space2) {
         VStack(alignment: .leading, spacing: Atlas.space1) {
           Text(descriptionLabel).font(Atlas.small).foregroundStyle(Atlas.muted).accessibilityHidden(true)
-          TextField("", text: field(rows, index, \.description))
+          TextField("", text: field(rows, index, \.description), axis: .vertical)
             .textFieldStyle(.plain).atlasInput(invalid: false)
             .accessibilityLabel("\(descriptionLabel), \(index + 1)")
         }
         VStack(alignment: .leading, spacing: Atlas.space1) {
-          Text(props.currency.map { "\(amountLabel) (\($0))" } ?? amountLabel)
-            .font(Atlas.small).foregroundStyle(Atlas.muted).accessibilityHidden(true)
-          TextField("", text: field(rows, index, \.amount))
+          let column = props.currency.map { "\(amountLabel) (\($0))" } ?? amountLabel
+          Text(column).font(Atlas.small).foregroundStyle(Atlas.muted).accessibilityHidden(true)
+          TextField("", text: field(rows, index, \.amount), axis: .vertical)
             .textFieldStyle(.plain).atlasInput(invalid: false)
             #if os(iOS)
               .keyboardType(.decimalPad)
             #endif
-            .accessibilityLabel("\(amountLabel), \(index + 1)")
+            .accessibilityLabel("\(column), \(index + 1)")
         }
         .frame(maxWidth: 140)
         Button {
@@ -218,7 +224,7 @@
         set: { text in
           var next = rows
           guard next.indices.contains(index) else { return }
-          next[index][keyPath: key] = text
+          next[index][keyPath: key] = AtlasTextField.oneLine(text)
           update(next)
         })
     }

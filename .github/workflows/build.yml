@@ -267,11 +267,14 @@ jobs:
           echo "$udid" > "$RUNNER_TEMP/simulator"
           xcodebuild test -quiet -scheme JourneyAtlas-Package -destination "id=$udid"
 
-      # The sample app, end to end against the Node host, with the accessibility audit.
+      # The sample app, end to end against the Node host, with the accessibility audit. It runs
+      # even when a snapshot above changed, so one run shows both.
       - uses: actions/setup-node@v7
+        if: ${{ !cancelled() }}
         with:
           node-version: 24
       - name: Engine
+        if: ${{ !cancelled() }}
         run: |
           brew install postgresql@18
           pg="$(brew --prefix postgresql@18)/bin"
@@ -285,12 +288,14 @@ jobs:
           for i in $(seq 1 30); do curl -sf -H 'Accept: application/json' localhost:4001/journeys > /dev/null && exit 0; sleep 1; done
           cat "$RUNNER_TEMP/engine.log"; exit 1
       - name: XcodeGen
+        if: ${{ !cancelled() }}
         run: |
           curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
           echo "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec hosts/ios/project.yml
       - name: Sample app
+        if: ${{ !cancelled() }}
         working-directory: hosts/ios
         env:
           TEST_RUNNER_ATLAS_ENGINE: http://localhost:4001/

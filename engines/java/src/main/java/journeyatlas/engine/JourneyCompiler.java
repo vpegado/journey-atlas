@@ -190,6 +190,7 @@ final class JourneyCompiler {
         }
 
         Map<String, Health.Threshold> health = Health.check(raw.get("health"), err::add);
+        checkExamples(raw, err);
 
         if (!errors.isEmpty()) return new Result(null, errors);
         Journey journey = new Journey(
@@ -211,6 +212,27 @@ final class JourneyCompiler {
 
     private interface Errors {
         void add(String message);
+    }
+
+    /** A journey's examples: named contexts for previews, each using only keys the journey declares. */
+    private static void checkExamples(Map<String, Object> raw, Errors err) {
+        if (!raw.containsKey("examples")) return;
+        if (!(raw.get("examples") instanceof Map<?, ?> examples)) {
+            err.add("examples must be an object of named contexts");
+            return;
+        }
+        Set<String> declared = Json.objOrEmpty(raw.get("context")).keySet();
+        for (Map.Entry<?, ?> entry : examples.entrySet()) {
+            if (!(entry.getValue() instanceof Map<?, ?> example)) {
+                err.add("examples." + entry.getKey() + " must be a JSON object");
+                continue;
+            }
+            for (Object key : example.keySet()) {
+                if (!declared.contains(key)) {
+                    err.add("examples." + entry.getKey() + ": \"" + key + "\" is not declared in the journey's context");
+                }
+            }
+        }
     }
 
     private static boolean loopsBack(String start, String name, Set<String> seen, Map<String, Journey.State> states) {

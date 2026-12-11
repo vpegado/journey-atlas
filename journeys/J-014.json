@@ -24,6 +24,21 @@
     "invoice": { "$ref": "schemas/context/invoice.json" }
   },
 
+  "examples": {
+    "filled-in": {
+      "client": { "name": "Acme AB", "email": "billing@acme.example" },
+      "invoice": {
+        "lines": [
+          { "description": "Logo design", "amount": 9500 },
+          { "description": "Business cards", "amount": 3000 }
+        ],
+        "amount": 12500,
+        "dueDate": "2026-12-31"
+      }
+    },
+    "empty": {}
+  },
+
   "stages": [
     { "id": "set-up", "states": ["add-client"] },
     { "id": "invoice", "states": ["create-invoice", "confirm-details", "send-failed"] },

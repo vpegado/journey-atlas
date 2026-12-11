@@ -49,10 +49,24 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - A view uses an unknown component or a major version the schema does not have, lacks a required prop, has an unknown prop, a prop of the wrong type, a nested component of the wrong kind, or children that are not allowed or too few.
 - A button's `action` is not a transition of its state.
 - A copy key is missing from the catalog, or, for `golden` and `core` journeys, is missing in any of the journey's locales.
+- `examples`, when present, is not an object of named contexts, or an example is not an object or has a top-level key the journey's `context` does not declare.
 - An `anyState` timer's `after` is not an ISO 8601 duration made of weeks, days, hours, minutes and seconds.
 - A `health` block, when present, names a dimension other than the five below, a metric that is not in the catalogue or that measures another dimension, has thresholds that are not numbers or are in the wrong order for the metric's direction, or leaves out a dimension.
 
 Every journey version an engine loads is also stored in the database. An instance runs on the version it started on for its whole life, even after the file moves to a newer version.
+
+### Examples
+
+A journey may have `examples`: named contexts that show its steps with realistic data, such as in a preview of a step. They never reach an instance.
+
+```json
+"examples": {
+  "filled-in": { "client": { "name": "Acme AB" }, "invoice": { "amount": 12500, "dueDate": "2026-12-31" } },
+  "empty": {}
+}
+```
+
+Like an initial context, an example may only use top-level keys the journey's `context` declares. Their values are not yet checked against the context schemas.
 
 ### Transitions
 

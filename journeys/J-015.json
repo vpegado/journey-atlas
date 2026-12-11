@@ -24,6 +24,28 @@
     "identity": { "$ref": "schemas/context/identity.json" }
   },
 
+  "examples": {
+    "scan-qr": {
+      "bankid": { "polls": 1, "status": "pending", "hintCode": "outstandingTransaction", "qr": "bankid.67df3917-fa0d-44e5-b327-edcc928297f8.4.dd67b1b4e4c5d5c5f4f1a9a2bc8e7b0c6d5a3f8e1b2c4d6e8f0a1b3c5d7e9f0a" }
+    },
+    "enter-code": {
+      "bankid": { "polls": 2, "status": "pending", "hintCode": "userSign", "qr": "bankid.67df3917-fa0d-44e5-b327-edcc928297f8.4.dd67b1b4e4c5d5c5f4f1a9a2bc8e7b0c6d5a3f8e1b2c4d6e8f0a1b3c5d7e9f0a" }
+    },
+    "identified": {
+      "bankid": { "polls": 3, "status": "complete", "hintCode": null, "qr": null },
+      "identity": { "personalNumber": "190001010000", "name": "Test Testsson", "givenName": "Test", "surname": "Testsson" }
+    },
+    "cancelled-in-app": {
+      "bankid": { "polls": 2, "status": "failed", "hintCode": "userCancel", "qr": null }
+    },
+    "expired": {
+      "bankid": { "polls": 2, "status": "failed", "hintCode": "expiredTransaction", "qr": null }
+    },
+    "certificate-error": {
+      "bankid": { "polls": 2, "status": "failed", "hintCode": "certificateErr", "qr": null }
+    }
+  },
+
   "stages": [
     { "id": "choose", "states": ["choose-device"] },
     { "id": "approve", "states": ["waiting-qr", "check-qr", "waiting-app", "check-app", "failed"] },

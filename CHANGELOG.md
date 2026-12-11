@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/vpegado/journey-atlas/compare/v0.3.0...v0.4.0) (2026-12-11)
+
+
+### Features
+
+* **engines:** let journeys declare example contexts for previews ([#4](https://github.com/vpegado/journey-atlas/issues/4)) ([1030467](https://github.com/vpegado/journey-atlas/commit/103046796619f1375e145937ed8c1ea832863e4784c9917118c1f0cb11793f82))
+
 ## [0.3.0](https://github.com/vpegado/journey-atlas/compare/v0.2.0...v0.3.0) (2026-12-11)
 
 

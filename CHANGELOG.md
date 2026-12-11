@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/vpegado/journey-atlas/compare/v0.4.0...v0.5.0) (2026-12-11)
+
+
+### Features
+
+* **engines:** serve journey definitions and state previews for the inspector ([#7](https://github.com/vpegado/journey-atlas/issues/7)) ([3d65988](https://github.com/vpegado/journey-atlas/commit/3d65988ff2791202e886806321447b68fe16739506bcf9798786dcbb638e1278))
+
 ## [0.4.0](https://github.com/vpegado/journey-atlas/compare/v0.3.0...v0.4.0) (2026-12-11)
 
 

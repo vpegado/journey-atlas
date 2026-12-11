@@ -1,6 +1,6 @@
 {
   "name": "@journey-atlas/design-system-web",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "The Journey Atlas design system for the web: tokens and one Lit custom element per component schema",
   "type": "module",

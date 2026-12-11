@@ -32,6 +32,9 @@ export interface JourneySummary {
   version: number;
 }
 
+/** What a page is for, which decides what it loads; see `page`. */
+export type PageKind = 'step' | 'inspector' | 'frame';
+
 /** A script a page loads: an asset name or a URL, as a module unless `module` is false. */
 export type Script = string | { src: string; module?: boolean };
 
@@ -87,15 +90,29 @@ export function createPages(opts: PagesOptions) {
     )}">${offlineTemplate(step.locale)}${notice}${body}</section>`;
   }
 
-  /** A full HTML document around a body. */
-  function page(title: string, locale: string, body: string): string {
-    const styles = [...opts.stylesheets.map(url), `${base}/assets/renderer/renderer.css`]
+  /**
+   * A full HTML document around a body. A `step` page, the default, loads the design system and
+   * htmx; an `inspector` page loads neither, only the renderer's styles; a `frame`, a preview in
+   * the inspector, loads the design system and inspector.js in place of htmx.
+   */
+  function page(title: string, locale: string, body: string, kind: PageKind = 'step'): string {
+    const own = kind === 'inspector' ? ['renderer.css', 'inspector.css'] : ['renderer.css'];
+    const styles = [...(kind === 'inspector' ? [] : opts.stylesheets.map(url)), ...own.map((name) => `${base}/assets/renderer/${name}`)]
       .map((href) => `<link rel="stylesheet" href="${attr(href)}">`)
       .join('\n');
-    const scripts = opts.scripts
+    const designSystem = kind === 'inspector' ? [] : opts.scripts
       .map((s) => (typeof s === 'string' ? { src: s, module: true } : s))
-      .map((s) => `<script${s.module === false ? '' : ' type="module"'} src="${attr(url(s.src))}"></script>`)
-      .join('\n');
+      .map((s) => `<script${s.module === false ? '' : ' type="module"'} src="${attr(url(s.src))}"></script>`);
+    const renderer =
+      kind === 'step'
+        ? [
+            `<script src="${base}/assets/renderer/htmx.min.js"></script>`,
+            `<script src="${base}/assets/renderer/idiomorph-ext.min.js"></script>`,
+            `<script src="${base}/assets/renderer/journey.js" data-action-event="${attr(actionEvent)}"></script>`,
+          ]
+        : kind === 'frame'
+          ? [`<script src="${base}/assets/renderer/inspector.js" data-action-event="${attr(actionEvent)}"></script>`]
+          : [];
     return `<!doctype html>
 <html lang="${attr(locale)}">
 <head>
@@ -103,13 +120,10 @@ export function createPages(opts: PagesOptions) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 ${styles}
-${scripts}
-<script src="${base}/assets/renderer/htmx.min.js"></script>
-<script src="${base}/assets/renderer/idiomorph-ext.min.js"></script>
-<script src="${base}/assets/renderer/journey.js" data-action-event="${attr(actionEvent)}"></script>
+${[...designSystem, ...renderer].join('\n')}
 </head>
 <body>
-<main>${body}</main>
+<main${kind === 'inspector' ? ' class="atlas-inspector"' : ''}>${body}</main>
 </body>
 </html>
 `;

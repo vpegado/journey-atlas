@@ -10,6 +10,7 @@ import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { extname } from 'node:path';
 import { EngineClient, EngineUnavailable } from './engine.ts';
 import type { EngineResult } from './engine.ts';
+import { createInspector } from './inspector.ts';
 import { createPages } from './pages.ts';
 import type { Representation, Script, StepOptions } from './pages.ts';
 import type { WebMapping } from './mapping.ts';
@@ -48,6 +49,12 @@ export interface RendererOptions {
   messages?: MessageOverrides;
   /** Whether `<basePath>/` lists the engine's journeys with a button to start each. Default true. */
   journeyList?: boolean;
+  /**
+   * Whether to serve the journey inspector under `<basePath>/inspector/`. It needs the engine's
+   * definition and preview endpoints, which the engine serves only with its own inspector option.
+   * Default false.
+   */
+  inspector?: boolean;
   log?: (line: string) => void;
 }
 
@@ -63,6 +70,8 @@ const OWN_ASSETS: Record<string, string> = {
   'idiomorph-ext.min.js': require.resolve('idiomorph/dist/idiomorph-ext.min.js'),
   'journey.js': here('../public/journey.js'),
   'renderer.css': here('../public/renderer.css'),
+  'inspector.js': here('../public/inspector.js'),
+  'inspector.css': here('../public/inspector.css'),
 };
 
 const INSTANCE = /^\/journeys\/([^/]+)\/instances\/([^/]+)$/;
@@ -124,6 +133,10 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     stylesheets: ds.stylesheets ?? [],
     scripts: ds.scripts ?? [],
   });
+
+  const inspect = opts.inspector
+    ? createInspector({ engine, base, messages, mapping: ds.mapping, page, warn: (text) => log(`warning: inspector: ${text}`) })
+    : null;
 
   const send = (res: ServerResponse, status: number, html: string, headers: Record<string, string> = {}) => {
     res.writeHead(status, {
@@ -258,6 +271,13 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     if (method === 'GET' && path === '/' && opts.journeyList !== false) {
       const locale = pickLocale(acceptLanguage);
       send(res, 200, journeyListPage(await engine.journeys(base, acceptLanguage), locale));
+      return true;
+    }
+
+    if (inspect && method === 'GET' && (path === '/inspector' || path.startsWith('/inspector/'))) {
+      const shown = await inspect(path, url, acceptLanguage);
+      if (!shown) return false;
+      send(res, shown.status, shown.html);
       return true;
     }
 

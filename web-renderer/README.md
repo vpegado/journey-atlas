@@ -45,6 +45,7 @@ The handler also works as Express-style middleware: paths that are not the rende
 | `basePath` | `""` | The engine's base path. The renderer serves the same paths as the engine, so every link in the engine's answers is a page here; mount it at the same base path |
 | `messages` | | More languages, or other text, for the renderer's own messages; see [Messages](#messages) |
 | `journeyList` | `true` | Whether `<basePath>/` lists the engine's journeys, each with a Start button |
+| `inspector` | `false` | Whether to serve the [journey inspector](#journey-inspector) under `<basePath>/inspector/` |
 | `log` | `console.log` | Receives one line per request, and warnings about views the mapping cannot show |
 
 ### What the design system provides
@@ -92,6 +93,7 @@ The renderer mirrors the engine's URL space, so every link the engine returns is
 | `GET /journeys/{id}/instances/{iid}` | The current step as a full page, or as its `<section>` alone for htmx (`HX-Request: true`) |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Forwards the JSON body and `If-Match` to the engine and returns the next step |
 | `GET /journeys/{id}/instances/{iid}/changes` | Passes the engine's change stream on, and closes it when the browser goes |
+| `GET /inspector/…` | The [journey inspector](#journey-inspector)'s pages, with the `inspector` option |
 | `GET /assets/…` | The design system's assets, and under `/assets/renderer/` htmx, idiomorph and the files in `public/` |
 | `GET /healthz` | `ok` |
 
@@ -140,6 +142,23 @@ The step is shown again, as a `200` for htmx because htmx swaps only successful 
 | Engine unreachable | A notice in place of the step (`502` for a full page) |
 
 The texts are the renderer's own; see [Messages](#messages).
+
+## Journey inspector
+
+With `inspector: true`, the renderer serves pages for looking through the engine's journeys without starting an instance: every state, drawn by the host's design system, with the ways in and out of it and its copy in each language. It reads the engine's [definition and preview endpoints](../engines/README.md#inspector), which the engine serves only with its own inspector option (`INSPECTOR=true` in this repository's hosts). Without them, the inspector says so. Both show how journeys work inside, so turn them on where only the people who build the journeys can reach them.
+
+| Page | Shows |
+| --- | --- |
+| `/inspector/` | Every journey: version, tier, lifecycle, owner and its health rating from the engine's dashboard |
+| `/inspector/journeys/{id}` | The journey's record and its states by stage: kind, view component and where each leads |
+| `/inspector/journeys/{id}/states/{state}` | The state: a preview, its ways out with each guard and whether it holds, its ways in, and every copy key its view uses with the text in each language |
+| `/inspector/journeys/{id}/states/{state}/frame` | The preview alone, which the state page shows in an `<iframe>` |
+
+- **Preview.** The frame draws the state's view as a step page would, with the design system's style sheets and scripts, on the context of one of the journey's [examples](../engines/README.md#examples). The state page's query picks it: `locale`, one of the journey's languages; `example`, an example's name, or empty for an empty context, and the first example without one; and `width`, `narrow` (the default) or `wide`. The links on the page keep them, so a view can be linked to from a review.
+- **Actions in the preview** post nothing. The frame loads [`public/inspector.js`](public/inspector.js) in place of htmx: an action moves the state page to the state the action leads to, so the preview walks through the journey's views. Every action's element is drawn, including those whose guard does not hold on the example. Actions no person fired, such as a waiting step's check, are ignored.
+- **Decision states** have no view: the page shows their entries in order, whether each guard holds, and the state the example leads to.
+- **Copy.** A key the engine has no text for in a language, which the engine gives back as the key itself, is marked missing.
+- **Pages** are in the first language of `Accept-Language` the renderer has text in, like the journey list, and styled by `renderer.css` and [`public/inspector.css`](public/inspector.css) from the same `--atlas-*` properties. They load neither the design system nor htmx; only the frame loads the design system.
 
 ## Developing it
 

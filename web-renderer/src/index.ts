@@ -3,6 +3,7 @@
 export { createRenderer } from './server.ts';
 export type { DesignSystem, RendererHandler, RendererOptions } from './server.ts';
 export { EngineClient, EngineUnavailable } from './engine.ts';
+export type { DefinitionState, DefinitionTransition, DefinitionView, HealthReport, JourneyDefinition, Preview, PreviewTransition } from './engine.ts';
 export type { ComponentMapping, PropMapping, WebMapping } from './mapping.ts';
 export { DEFAULT_MESSAGES } from './messages.ts';
 export type { MessageKey, MessageOverrides } from './messages.ts';

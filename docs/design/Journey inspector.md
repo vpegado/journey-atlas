@@ -83,6 +83,17 @@ Its pages are under `<basePath>/inspector/`, outside the engine's URL space, so 
 
 Query parameters carry the choices, so every view can be linked to from a review comment or a ticket: `locale`, `example`, and `width` (`narrow`, `wide`).
 
+### The workspace
+
+The pages share one layout, like a component explorer such as Storybook, so people who build components feel at home in it:
+
+- **Sidebar.** Every journey as a tree: its overview, then its states grouped by stage, each marked with its kind as in the flow chart, and the page shown highlighted. A search box finds journeys and states by name, with `/` as its shortcut.
+- **Toolbar.** On a state page, the state's name and facts, the language, example and width, and a link to open the preview alone.
+- **Canvas.** The preview fills the space under the toolbar, at phone width or the full width. A decision state shows its branches there instead.
+- **Panel.** Under the canvas, tabs for the ways out, the ways in, the copy and the view's source. The tab chosen stays chosen while moving between states.
+
+A small script, `workspace.js`, adds the search and the tabs. Without it, the sidebar lists everything and the panel's sections follow one another.
+
 ### The state page
 
 - **Preview.** An `<iframe>` with the `/frame` page: the step drawn by the existing `stepSection`, with the host's style sheets and scripts, as a person would see it. The frame keeps the design system's styles away from the inspector's own, and lets the width switch show the step at phone and desktop sizes.

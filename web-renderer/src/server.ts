@@ -72,6 +72,7 @@ const OWN_ASSETS: Record<string, string> = {
   'renderer.css': here('../public/renderer.css'),
   'inspector.js': here('../public/inspector.js'),
   'inspector.css': here('../public/inspector.css'),
+  'workspace.js': here('../public/workspace.js'),
 };
 
 const INSTANCE = /^\/journeys\/([^/]+)\/instances\/([^/]+)$/;

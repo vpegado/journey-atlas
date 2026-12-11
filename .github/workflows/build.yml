@@ -357,9 +357,18 @@ jobs:
           (cd hosts/node && PORT=4001 WORKERS=1 ANALYTICS_LOG=- nohup node --conditions=source src/main.ts > "$RUNNER_TEMP/engine.log" 2>&1 &)
           for i in $(seq 1 30); do curl -sf -H 'Accept: application/json' localhost:4001/journeys > /dev/null && exit 0; sleep 1; done
           cat "$RUNNER_TEMP/engine.log"; exit 1
+      # Maven Central sometimes refuses a download under load: a build that failed on a download is
+      # tried again, and any other failure fails at once.
       - name: Sample app
         working-directory: hosts/android
-        run: ./gradlew build -Patlas.test-engine=http://localhost:4001/
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            ./gradlew build -Patlas.test-engine=http://localhost:4001/ 2>&1 | tee "$RUNNER_TEMP/gradle.log" && exit 0
+            grep -qE "Could not (download|resolve|get resource)" "$RUNNER_TEMP/gradle.log" || exit 1
+            sleep 30
+          done
+          exit 1
       # The libraries as a Maven repository, with their POMs and sources, for the release.
       - name: Package
         working-directory: android-renderer

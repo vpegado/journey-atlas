@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.0](https://github.com/vpegado/journey-atlas/compare/v0.7.0...v0.8.0) (2026-12-11)
+
+
+### Features
+
+* **engines:** let states declare example contexts of their own ([#15](https://github.com/vpegado/journey-atlas/issues/15)) ([7a7482f](https://github.com/vpegado/journey-atlas/commit/7a7482f038a1bf0dafe28db954aa1749784af7e757ee7084dc7f171cff66b68e))
+* **hosts:** turn on the journey inspector in the web host's development setup ([#13](https://github.com/vpegado/journey-atlas/issues/13)) ([40591dc](https://github.com/vpegado/journey-atlas/commit/40591dce1ef581920d2ea8f1da182f5b75517f480249c52d4d001a86edc2d2cd))
+* **renderer:** lay out the journey inspector as a workspace like Storybook's ([#16](https://github.com/vpegado/journey-atlas/issues/16)) ([12a882d](https://github.com/vpegado/journey-atlas/commit/12a882db7d081575eee469a3c32f40bca58090a81cdf74e8e8cfb54e1a66b3c9))
+
 ## [0.7.0](https://github.com/vpegado/journey-atlas/compare/v0.6.0...v0.7.0) (2026-12-11)
 
 

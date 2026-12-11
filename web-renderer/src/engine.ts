@@ -46,6 +46,8 @@ export interface DefinitionState {
   always?: DefinitionTransition[];
   load?: string | string[];
   onLoadError?: string;
+  /** Example contexts only this state needs, beside the journey's. */
+  examples?: Record<string, { [key: string]: Json }>;
 }
 
 /** A journey file as the engine's definition endpoint gives it. See "Inspector" in engines/README.md. */

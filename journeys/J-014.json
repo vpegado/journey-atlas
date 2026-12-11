@@ -92,7 +92,26 @@
             { "component": "DateField@2", "props": { "bind": "invoice.dueDate", "label": { "key": "j014.invoice.due" } } }
           ]
         },
-        "on": { "next": { "target": "confirm-details", "guard": "invoiceHasLines" } }
+        "on": { "next": { "target": "confirm-details", "guard": "invoiceHasLines" } },
+        "examples": {
+          "many-lines": {
+            "client": { "name": "Nordisk Arkitektur och Formgivning Aktiebolag", "email": "ekonomi@nordisk-arkitektur.example" },
+            "invoice": {
+              "lines": [
+                { "description": "Logo design", "amount": 9500 },
+                { "description": "Business cards", "amount": 3000 },
+                { "description": "Letterhead and envelope templates for print and email", "amount": 4200 },
+                { "description": "Brand guidelines, 24 pages", "amount": 12000 },
+                { "description": "Social media profile images", "amount": 1800 },
+                { "description": "Two rounds of revisions", "amount": 2500 },
+                { "description": "Print-ready files for the sign maker", "amount": 900 },
+                { "description": "Project management", "amount": 3600 }
+              ],
+              "amount": 37500,
+              "dueDate": "2027-01-31"
+            }
+          }
+        }
       },
       "confirm-details": {
         "view": {

@@ -62,6 +62,8 @@ A preview with an empty context shows empty summaries and a confirmation that re
 
 The definition endpoint includes them, and the inspector offers them as a choice. An example with an undeclared key fails validation, like any other journey error. Checking values against the context schemas needs the engines to resolve those schemas, which none does yet; it can follow as its own change, for initial contexts and examples together. J-014 and J-015 get examples in the same change, J-015 with one for each BankID status so every branch of its decision states can be previewed.
 
+A state can also have `examples` of its own, in the same form, for data only that state needs: each BankID failure on J-015's `failed` step, or a long invoice on J-014's `create-invoice`. Keying them by state in the journey's block would mix state names with example names, so they sit on the state instead. The inspector offers a state's examples before the journey's, and starts with the first of them; a state's example may not share a name with one of the journey's, so a name in the URL means one example. A state's example applies only to its state: a link to another state, or a click in the preview, takes the journey's first example there instead.
+
 ## The renderer's pages
 
 The inspector is a renderer option, off by default:
@@ -132,8 +134,5 @@ Steps 1 and 2 add to the contract without changing anything that exists, so they
 
 ## Decisions
 
+- **Examples per state.** States can have their own examples, beside the journey's. See [Example contexts](#example-contexts).
 - **Exposure in production.** `INSPECTOR` decides whether the inspector is on, in production as anywhere else; it stays off by default. See [Exposing them](#exposing-them).
-
-## Open questions
-
-1. **Examples per state.** One context per journey is simple, but a state such as `send-failed` may want its own. Per-state examples can be added later as `"examples": { "send-failed": { … } }` keyed by state, without breaking the first form; is that needed from the start?

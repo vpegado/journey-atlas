@@ -30,8 +30,8 @@ export interface InspectorPage {
 interface Choice {
   /** One of the journey's locales, or undefined to let the engine pick from Accept-Language. */
   locale: string | undefined;
-  /** An example's name, or null for an empty context. */
-  example: string | null;
+  /** An example's name, null for an empty context, or undefined for the state's first. */
+  example: string | null | undefined;
   width: 'narrow' | 'wide';
 }
 
@@ -116,7 +116,27 @@ export function createInspector({ engine, base, messages, mapping, page, warn }:
 
   /** A link to a state, or its name alone when the journey has no such state. */
   function stateLink(def: JourneyDefinition, name: string, choice?: Choice): string {
-    return def.machine.states[name] ? `<a href="${h(stateHref(def.id, name, choice))}">${h(name)}</a>` : h(name);
+    return def.machine.states[name] ? `<a href="${h(stateHref(def.id, name, choice && carry(def, name, choice)))}">${h(name)}</a>` : h(name);
+  }
+
+  /** The examples a state's preview can use: its own first, then the journey's. Their names never overlap. */
+  const examplesOf = (def: JourneyDefinition, state: string): Record<string, { [key: string]: Json }> => ({
+    ...(def.machine.states[state]?.examples ?? {}),
+    ...(def.examples ?? {}),
+  });
+
+  /** The choice for a link to another state: a state's own example does not apply there, so that state's first is taken instead. */
+  function carry(def: JourneyDefinition, target: string, choice: Choice): Choice {
+    return typeof choice.example === 'string' && !(choice.example in examplesOf(def, target)) ? { ...choice, example: undefined } : choice;
+  }
+
+  /** The journey's examples, then each state's own after the state's name. */
+  function examplesRecord(def: JourneyDefinition, t: (key: MessageKey) => string): string {
+    const names = (examples: object | undefined) => Object.keys(examples ?? {}).map((e) => `<code>${h(e)}</code>`).join(', ');
+    const own = Object.entries(def.machine.states)
+      .filter(([, s]) => Object.keys(s.examples ?? {}).length)
+      .map(([state, s]) => `${stateLink(def, state)}: ${names(s.examples)}`);
+    return [names(def.examples) || h(t('inspector.none')), ...own].join('; ');
   }
 
   function breadcrumbs(locale: string, def?: JourneyDefinition): string {
@@ -186,7 +206,7 @@ ${rows.join('\n')}
       ['inspector.trio', Object.entries(def.trio ?? {}).map(([role, who]) => `${h(role)}: ${h(who)}`).join(', ')],
       ['inspector.channels', h((def.channels ?? []).join(', '))],
       ['inspector.locales', h(def.locales.join(', '))],
-      ['inspector.examples', Object.keys(def.examples ?? {}).map((e) => `<code>${h(e)}</code>`).join(', ') || h(t('inspector.none'))],
+      ['inspector.examples', examplesRecord(def, t)],
     ];
     const dl = record.filter(([, v]) => v).map(([k, v]) => `<dt>${h(t(k))}</dt><dd>${v}</dd>`).join('');
     const head = ['inspector.state', 'inspector.kind', 'inspector.view', 'inspector.leadsTo'] as const;
@@ -225,21 +245,22 @@ ${bodies.join('\n')}
   }
 
   /** The preview's choices from the query, checked against the journey; null when they name what it does not have. */
-  function choose(def: JourneyDefinition, url: URL): Choice | null {
+  function choose(def: JourneyDefinition, state: string, url: URL): Choice | null {
     const locale = url.searchParams.get('locale') || undefined;
     if (locale && !def.locales.includes(locale)) return null;
-    const examples = Object.keys(def.examples ?? {});
+    const examples = Object.keys(examplesOf(def, state));
     const asked = url.searchParams.get('example');
-    // No example in the query is the journey's first; an empty one is an empty context.
+    // No example in the query is the state's first, or the journey's; an empty one is an empty context.
     const example = asked === null ? (examples[0] ?? null) : asked === '' ? null : asked;
     if (example !== null && !examples.includes(example)) return null;
     return { locale, example, width: url.searchParams.get('width') === 'wide' ? 'wide' : 'narrow' };
   }
 
-  const contextOf = (def: JourneyDefinition, choice: Choice) => (choice.example === null ? {} : (def.examples?.[choice.example] ?? {}));
+  const contextOf = (def: JourneyDefinition, state: string, choice: Choice) =>
+    typeof choice.example === 'string' ? (examplesOf(def, state)[choice.example] ?? {}) : {};
 
   async function previewOf(def: JourneyDefinition, state: string, choice: Choice, acceptLanguage: string | undefined) {
-    return engine.preview(base, def.id, state, contextOf(def, choice), choice.locale ?? acceptLanguage);
+    return engine.preview(base, def.id, state, contextOf(def, state, choice), choice.locale ?? acceptLanguage);
   }
 
   function controls(def: JourneyDefinition, state: string, choice: Choice, locale: string): string {
@@ -247,7 +268,13 @@ ${bodies.join('\n')}
     const option = (value: string, label: string, selected: boolean) =>
       `<option value="${h(value)}"${selected ? ' selected' : ''}>${h(label)}</option>`;
     const locales = def.locales.map((l) => option(l, l, l === choice.locale)).join('');
-    const examples = [...Object.keys(def.examples ?? {}).map((e) => option(e, e, e === choice.example)), option('', t('inspector.emptyContext'), choice.example === null)].join('');
+    const options = (names: string[]) => names.map((e) => option(e, e, e === choice.example)).join('');
+    const own = Object.keys(def.machine.states[state]?.examples ?? {});
+    const journey = Object.keys(def.examples ?? {});
+    // A state's own examples come first, in a group of their own, so it is clear which apply only here.
+    const examples = own.length
+      ? `<optgroup label="${h(t('inspector.stateExamples'))}">${options(own)}</optgroup><optgroup label="${h(t('inspector.journeyExamples'))}">${options(journey)}${option('', t('inspector.emptyContext'), choice.example === null)}</optgroup>`
+      : `${options(journey)}${option('', t('inspector.emptyContext'), choice.example === null)}`;
     const widths = (['narrow', 'wide'] as const).map((w) => option(w, t(`inspector.${w}`), w === choice.width)).join('');
     return `<form method="get" action="${h(stateHref(def.id, state))}" class="inspector-controls">
 <label>${h(t('inspector.locales'))} <select name="locale">${locales}</select></label>
@@ -311,7 +338,7 @@ ${rows.join('\n')}
     if (!s.view) return '';
     const t = (key: MessageKey) => messages.text(key, locale);
     const table = new Map<string, Map<string, string>>();
-    const shown = await Promise.all(def.locales.map((l) => engine.preview(base, def.id, name, contextOf(def, choice), l)));
+    const shown = await Promise.all(def.locales.map((l) => engine.preview(base, def.id, name, contextOf(def, name, choice), l)));
     def.locales.forEach((l, i) => collectCopy(s.view!, shown[i]?.preview.view, l, table));
     if (!table.size) return '';
     const rows = [...table].map(([key, texts]) => {
@@ -337,7 +364,7 @@ ${rows.join('\n')}
     const def = await load(id, locale);
     if ('html' in def) return def;
     const s = def.machine.states[name];
-    const choice = choose(def, url);
+    const choice = choose(def, name, url);
     if (!s || !choice) return notice('notFound', locale, 404);
     const result = await previewOf(def, name, choice, acceptLanguage);
     if (!result) return notice('notFound', locale, 404);
@@ -384,7 +411,7 @@ ${source}`, 'inspector'));
   async function framePage(id: string, name: string, url: URL, locale: string, acceptLanguage: string | undefined): Promise<InspectorPage> {
     const def = await load(id, locale);
     if ('html' in def) return def;
-    const choice = choose(def, url);
+    const choice = choose(def, name, url);
     if (!def.machine.states[name] || !choice) return notice('notFound', locale, 404);
     const result = await previewOf(def, name, choice, acceptLanguage);
     if (!result) return notice('notFound', locale, 404);
@@ -397,7 +424,7 @@ ${source}`, 'inspector'));
       actions: new Set(Object.keys(preview.actions)),
       warn,
     };
-    const targets = Object.fromEntries(Object.entries(preview.actions).map(([event, a]) => [event, stateHref(id, a.target, { ...choice, locale: result.locale })]));
+    const targets = Object.fromEntries(Object.entries(preview.actions).map(([event, a]) => [event, stateHref(id, a.target, carry(def, a.target, { ...choice, locale: result.locale }))]));
     const body = preview.view ? renderNode(preview.view, ctx, undefined, ' data-step') : renderNotice('info', messages.text('inspector.noView', result.locale), ctx, ' data-step');
     return ok(page(name, result.locale, `<section id="journey" lang="${h(result.locale)}" data-journey="${h(id)}" data-state="${h(name)}" data-targets="${h(JSON.stringify(targets))}">${body}</section>`, 'frame'));
   }

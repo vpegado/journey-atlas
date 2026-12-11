@@ -1,0 +1,61 @@
+{
+  "id": "X-100",
+  "name": "Validation fixture",
+  "version": 1,
+  "tier": "supporting",
+  "locales": [
+    "en",
+    "sv"
+  ],
+  "context": {
+    "name": {
+      "type": "string"
+    }
+  },
+  "machine": {
+    "initial": "a",
+    "guards": {},
+    "states": {
+      "a": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "go"
+              }
+            }
+          }
+        },
+        "on": {
+          "go": {
+            "target": "b"
+          }
+        },
+        "examples": {
+          "filled-in": {
+            "name": "Ada Lovelace"
+          }
+        }
+      },
+      "b": {
+        "type": "final",
+        "outcome": "success"
+      }
+    }
+  },
+  "$expect": "machine.states.a.examples.filled-in: the journey has an example of that name",
+  "examples": {
+    "filled-in": {
+      "name": "Ada"
+    }
+  }
+}

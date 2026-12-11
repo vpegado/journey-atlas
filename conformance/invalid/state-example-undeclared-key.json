@@ -1,0 +1,57 @@
+{
+  "id": "X-100",
+  "name": "Validation fixture",
+  "version": 1,
+  "tier": "supporting",
+  "locales": [
+    "en",
+    "sv"
+  ],
+  "context": {
+    "name": {
+      "type": "string"
+    }
+  },
+  "machine": {
+    "initial": "a",
+    "guards": {},
+    "states": {
+      "a": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "go"
+              }
+            }
+          }
+        },
+        "on": {
+          "go": {
+            "target": "b"
+          }
+        },
+        "examples": {
+          "long-name": {
+            "name": "Ada",
+            "email": "ada@example.com"
+          }
+        }
+      },
+      "b": {
+        "type": "final",
+        "outcome": "success"
+      }
+    }
+  },
+  "$expect": "machine.states.a.examples.long-name: \"email\" is not declared in the journey's context"
+}

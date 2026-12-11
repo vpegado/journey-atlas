@@ -787,6 +787,9 @@ test('the definition is the journey file, with every transition in object form',
   const j015 = (await call('GET', '/journeys/J-015/definition')).body;
   assert.deepEqual(j015.machine.states.failed.on.retry, { target: 'choose-device' });
   assert.deepEqual(j015.examples['cancelled-in-app'].bankid.hintCode, 'userCancel');
+  // A state's own examples come with the state.
+  assert.deepEqual(j015.machine.states.failed.examples.expired.bankid.hintCode, 'expiredTransaction');
+  assert.equal(j015.examples.expired, undefined);
   expectProblem(await call('GET', '/journeys/J-404/definition'), 404, 'not-found');
   expectProblem(await call('POST', '/journeys/J-014/definition', { body: {} }), 405, 'method-not-allowed');
 });
@@ -862,7 +865,7 @@ test('a preview of a decision state shows where each entry leads and which is ta
   ]);
   assert.equal(done.body.next, 'identified');
   assert.equal((await preview('J-015', 'check-qr', examples['scan-qr'])).body.next, 'waiting-qr');
-  assert.equal((await preview('J-015', 'check-app', examples.expired)).body.next, 'failed');
+  assert.equal((await preview('J-015', 'check-app', examples['cancelled-in-app'])).body.next, 'failed');
 });
 
 test('a preview saves nothing and runs no side effect or provider', { skip: !process.env.ANALYTICS_FILE && 'ANALYTICS_FILE not set' }, async () => {

@@ -50,7 +50,8 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - A view uses an unknown component or a major version the schema does not have, lacks a required prop, has an unknown prop, a prop of the wrong type, a nested component of the wrong kind, or children that are not allowed or too few.
 - A button's `action` is not a transition of its state.
 - A copy key is missing from the catalog, or, for `golden` and `core` journeys, is missing in any of the journey's locales.
-- `examples`, when present, is not an object of named contexts, or an example is not an object or has a top-level key the journey's `context` does not declare.
+- `examples`, of the journey or of a state, when present, is not an object of named contexts, or an example is not an object or has a top-level key the journey's `context` does not declare.
+- A state's example has the same name as one of the journey's.
 - An `anyState` timer's `after` is not an ISO 8601 duration made of weeks, days, hours, minutes and seconds.
 - A `health` block, when present, names a dimension other than the five below, a metric that is not in the catalogue or that measures another dimension, has thresholds that are not numbers or are in the wrong order for the metric's direction, or leaves out a dimension.
 
@@ -67,7 +68,21 @@ A journey may have `examples`: named contexts that show its steps with realistic
 }
 ```
 
-Like an initial context, an example may only use top-level keys the journey's `context` declares. Their values are not yet checked against the context schemas. The [definition](#inspector) gives them to clients, which send one as the context of a preview.
+A state may have `examples` of its own, in the same form, for data that only that state needs, such as each way a step can fail:
+
+```json
+"failed": {
+  "view": { … },
+  "on": { "retry": "choose-device" },
+  "examples": {
+    "expired": { "bankid": { "status": "failed", "hintCode": "expiredTransaction" } }
+  }
+}
+```
+
+A client shows a state's examples beside the journey's, so a state's example may not have the same name as one of the journey's.
+
+Like an initial context, an example may only use top-level keys the journey's `context` declares. Their values are not yet checked against the context schemas. The [definition](#inspector) gives them to clients, the journey's and each state's, which send one as the context of a preview.
 
 ### Transitions
 

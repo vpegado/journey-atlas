@@ -34,11 +34,13 @@ Tool versions are in `mise.toml`. Start Postgres first with `engines/postgres.sh
 
 A change to the shared contract goes into all three engines and `engines/README.md` together, with a conformance test, and must pass `conformance/run.sh` on every engine.
 
+A change to a journey, its copy or what the engines draw also changes the [renderer fixtures](conformance/README.md#renderer-fixtures): write them again with `RENDERER_FIXTURES=write conformance/run.sh node`, or the conformance suite fails.
+
 ## Commits and pull requests
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<scope>): <description>`, the description in the imperative, starting lower-case, with no full stop.
 - Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`.
-- Scopes, optional: `engines`, `node`, `elixir`, `java`, `hosts`, `conformance`, `bench`, `design-system`, `renderer`, `journeys`, `schemas`, `copy`, `deps`, `release`.
+- Scopes, optional: `engines`, `node`, `elixir`, `java`, `hosts`, `conformance`, `bench`, `design-system`, `renderer`, `ios`, `android`, `journeys`, `schemas`, `copy`, `deps`, `release`.
 - Mark a breaking change with `!` and a `BREAKING CHANGE:` footer saying what breaks and what to do. What counts as breaking is in [CONTRIBUTING.md](CONTRIBUTING.md#breaking-changes).
 - Pull requests are squash-merged, so the pull request title is the commit on `main` and must follow the same format.
 

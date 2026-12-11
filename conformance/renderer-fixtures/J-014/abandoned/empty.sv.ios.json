@@ -1,0 +1,34 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-014",
+    "links": {
+      "history": {
+        "href": "/journeys/J-014/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-014"
+      },
+      "self": {
+        "href": "/journeys/J-014/instances/fixture"
+      }
+    },
+    "outcome": "abandoned",
+    "state": "abandoned",
+    "version": 10,
+    "view": null
+  },
+  "request": {
+    "channel": "ios",
+    "example": "empty",
+    "journey": "J-014",
+    "locale": "sv",
+    "state": "abandoned"
+  }
+}

@@ -50,6 +50,7 @@ The scope is optional. Leave it out when a change spans several areas.
 | `bench` | The benchmark |
 | `design-system` | Tokens, component schemas and web components |
 | `renderer` | The web renderer library |
+| `ios`, `android` | The iOS or Android renderer library |
 | `journeys`, `schemas`, `copy` | This repository's journeys, JSON Schemas and copy catalog |
 | `deps` | Dependency updates |
 | `release` | Release pull requests, written by release-please |

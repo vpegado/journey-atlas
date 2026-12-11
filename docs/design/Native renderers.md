@@ -160,7 +160,7 @@ Kotlin Multiplatform could share the engine client, form state and error handlin
 
 ## Tests
 
-- **Fixtures from the engine.** A script calls the [preview endpoint](../../engines/README.md#inspector) for every state of J-014 and J-015, with each example and in each locale, and writes the representations to `conformance/renderer-fixtures/`. Both libraries and both design systems read these. When a journey changes, running the script again updates them, and a check in CI fails if they are out of date.
+- **Fixtures from the engine.** A script calls the [preview endpoint](../../engines/README.md#inspector) for every state of J-014 and J-015, with each example and in each locale, and writes the representations to [`conformance/renderer-fixtures/`](../../conformance/README.md#renderer-fixtures), one per channel. Both libraries and both design systems read these. When a journey changes, running the script again updates them. The conformance runner checks them on every engine, so CI fails if they are out of date, and they also show that the three engines draw every state alike.
 - **Library tests** against a fake engine: `URLProtocol` stubs on iOS, OkHttp's `MockWebServer` on Android. They cover the request headers, actions with values and `If-Match`, each row of the error table, waiting steps updating in place, a tap kept during a check, the change stream, offline, and unknown components.
 - **Design system tests.** Every fixture renders with no fallback and with every offered action present, which is Architecture's contract test across channels. Snapshot tests per component in both themes and at the largest text size: [swift-snapshot-testing](https://github.com/pointfreeco/swift-snapshot-testing) on iOS, [Paparazzi](https://github.com/cashapp/paparazzi) on Android, which runs on the JVM with no emulator.
 - **Accessibility.** `performAccessibilityAudit()` in XCUITest on iOS; Compose UI tests with the Accessibility Test Framework's checks on Android.
@@ -182,7 +182,7 @@ Each step is one pull request that passes on its own. The two platforms can be b
 
 | # | Change | Scope | Areas |
 | --- | --- | --- | --- |
-| 1 | Commit scopes, folders and empty CI jobs; renderer fixtures from the preview endpoint, with the script and its check | `build` | `AGENTS.md`, `CONTRIBUTING.md`, `.github/`, `conformance/` |
+| 1 | Commit scopes; renderer fixtures from the preview endpoint, with the script and its check on every engine. The folders and CI jobs come with the first code on each platform | `build` | `AGENTS.md`, `CONTRIBUTING.md`, `.github/`, `conformance/` |
 | 2 | Tokens as Swift and Kotlin, and props models generated from the schemas, with their freshness checks | `feat(design-system)` | `design-system/` |
 | 3 | The libraries: engine client, view decoding, registry, journey view, actions, form state, error notices, focus; tests against a fake engine | `feat(ios)`, `feat(android)` | `Package.swift`, `ios-renderer/`, `android-renderer/` |
 | 4 | Every component in SwiftUI and Compose, the galleries, the contract and snapshot tests, and the mapping columns in `components.md` | `feat(design-system)` | `design-system/ios`, `design-system/android` |

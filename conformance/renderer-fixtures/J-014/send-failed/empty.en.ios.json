@@ -1,0 +1,51 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "retry": {
+        "href": "/journeys/J-014/instances/fixture/events/retry",
+        "method": "POST"
+      }
+    },
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-014",
+    "links": {
+      "history": {
+        "href": "/journeys/J-014/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-014"
+      },
+      "self": {
+        "href": "/journeys/J-014/instances/fixture"
+      }
+    },
+    "state": "send-failed",
+    "version": 10,
+    "view": {
+      "component": "Notice@1",
+      "props": {
+        "action": {
+          "component": "Button",
+          "props": {
+            "action": "retry",
+            "label": "Try again"
+          }
+        },
+        "message": "We could not send the invoice. Your draft is saved.",
+        "tone": "critical"
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "empty",
+    "journey": "J-014",
+    "locale": "en",
+    "state": "send-failed"
+  }
+}

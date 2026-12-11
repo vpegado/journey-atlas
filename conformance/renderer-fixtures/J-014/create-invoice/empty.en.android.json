@@ -1,0 +1,79 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "next": {
+        "href": "/journeys/J-014/instances/fixture/events/next",
+        "method": "POST"
+      }
+    },
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-014",
+    "links": {
+      "history": {
+        "href": "/journeys/J-014/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-014"
+      },
+      "self": {
+        "href": "/journeys/J-014/instances/fixture"
+      }
+    },
+    "state": "create-invoice",
+    "version": 10,
+    "view": {
+      "children": [
+        {
+          "component": "LineItems@1",
+          "props": {
+            "addLabel": "Add line",
+            "amountLabel": "Amount",
+            "bind": "invoice.lines",
+            "currency": "SEK",
+            "descriptionLabel": "Description",
+            "label": "Invoice lines",
+            "removeLabel": "Remove"
+          }
+        },
+        {
+          "component": "MoneyField@1",
+          "props": {
+            "bind": "invoice.amount",
+            "currency": "SEK",
+            "label": "Total amount"
+          }
+        },
+        {
+          "component": "DateField@2",
+          "props": {
+            "bind": "invoice.dueDate",
+            "label": "Due date"
+          }
+        }
+      ],
+      "component": "Form@3",
+      "props": {
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "next",
+            "label": "Next"
+          }
+        },
+        "title": "What are you charging for?"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "empty",
+    "journey": "J-014",
+    "locale": "en",
+    "state": "create-invoice"
+  }
+}

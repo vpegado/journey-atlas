@@ -4,6 +4,7 @@
 # Usage: conformance/run.sh node|elixir|java
 # With POSTGRES_URL=postgres://user@host:port, the throwaway database is made on that server instead,
 # with psql, as in CI.
+# With RENDERER_FIXTURES=write, the renderer fixtures are written from this engine instead of checked.
 # With ANALYTICS_OUT=<file>, the run's analytics events are appended there, so the health
 # dashboard can measure which transitions the suite covers; see conformance/coverage.sh.
 set -euo pipefail
@@ -86,6 +87,9 @@ status=0
 [ "$failures" -eq 0 ] || status=1
 BASE_URL="http://localhost:$port" ANALYTICS_FILE="$ANALYTICS_LOG" \
   node --test --test-concurrency=1 "$root/conformance/suite.test.mjs" || status=$?
+# Renderer fixtures: this engine's previews match the files, so every engine draws them alike.
+# RENDERER_FIXTURES=write writes the files again instead.
+BASE_URL="http://localhost:$port" node "$root/conformance/renderer-fixtures.mjs" "${RENDERER_FIXTURES:-check}" || status=1
 # Durable timers: an instance whose deadline passes while the engine is down expires after restart.
 self=$(curl -sf -X POST -H 'Accept: application/json' -H 'Content-Type: application/json' \
   -d '{"count": 1}' "http://localhost:$port/journeys/J-900/instances" | node -pe 'JSON.parse(require("fs").readFileSync(0)).links.self.href')

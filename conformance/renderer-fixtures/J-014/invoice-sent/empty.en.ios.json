@@ -1,0 +1,39 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-014",
+    "links": {
+      "history": {
+        "href": "/journeys/J-014/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-014"
+      },
+      "self": {
+        "href": "/journeys/J-014/instances/fixture"
+      }
+    },
+    "outcome": "success",
+    "state": "invoice-sent",
+    "version": 10,
+    "view": {
+      "component": "Confirmation@1",
+      "props": {
+        "message": "{amount} invoice sent to {client}"
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "empty",
+    "journey": "J-014",
+    "locale": "en",
+    "state": "invoice-sent"
+  }
+}

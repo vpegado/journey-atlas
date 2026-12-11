@@ -1,0 +1,99 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "edit": {
+        "href": "/journeys/J-014/instances/fixture/events/edit",
+        "method": "POST"
+      },
+      "edit-client": {
+        "href": "/journeys/J-014/instances/fixture/events/edit-client",
+        "method": "POST"
+      }
+    },
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-014",
+    "links": {
+      "history": {
+        "href": "/journeys/J-014/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-014"
+      },
+      "self": {
+        "href": "/journeys/J-014/instances/fixture"
+      }
+    },
+    "state": "confirm-details",
+    "version": 10,
+    "view": {
+      "children": [
+        {
+          "children": [
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "action": {
+                  "component": "Button",
+                  "props": {
+                    "action": "edit-client",
+                    "label": "Change client"
+                  }
+                },
+                "label": "Client",
+                "value": "client.name"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "currency": "SEK",
+                "format": "currency",
+                "label": "Amount",
+                "value": "invoice.amount"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "format": "date",
+                "label": "Due date",
+                "value": "invoice.dueDate"
+              }
+            }
+          ],
+          "component": "SummaryList@2"
+        }
+      ],
+      "component": "ReviewAndConfirm@2",
+      "props": {
+        "primaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "send",
+            "label": "Send invoice"
+          }
+        },
+        "secondaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "edit",
+            "label": "Edit"
+          }
+        },
+        "title": "Check your invoice"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "empty",
+    "journey": "J-014",
+    "locale": "en",
+    "state": "confirm-details"
+  }
+}

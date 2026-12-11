@@ -1,0 +1,122 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "next": {
+        "href": "/journeys/J-014/instances/fixture/events/next",
+        "method": "POST"
+      }
+    },
+    "context": {
+      "client": {
+        "email": "ekonomi@nordisk-arkitektur.example",
+        "name": "Nordisk Arkitektur och Formgivning Aktiebolag"
+      },
+      "invoice": {
+        "amount": 37500,
+        "dueDate": "2027-01-31",
+        "lines": [
+          {
+            "amount": 9500,
+            "description": "Logo design"
+          },
+          {
+            "amount": 3000,
+            "description": "Business cards"
+          },
+          {
+            "amount": 4200,
+            "description": "Letterhead and envelope templates for print and email"
+          },
+          {
+            "amount": 12000,
+            "description": "Brand guidelines, 24 pages"
+          },
+          {
+            "amount": 1800,
+            "description": "Social media profile images"
+          },
+          {
+            "amount": 2500,
+            "description": "Two rounds of revisions"
+          },
+          {
+            "amount": 900,
+            "description": "Print-ready files for the sign maker"
+          },
+          {
+            "amount": 3600,
+            "description": "Project management"
+          }
+        ]
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-014",
+    "links": {
+      "history": {
+        "href": "/journeys/J-014/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-014"
+      },
+      "self": {
+        "href": "/journeys/J-014/instances/fixture"
+      }
+    },
+    "state": "create-invoice",
+    "version": 10,
+    "view": {
+      "children": [
+        {
+          "component": "LineItems@1",
+          "props": {
+            "addLabel": "Add line",
+            "amountLabel": "Amount",
+            "bind": "invoice.lines",
+            "currency": "SEK",
+            "descriptionLabel": "Description",
+            "label": "Invoice lines",
+            "removeLabel": "Remove"
+          }
+        },
+        {
+          "component": "MoneyField@1",
+          "props": {
+            "bind": "invoice.amount",
+            "currency": "SEK",
+            "label": "Total amount"
+          }
+        },
+        {
+          "component": "DateField@2",
+          "props": {
+            "bind": "invoice.dueDate",
+            "label": "Due date"
+          }
+        }
+      ],
+      "component": "Form@3",
+      "props": {
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "next",
+            "label": "Next"
+          }
+        },
+        "title": "What are you charging for?"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "many-lines",
+    "journey": "J-014",
+    "locale": "en",
+    "state": "create-invoice"
+  }
+}

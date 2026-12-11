@@ -182,6 +182,9 @@ test('the journey page shows its record and its states by stage', async () => {
     assert.ok(html.includes('<h1>Test journey <span class="journey-id">T-1</span></h1>'));
     assert.ok(html.includes('<dt>Trio</dt><dd>owner: pm-test, ux: ux-test</dd>'));
     assert.ok(html.includes('<dt>Examples</dt><dd><code>named</code></dd>'));
+    assert.ok(html.includes('<h2>Flow</h2>\n<figure class="inspector-flow"><svg class="flow-chart"'));
+    assert.ok(html.includes('<title id="atlas-flow-title">Flow of Test journey</title>'));
+    assert.ok(html.includes('<a href="/atlas/inspector/journeys/T-1/states/check" class="flow-node" data-kind="decision" aria-label="check">'));
     assert.ok(html.includes('<th scope="colgroup" colspan="4" class="inspector-group">Stage: enter</th>'));
     assert.ok(html.includes('<th scope="colgroup" colspan="4" class="inspector-group">Not in a stage</th>'));
     assert.ok(
@@ -192,7 +195,7 @@ test('the journey page shows its record and its states by stage', async () => {
     );
     assert.ok(html.includes('<td>Decision</td>'));
     assert.ok(html.includes('<td>Final: success</td>'));
-    assert.ok(html.includes('<li><code>timeout</code> (after <code>P1D</code>) → <a href="/atlas/inspector/journeys/T-1/states/gone">gone</a></li>'));
+    assert.ok(html.includes('<figcaption>From any step: <code>timeout</code> (after <code>P1D</code>) → <a href="/atlas/inspector/journeys/T-1/states/gone">gone</a></figcaption>'));
     // States in stages come first, in the stages' order; the rest follow.
     const rows = [...html.matchAll(/<tr><th scope="row"><a href="[^"]*">([^<]*)<\/a>/g)].map((m) => m[1]);
     assert.deepEqual(rows, ['edit', 'sent', 'check', 'gone']);

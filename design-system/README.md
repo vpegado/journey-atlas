@@ -8,7 +8,7 @@ The components journeys are built from, as described under [Design system and co
 | Meta-schema | [`schemas/component.schema.json`](../schemas/component.schema.json) | The format every component schema follows, as JSON Schema. |
 | Tokens | [`tokens/tokens.json`](tokens/tokens.json) | Every visual decision: color per theme, type, space, radius, focus and motion. |
 | Web | [`web/`](web/) | One Lit custom element per component schema, and the CSS built from the tokens. |
-| iOS | [`ios/`](ios/) | So far only generated Swift: the tokens, and every component's props as `Decodable` types. |
+| iOS | [`ios/`](ios/) | So far only generated Swift: the tokens, and every component's props as `Decodable` types, as the `AtlasDesignSystem` target of the root `Package.swift`, with a test that decodes every renderer fixture. |
 | Android | [`android/`](android/) | So far only generated Kotlin: the tokens, and every component's props as `@Serializable` classes. |
 | Reference | [`components.md`](components.md) | Every component, prop and web mapping, generated from the schemas. |
 

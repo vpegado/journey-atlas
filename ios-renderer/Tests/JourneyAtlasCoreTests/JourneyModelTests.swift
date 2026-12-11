@@ -1,0 +1,205 @@
+import Foundation
+import Testing
+@testable import JourneyAtlasCore
+
+private let instance = "/journeys/J-014/instances/fixture"
+private func event(_ name: String) -> String { "\(instance)/events/\(name)" }
+
+/// A fake engine that answers by method and path, with answers a test can change as it goes.
+private final class Routes: @unchecked Sendable {
+  private let lock = NSLock()
+  private var table: [String: () throws -> HTTPResponse] = [:]
+
+  subscript(key: String) -> (() throws -> HTTPResponse)? {
+    get { lock.withLock { table[key] } }
+    set { lock.withLock { table[key] = newValue } }
+  }
+
+  func engine() -> FakeEngine {
+    FakeEngine { [self] r in
+      guard let answer = self["\(r.method) \(r.url.path)"] else { return problem(404, "not-found") }
+      return try answer()
+    }
+  }
+}
+
+@MainActor
+@Suite struct JourneyModelTests {
+  private let routes = Routes()
+  private let engine: FakeEngine
+  private let model: JourneyModel
+
+  init() throws {
+    engine = routes.engine()
+    model = JourneyModel(client: client(engine))
+    routes["GET \(instance)"] = { try Fixtures.response("J-014/confirm-details/filled-in.sv") }
+  }
+
+  @Test func opensAnInstance() async throws {
+    await model.open(instance)
+    #expect(model.step?.state == "confirm-details")
+    #expect(model.stepIdentity == 1)
+    #expect(model.language == "sv")
+    #expect(model.failure == nil)
+  }
+
+  @Test func startsAJourney() async throws {
+    routes["POST /journeys/J-014/instances"] = { try Fixtures.response("J-014/add-client/empty.sv", status: 201) }
+    await model.start(journey: "J-014")
+    #expect(model.step?.state == "add-client")
+  }
+
+  @Test func loadFailures() async throws {
+    await model.open("/journeys/J-014/instances/gone")
+    #expect(model.step == nil)
+    #expect(model.failure?.key == .notFound)
+    let offline = JourneyModel(client: client(FakeEngine { _ in throw Offline() }))
+    await offline.open(instance)
+    #expect(offline.failure?.key == .offline)
+  }
+
+  @Test func aNewStateReplacesTheStep() async throws {
+    await model.open(instance)
+    routes["POST \(event("send"))"] = { try Fixtures.response("J-014/invoice-sent/filled-in.sv", etag: "\"v2\"") }
+    model.setValue("typed", for: "client.name")
+    await model.fire("send")
+    #expect(model.step?.state == "invoice-sent")
+    #expect(model.stepIdentity == 2)
+    #expect(model.value(for: "client.name") == "Acme AB")  // what was typed does not carry over
+    #expect(engine.requests.last?.headers["If-Match"] == "\"v1\"")
+  }
+
+  @Test func theSameStateIsUpdatedInPlace() async throws {
+    await model.open(instance)
+    routes["POST \(event("edit-client"))"] = { try Fixtures.response("J-014/confirm-details/filled-in.sv", etag: "\"v2\"") }
+    await model.fire("edit-client")
+    #expect(model.step?.etag == "\"v2\"")
+    #expect(model.stepIdentity == 1)
+  }
+
+  @Test func anActionTheEngineDoesNotOfferIsNotSent() async throws {
+    await model.open(instance)
+    await model.fire("timeout")
+    #expect(engine.requests.count == 1)
+  }
+
+  @Test func conflictShowsTheCurrentStepWithANotice() async throws {
+    await model.open(instance)
+    routes["POST \(event("send"))"] = { try Fixtures.response("J-014/send-failed/filled-in.sv", etag: "\"v5\"", status: 412) }
+    await model.fire("send")
+    #expect(model.step?.state == "send-failed")
+    #expect(model.notice?.key == .conflict && model.notice?.tone == .warning)
+    #expect(model.notice?.text.hasPrefix("Steget ändrades") == true)
+  }
+
+  @Test func invalidInputKeepsWhatWasTyped() async throws {
+    routes["GET \(instance)"] = { try Fixtures.response("J-014/add-client/empty.sv") }
+    await model.open(instance)
+    routes["POST /journeys/J-014/instances/fixture/events/save"] = {
+      problem(422, "invalid-input", errors: [["field": "client.email", "message": "must be an email address"]])
+    }
+    model.setValue("Acme AB", for: "client.name")
+    await model.fire("save", values: model.values(for: ["client.name", "client.email"]).merging(["client.email": "nope"]) { $1 })
+    #expect(model.step?.state == "add-client")
+    #expect(model.notice?.key == .invalidInput && model.notice?.tone == .critical)
+    #expect(model.fieldErrors["client.email"] == "Värdet kan inte användas.")
+    #expect(model.value(for: "client.name") == "Acme AB")
+    #expect(model.value(for: "client.email") == "nope")
+  }
+
+  @Test func otherRefusalsShowTheCurrentStep() async throws {
+    await model.open(instance)
+    model.setValue("typed", for: "client.name")
+    routes["POST \(event("send"))"] = { problem(409, "event-not-allowed") }
+    await model.fire("send")
+    #expect(model.notice?.key == .notAllowed && model.notice?.tone == .warning)
+    #expect(model.value(for: "client.name") == "Acme AB")
+    routes["POST \(event("send"))"] = { problem(502, "invoke-failed") }
+    await model.fire("send")
+    #expect(model.notice?.key == .unavailable && model.notice?.tone == .critical)
+  }
+
+  @Test func offlineDisablesActionsUntilARequestGetsThrough() async throws {
+    await model.open(instance)
+    routes["POST \(event("send"))"] = { throw Offline() }
+    await model.fire("send")
+    #expect(model.offline)
+    #expect(model.notice?.key == .offline)
+    #expect(!model.offers("send"))
+    #expect(model.step?.state == "confirm-details")
+    let sent = engine.requests.count
+    await model.fire("send", auto: true)  // an automatic action waits for the connection
+    #expect(engine.requests.count == sent)
+    routes["POST \(event("send"))"] = { try Fixtures.response("J-014/invoice-sent/filled-in.sv", etag: "\"v2\"") }
+    await model.fire("send")  // a person can try again
+    #expect(!model.offline && model.step?.state == "invoice-sent")
+  }
+
+  @Test func aTapDuringARequestIsSentAfterIt() async throws {
+    await model.open(instance)
+    routes["POST \(event("edit-client"))"] = { try Fixtures.response("J-014/confirm-details/filled-in.sv", etag: "\"v2\"") }
+    routes["POST \(event("send"))"] = { try Fixtures.response("J-014/invoice-sent/filled-in.sv", etag: "\"v3\"") }
+    engine.hold()
+    async let first: Void = model.fire("edit-client", auto: true)
+    await engine.received(2)
+    await model.fire("send")  // a tap while the check is in flight
+    await model.fire("edit", auto: true)  // another automatic action is dropped
+    engine.release()
+    await first
+    #expect(engine.requests.map(\.url.path) == [instance, event("edit-client"), event("send")])
+    #expect(model.step?.state == "invoice-sent")
+  }
+
+  @Test func announcedVersions() async throws {
+    await model.open(instance)
+    await model.announced("\"v1\"")  // the version on screen: nothing to fetch
+    #expect(engine.requests.count == 1)
+    routes["GET \(instance)"] = { try Fixtures.response("J-014/invoice-sent/filled-in.sv", etag: "\"v3\"") }
+    await model.announced("\"v3\"")
+    #expect(engine.requests.count == 2)
+    #expect(model.step?.state == "invoice-sent" && model.stepIdentity == 2)
+  }
+
+  @Test func aVersionAnnouncedDuringARequestIsFetchedAfterIt() async throws {
+    await model.open(instance)
+    routes["POST \(event("edit-client"))"] = { try Fixtures.response("J-014/confirm-details/filled-in.sv", etag: "\"v2\"") }
+    engine.hold()
+    async let first: Void = model.fire("edit-client")
+    await engine.received(2)
+    await model.announced("\"v5\"")
+    routes["GET \(instance)"] = { try Fixtures.response("J-014/send-failed/filled-in.sv", etag: "\"v5\"") }
+    engine.release()
+    await first
+    #expect(model.step?.state == "send-failed" && model.step?.etag == "\"v5\"")
+  }
+
+  @Test func aSyncThatFindsTheSameVersionKeepsTheNoticeAndFields() async throws {
+    await model.open(instance)
+    routes["POST \(event("send"))"] = { problem(409, "event-not-allowed") }
+    await model.fire("send")
+    model.setValue("typed", for: "client.name")
+    await model.sync()
+    #expect(model.notice?.key == .notAllowed)
+    #expect(model.value(for: "client.name") == "typed")
+  }
+
+  @Test func backFiresTheStepsBackAction() async throws {
+    await model.open(instance)
+    #expect(await model.back() == false)  // confirm-details has no back action
+    routes["GET \(instance)"] = { try Fixtures.response("J-015/waiting-qr/scan-qr.sv") }
+    let qr = JourneyModel(client: client(routes.engine()))
+    await qr.open(instance)
+    #expect(qr.step?.offers("cancel") == true)
+    #expect(await qr.back() == false)
+  }
+
+  @Test func followFetchesWhenTheStreamIsAhead() async throws {
+    let engine = routes.engine()
+    engine.streamLines = ["event: change", "data: {\"etag\":\"\\\"v1\\\"\"}", "", "event: change", "data: {\"etag\":\"\\\"v2\\\"\"}", ""]
+    let model = JourneyModel(client: client(engine))
+    await model.open(instance)
+    routes["GET \(instance)"] = { try Fixtures.response("J-014/invoice-sent/filled-in.sv", etag: "\"v2\"") }
+    await model.follow(retryAfter: .milliseconds(1))  // returns once the journey has finished
+    #expect(model.step?.state == "invoice-sent")
+  }
+}

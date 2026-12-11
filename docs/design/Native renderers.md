@@ -33,8 +33,8 @@ The new folders follow the web's:
 
 | Folder | What it is | Web counterpart |
 | --- | --- | --- |
-| `ios-renderer/` | Swift package `JourneyAtlasRenderer`: engine client, journey view, form state, notices | `web-renderer/` |
-| `android-renderer/` | Android library `journey-atlas-renderer`: the same in Kotlin and Compose | `web-renderer/` |
+| `ios-renderer/` | Swift package `JourneyAtlasRenderer`: the `JourneyAtlasCore` target with the engine client and the journey's model, Foundation only, and the SwiftUI views on it | `web-renderer/` |
+| `android-renderer/` | Android library `journey-atlas-renderer`: the same in Kotlin, as a `core` JVM module and a `compose` module | `web-renderer/` |
 | `design-system/ios/` | Swift package `AtlasDesignSystem`: the tokens as Swift, one SwiftUI view per component, its registry, and a gallery | `design-system/web/` |
 | `design-system/android/` | Android library `atlas-design-system`: the same in Compose | `design-system/web/` |
 | `hosts/ios/` | Sample app on both packages, for J-014 against a local engine | `hosts/web/` |
@@ -80,11 +80,11 @@ The host's registry maps a component name and major version, such as `SummaryLis
 One view, `JourneyView` in SwiftUI and `Journey()` in Compose, takes an instance URL, or a journey to start with an optional initial context, and shows its current step.
 
 - **One step on screen.** The view shows the current step only, and replaces it with the next. It does not push a screen per step: a step left behind is out of date, and the engine owns where back leads. This differs from Architecture's "one navigation entry per step"; the host can still put the whole journey on its own navigation stack.
-- **Back.** The system back gesture and button fire the step's `back` action if it has one. Otherwise the view asks the host, which by default offers to leave the journey; the instance stays saved on the engine either way.
+- **Back.** On Android, the system back fires the step's `back` action if it has one, and otherwise goes to the host as usual. On iOS, back belongs to the host's navigation, so the host calls the model's `back()`, which fires the action or answers that there is none, and the host decides whether to leave. The instance stays saved on the engine either way.
 - **Actions.** Each component fires actions through one callback, `ActionHandler`, with the action's name, a form's values and whether a person fired it. That is the design system's `ds-action` on the web. The view posts the event with `If-Match` and the values as JSON, keyed by each field's `bind`, and shows the answer.
 - **Actions not offered.** A button whose action is not in the representation's `actions`, because its guard fails, is left out, as on the web.
 - **Fields** start from the values in the context, so going back to edit shows what was entered. Their values live in the view's form state, keyed by `bind`, until the step changes. Required fields and input types are checked on the device before sending; the engine checks again.
-- **Summaries** read a context path and format it for the step's locale, `Content-Language`: `number`, `currency` and `date`, with `FormatStyle` on iOS and `android.icu.text` on Android, so they match the web's `Intl` output.
+- **Summaries** read a context path and format it for the step's locale, `Content-Language`: `number`, `currency` and `date`, with `FormatStyle` on iOS and `java.text` and `java.time` on Android, which Android backs with ICU, so they match the web's `Intl` output. The Android core uses them so it runs on a plain JVM.
 - **Waiting steps.** A waiting component fires its action on its own at its interval, while the view is on screen and the app is in the foreground. When the answer is the same step again, the view updates it in place: the status message is announced, focus stays, and the QR code changes without a flash. A new step replaces the old one, so no field carries over.
 - **Clicks during a request.** An automatic check can be dropped while a request is in flight; a tap, such as Cancel during a check, is kept and sent once the step is updated, if the action is still offered.
 - **Other windows and devices.** While the view is on screen and the app in the foreground, it listens to the instance's change stream, and fetches the step when the stream is ahead of the `ETag` it shows. A fetch that finds the version already shown changes nothing, so a notice or what the person was typing stays. In the background the stream is closed; it opens again when the app returns, and its first event catches the view up. A finished journey needs no stream. iPad and Android windows that show the same instance follow each other this way.
@@ -169,7 +169,7 @@ Kotlin Multiplatform could share the engine client, form state and error handlin
 ## Build, CI and releases
 
 - **Toolchains.** iOS needs Xcode, so it builds only on macOS: in CI on GitHub's macOS runners, locally on a Mac. Android builds anywhere with a JDK and the Android SDK, including on Linux. Gradle and the Android Gradle Plugin use a Gradle wrapper and a JDK toolchain, so `mise.toml` gains no Android-specific tool.
-- **Minimum versions.** iOS 17, for `@Observable` and the accessibility audit. Android API 26, for `java.time` without desugaring, which covers almost every device in use.
+- **Minimum versions.** iOS 17, for `@Observable` and the accessibility audit. Android API 26, for `java.time` without desugaring, which covers almost every device in use. The Android library compiles against API 37.2, which the current Compose libraries require.
 - **Dependencies** are pinned to exact versions, as the web renderer pins dagre. The iOS library uses no third-party package; the Android library uses OkHttp, `kotlinx.serialization`, coroutines and the Compose libraries through one BOM.
 - **CI.** The Build workflow gains `iOS` on `macos-15` and `Android` on `ubuntu-24.04`. Each builds its renderer, design system and sample app, and runs their tests. The end-to-end tests run in the same jobs, after the unit tests.
 - **Versions.** The Android libraries' version is in `android-renderer/gradle.properties` and `design-system/android/gradle.properties`, added to release-please's `extra-files`. Swift packages take their version from the tag, so nothing is bumped for iOS.

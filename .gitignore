@@ -13,3 +13,14 @@ hosts/java/target/
 # Test analytics for the health dashboard, from conformance/coverage.sh
 conformance/coverage.ndjson
 bench/results/
+
+# Swift Package Manager and Xcode, from the root Package.swift
+.build/
+.swiftpm/
+Package.resolved
+
+# Gradle and Android
+android-renderer/.gradle/
+android-renderer/**/build/
+android-renderer/local.properties
+.kotlin/

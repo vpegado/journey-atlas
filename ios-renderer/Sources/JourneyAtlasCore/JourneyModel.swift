@@ -1,0 +1,253 @@
+import Foundation
+import Observation
+
+/// A message the renderer shows above a step.
+public struct Notice: Sendable, Equatable {
+  public enum Tone: String, Sendable { case info, warning, critical }
+
+  public let key: Messages.Key
+  public let tone: Tone
+  /// The text, in the step's language.
+  public let text: String
+}
+
+/// One journey on screen: its current step, the values typed into its fields, and what the
+/// renderer shows around it. It follows the web renderer's rules, so a journey behaves the same
+/// in every channel. The journey view drives it; it holds no SwiftUI, so it can be tested anywhere.
+@MainActor
+@Observable
+public final class JourneyModel {
+  /// The step on screen, or nil before the first one has loaded.
+  public private(set) var step: Step?
+  /// A notice above the step, such as after a refused event.
+  public private(set) var notice: Notice?
+  /// Field errors from the engine, by `bind`, in the step's language.
+  public private(set) var fieldErrors: [String: String] = [:]
+  /// Whether an event or a fetch is in flight.
+  public private(set) var busy = false
+  /// Whether the last request found the engine unreachable. Actions are disabled until a request
+  /// gets through again.
+  public private(set) var offline = false
+  /// Why no step could be loaded, when none is on screen.
+  public private(set) var failure: Notice?
+  /// Grows by one each time a new step replaces the one on screen. The same step updated in place,
+  /// such as a waiting step with a new status, keeps it, so the view knows when to move focus.
+  public private(set) var stepIdentity = 0
+
+  public let client: EngineClient
+  public let messages: Messages
+
+  /// Values typed into fields, by `bind`, until the step changes.
+  private var edited: [String: JSONValue] = [:]
+  /// A person's action that arrived while a request was in flight, sent once it is answered.
+  private var pending: (action: String, values: [String: JSONValue])?
+  /// The newest version the engine announced while a request was in flight.
+  private var behind = 0
+
+  public init(client: EngineClient, messages: Messages = Messages()) {
+    self.client = client
+    self.messages = messages
+  }
+
+  /// The language of the step on screen, or the user's first language before there is one.
+  public var language: String { step?.language ?? client.configuration.languages().first ?? "en" }
+
+  /// The renderer's text for a key, in the step's language.
+  public func text(_ key: Messages.Key) -> String { messages.text(key, language) }
+
+  /// Whether an action can be fired now: the engine offers it, and the engine was reachable.
+  public func offers(_ action: String) -> Bool { step?.offers(action) == true && !offline }
+
+  // MARK: Loading
+
+  /// Starts an instance of a journey and shows its first step.
+  public func start(journey: String, context: JSONValue? = nil) async {
+    await load { () async throws(EngineError) -> Step in try await self.client.start(journey: journey, context: context) }
+  }
+
+  /// Shows the instance at a URL, such as one from a deep link.
+  public func open(_ href: String) async {
+    await load { () async throws(EngineError) -> Step in try await self.client.step(href) }
+  }
+
+  private func load(_ fetch: @escaping () async throws(EngineError) -> Step) async {
+    busy = true
+    defer { busy = false }
+    do {
+      let next = try await fetch()
+      failure = nil
+      offline = false
+      show(next, replacing: true)
+    } catch {
+      failure = notice(for: error)
+    }
+  }
+
+  private func notice(for error: EngineError) -> Notice {
+    switch error {
+    case .unreachable: Notice(key: .offline, tone: .critical, text: text(.offline))
+    case .problem(let p) where p.status == 404: Notice(key: .notFound, tone: .critical, text: text(.notFound))
+    default: Notice(key: .unavailable, tone: .critical, text: text(.unavailable))
+    }
+  }
+
+  // MARK: Fields
+
+  /// A field's value: what was typed, or else what the context holds at its `bind`.
+  public func value(for bind: String) -> JSONValue? {
+    edited[bind] ?? step?.context.value(at: bind)
+  }
+
+  /// Records what was typed into a field.
+  public func setValue(_ value: JSONValue?, for bind: String) {
+    edited[bind] = value ?? .null
+  }
+
+  /// The values of fields by their `bind`, as an event's body sends them.
+  public func values(for binds: [String]) -> [String: JSONValue] {
+    var out: [String: JSONValue] = [:]
+    for bind in binds { if let v = value(for: bind) { out[bind] = v } }
+    return out
+  }
+
+  // MARK: Actions
+
+  /// Fires an action, as a component does when a person taps it or, with `auto`, on its own, such
+  /// as a waiting step checking again. `values` are the fields the event sends, by `bind`.
+  ///
+  /// While a request is in flight, an automatic action is dropped, but a person's is kept and sent
+  /// once the step is updated, if the engine still offers it.
+  public func fire(_ action: String, values: [String: JSONValue] = [:], auto: Bool = false) async {
+    if busy {
+      if !auto { pending = (action, values) }
+      return
+    }
+    guard let current = step, let href = current.actions[action], !offline || !auto else { return }
+    busy = true
+    let result: EventResult
+    do {
+      result = try await client.send(href, values: values, etag: current.etag)
+    } catch {
+      busy = false
+      offline = error.isUnreachable
+      notice = error.isUnreachable ? Notice(key: .offline, tone: .critical, text: text(.offline)) : notice(for: error)
+      return
+    }
+    offline = false
+    switch result {
+    case .step(let next):
+      show(next, replacing: next.state != current.state)
+    case .conflict(let next):
+      show(next, replacing: next.state != current.state)
+      notice = Notice(key: .conflict, tone: .warning, text: messages.text(.conflict, next.language))
+    case .problem(let problem):
+      await refused(problem, sent: values)
+    }
+    busy = false
+    await settle()
+  }
+
+  /// The system's back gesture: fires the step's `back` action if the engine offers one. Returns
+  /// false when it does not, so the host can offer to leave the journey; the instance stays saved.
+  public func back() async -> Bool {
+    guard offers("back") else { return false }
+    await fire("back")
+    return true
+  }
+
+  private func refused(_ problem: Problem, sent values: [String: JSONValue]) async {
+    let keys: [String: Messages.Key] = [
+      "invalid-input": .invalidInput, "guard-failed": .guardFailed, "event-not-allowed": .notAllowed,
+      "journey-finished": .finished, "invoke-failed": .unavailable,
+    ]
+    let key = keys[problem.slug] ?? (problem.status == 404 ? .notFound : .unavailable)
+    let keep = problem.slug == "invalid-input" || problem.slug == "guard-failed"
+    // Show the current step again, with what the person typed when the event was refused for it.
+    if let href = step?.href, let current = try? await client.step(href) {
+      let typed = keep ? edited.merging(values) { _, sent in sent } : [:]
+      show(current, replacing: current.state != step?.state)
+      edited = typed
+    }
+    let language = step?.language ?? language
+    fieldErrors = Dictionary(problem.errors.map { ($0.field, messages.field($0.message, language)) }) { first, _ in first }
+    let tone: Notice.Tone = keep || problem.slug == "invoke-failed" ? .critical : .warning
+    notice = Notice(key: key, tone: tone, text: messages.text(key, language))
+  }
+
+  /// Puts a step on screen. A new state replaces the old step; the same state is updated in place.
+  private func show(_ next: Step, replacing: Bool) {
+    step = next
+    notice = nil
+    fieldErrors = [:]
+    edited = [:]
+    if replacing { stepIdentity += 1 }
+  }
+
+  /// After a request: sends a person's action that waited, or catches up with a newer version.
+  private func settle() async {
+    if let (action, values) = pending {
+      pending = nil
+      if offers(action) {
+        await fire(action, values: values)
+        return
+      }
+    }
+    if behind > (step?.revision ?? 0) {
+      behind = 0
+      await sync()
+    }
+  }
+
+  // MARK: Following changes
+
+  /// The engine announced a version of the instance, from its change stream. When it is newer than
+  /// the step on screen, fetch the current step, or wait for the request in flight first.
+  public func announced(_ etag: String) async {
+    let version = Step.revision(of: etag)
+    guard version > (step?.revision ?? 0) else { return }
+    if busy { behind = max(behind, version) } else { await sync() }
+  }
+
+  /// Fetches the current step. A fetch that finds the version already shown changes nothing, so a
+  /// notice or what the person was typing stays.
+  public func sync() async {
+    guard let href = step?.href, !busy else { return }
+    busy = true
+    defer { busy = false }
+    do {
+      let current = try await client.step(href)
+      offline = false
+      if current.etag != step?.etag { show(current, replacing: current.state != step?.state) }
+    } catch {
+      if error.isUnreachable {
+        offline = true
+        notice = Notice(key: .offline, tone: .critical, text: text(.offline))
+      }
+    }
+  }
+
+  /// Follows the instance's change stream until the task is cancelled or the journey ends, so a
+  /// change made elsewhere shows here: on another device, in another window, or by a timer. Run it
+  /// while the journey is on screen and the app is in the foreground. It reconnects after a
+  /// dropped connection, and the stream's first event catches it up.
+  public func follow(retryAfter delay: Duration = .seconds(2)) async {
+    var wait = delay
+    while !Task.isCancelled {
+      guard let href = step?.href, step?.finished == false else { return }
+      do {
+        for try await etag in client.changes(href) {
+          offline = false
+          wait = delay
+          await announced(etag)
+          if step?.finished == true { return }
+        }
+      } catch {}
+      try? await Task.sleep(for: wait)
+      wait = min(wait * 2, .seconds(30))
+    }
+  }
+}
+
+extension EngineError {
+  var isUnreachable: Bool { if case .unreachable = self { true } else { false } }
+}

@@ -1,0 +1,91 @@
+# iOS renderer
+
+`JourneyAtlasRenderer`: serves journeys in iOS apps, as a Swift package. It reads an engine's JSON API and draws each step with the host app's SwiftUI components, so an app can run any journey without code written for it. Like the [web renderer](../web-renderer/README.md), it holds no journey logic and no design system of its own. The plan it follows is [Native renderers](../docs/design/Native%20renderers.md).
+
+The package's `Package.swift` is at the root of the repository, since SwiftPM looks for one only there.
+
+| Target | What it is |
+| --- | --- |
+| `JourneyAtlasCore` | The engine client, steps, and the journey's model: Foundation only, so it builds and is tested on Linux too |
+| `JourneyAtlasRenderer` | The SwiftUI views: `JourneyView`, `ComponentRegistry`, `RenderContext`, notices and the fallback |
+
+It needs iOS 17 or macOS 14.
+
+## Using it in an app
+
+Add the repository as a package dependency, at a release tag such as `0.9.0`, and the `JourneyAtlasRenderer` product. Register a view for each component your design system has, then show a journey:
+
+```swift
+import JourneyAtlasRenderer
+
+var registry = ComponentRegistry()
+registry.register("Button", major: 1, props: ButtonProps.self) { props, context in
+  Button(props.label) { context.fire(props.action) }.disabled(!context.offers(props.action))
+}
+registry.register("Form", major: 3, props: FormProps.self) { props, context in
+  VStack(alignment: .leading) {
+    Text(props.title).font(.title).accessibilityAddTraits(.isHeader)
+    context.children
+    Button(props.submit.props.label) { context.fire(props.submit.props.action, values: context.values) }
+  }
+}
+
+let renderer = JourneyRenderer(
+  engine: URL(string: "https://atlas.example.com/atlas")!,
+  registry: registry,
+  webBase: URL(string: "https://example.com"),  // for "Continue in the browser"
+  headers: { ["Authorization": "Bearer \(await session.token())"] }
+)
+
+JourneyView(renderer: renderer, start: "J-014")
+JourneyView(renderer: renderer, instance: url.path)  // from a Universal Link
+```
+
+`ButtonProps` and `FormProps` here are this repository's generated props, in [`AtlasDesignSystem`](../design-system/README.md#generated-code-for-ios-and-android); any `Decodable` type works.
+
+### What a component gets
+
+Each registered view gets its decoded props and a `RenderContext`:
+
+| Member | Meaning |
+| --- | --- |
+| `render(_:)`, `render(prop:)`, `children` | Draw another node, a nested component such as a form's `submit`, or the node's children, through the registry |
+| `offers(_:)` | Whether an action can be fired now. Leave out or disable an action that cannot |
+| `fire(_:values:auto:)` | Fire an action. `values` are fields by `bind`; `auto` marks one no person fired, such as a waiting step's check |
+| `binding(_:)`, `error(_:)` | A field's value as a binding, starting from the context, and the engine's error for it |
+| `binds`, `values` | The fields under this node and their values, for a form's submit |
+| `value(at:)`, `formatted(_:as:currency:)` | A context value, raw or formatted for the step's language |
+
+A node whose component or major version the registry has no view for, or whose props do not decode, makes the whole step show the fallback: it says the step needs a newer app, and offers to continue in the browser when `webBase` is set. The step's actions are left out.
+
+## How it works
+
+`JourneyView` holds a `JourneyModel`, which does what the web renderer's server and `journey.js` do together:
+
+- **Requests** carry `Accept: application/vnd.journey-atlas+json; version=1`, `Accept-Language` from the user's languages, `Journey-Channel: ios`, `Journey-Components` from the registry, and the host's headers. Events send field values as JSON with the step's `ETag` in `If-Match`.
+- **One step on screen.** A new state replaces the step; the same state again, such as a waiting step with a new status, is updated in place. Values typed into fields last until the step changes.
+- **A tap during a request** is sent once the step is updated, if the action is still offered; an automatic action is dropped.
+- **Other devices and windows.** While the journey is on screen and the app is active, the view follows the instance's [change stream](../engines/README.md#changes), and fetches the step when the stream is ahead. A fetch that finds the version on screen changes nothing.
+- **Focus.** A new step posts a screen-changed notification, so VoiceOver starts from its top, and a notice is announced.
+- **Back.** `JourneyModel.back()` fires the step's `back` action, or returns false so the host can let the person leave. The instance stays saved either way.
+- **When an event fails**, the user sees what the web renderer's table says, in English or Swedish; `Messages` adds languages or changes text:
+
+| Engine answer | The user sees |
+| --- | --- |
+| `412` | The current step: "This step changed on another device or in another window." |
+| `422 invalid-input` | The same step, with each field's error and everything they typed |
+| `422 guard-failed` | The same step and values: "Some details are missing or not valid." |
+| `409 event-not-allowed`, `409 journey-finished` | The current step, with a notice |
+| `502 invoke-failed` | The current step: "The service isn't responding." |
+| Engine unreachable | The last step with a notice, and its actions disabled until a request gets through |
+
+## Developing it
+
+From the repository root:
+
+```sh
+swift test      # the core's tests, against a fake engine and the renderer fixtures; on macOS also the SwiftUI views'
+xcodebuild build -scheme JourneyAtlas-Package -destination 'generic/platform=iOS Simulator'
+```
+
+The tests read [`conformance/renderer-fixtures/`](../conformance/README.md#renderer-fixtures): every state of J-014 and J-015 as the engines draw it. On Linux, the SwiftUI target builds empty and the core is tested alone; CI runs everything on macOS.

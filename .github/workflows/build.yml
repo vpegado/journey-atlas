@@ -1,6 +1,6 @@
 # Builds, tests and packs the three engine libraries and the web renderer, and checks that this
 # repository's hosts still build and run their tests on them, then runs the conformance suite on
-# each engine.
+# each engine. Builds and tests the iOS and Android renderer libraries.
 # Tool versions follow mise.toml; Maven is the one on the runner image, which matches it.
 # The Release workflow also calls it, and attaches the packages it uploads to the release.
 name: Build
@@ -232,6 +232,43 @@ jobs:
           name: web-renderer
           path: ${{ runner.temp }}/package/*.tgz
           if-no-files-found: error
+
+  ios:
+    name: iOS renderer
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+      # The root Package.swift: the renderer's core and SwiftUI views, and the design system's
+      # generated code, with their tests, on macOS.
+      - name: Test
+        run: swift test
+      # The same package for iOS, where the SwiftUI views run.
+      - name: Build for iOS
+        run: xcodebuild build -quiet -scheme JourneyAtlas-Package -destination 'generic/platform=iOS Simulator'
+
+  android:
+    name: Android renderer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      # Checks the Gradle wrapper and caches Gradle's downloads. The runner has the Android SDK.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # The core's and the Compose views' tests, lint, and the library's jar and AAR.
+      - name: Build and test
+        working-directory: android-renderer
+        run: ./gradlew build
 
   conformance:
     name: Conformance (${{ matrix.engine }})

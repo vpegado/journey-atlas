@@ -83,7 +83,7 @@ CI builds and tests every engine and runs the conformance suite on each of them.
 
 ## Versions and releases
 
-The whole repository has one version, following [Semantic Versioning 2.0](https://semver.org/spec/v2.0.0.html). Every package carries it: the three engines, the hosts, the design system's web package and the web renderer. A release is a Git tag `vX.Y.Z` on `main` with a GitHub release of the same name.
+The whole repository has one version, following [Semantic Versioning 2.0](https://semver.org/spec/v2.0.0.html). Every package carries it: the three engines, the hosts, the design system's web package, the web renderer and the Android renderer. The Swift package takes its version from the tag. A release is a Git tag `vX.Y.Z` on `main` with a GitHub release of the same name.
 
 Releases are made by [release-please](https://github.com/googleapis/release-please), from the commits:
 

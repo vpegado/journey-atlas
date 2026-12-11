@@ -1,0 +1,80 @@
+# Android renderer
+
+`journey-atlas-renderer`: serves journeys in Android apps, as a Kotlin library. It reads an engine's JSON API and draws each step with the host app's Compose components, so an app can run any journey without code written for it. Like the [web renderer](../web-renderer/README.md), it holds no journey logic and no design system of its own. The plan it follows is [Native renderers](../docs/design/Native%20renderers.md); the [iOS renderer](../ios-renderer/README.md) works the same way.
+
+| Module | What it is |
+| --- | --- |
+| `core` | The engine client, steps and the journey's model, in package `journeyatlas.renderer`: plain Kotlin on the JVM, on OkHttp, coroutines and kotlinx.serialization |
+| `compose` | The Compose views, in `journeyatlas.renderer.ui`: `Journey`, `ComponentRegistry`, `RenderScope`, notices and the fallback |
+
+It needs Android 8.0 (API 26) or later, and compiles against API 37.2, which the Compose libraries it uses require.
+
+## Using it in an app
+
+Register a composable for each component your design system has, then show a journey:
+
+```kotlin
+val registry = ComponentRegistry().apply {
+    register("Button", major = 1, ButtonProps.serializer()) { props, scope ->
+        Button(onClick = { scope.fire(props.action) }, enabled = scope.offers(props.action)) { Text(props.label) }
+    }
+    register("Form", major = 3, FormProps.serializer()) { props, scope ->
+        Column {
+            Text(props.title, style = MaterialTheme.typography.headlineSmall, modifier = scope.headingModifier)
+            scope.Children()
+            Button(onClick = { scope.fire(props.submit.props.action, scope.values) }) { Text(props.submit.props.label) }
+        }
+    }
+}
+
+val renderer = JourneyRenderer(
+    engine = "https://atlas.example.com/atlas",
+    registry = registry,
+    webBase = "https://example.com",  // for "Continue in the browser"
+    headers = { mapOf("Authorization" to "Bearer ${session.token()}") },
+)
+
+Journey(renderer, start = "J-014")
+Journey(renderer, instance = uri.path)  // from an App Link
+```
+
+`ButtonProps` and `FormProps` here are this repository's [generated props](../design-system/README.md#generated-code-for-ios-and-android); any `@Serializable` class works.
+
+### What a component gets
+
+Each registered composable gets its decoded props and a `RenderScope`:
+
+| Member | Meaning |
+| --- | --- |
+| `Render(node)`, `RenderProp(prop)`, `Children()` | Draw another node, a nested component such as a form's `submit`, or the node's children, through the registry |
+| `offers(action)` | Whether an action can be fired now. Leave out or disable an action that cannot |
+| `fire(action, values, auto)` | Fire an action. `values` are fields by `bind`; `auto` marks one no person fired, such as a waiting step's check |
+| `value(bind)`, `setValue(bind, value)`, `error(bind)` | A field's value, starting from the context, what was typed, and the engine's error for it |
+| `binds`, `values` | The fields under this node and their values, for a form's submit |
+| `valueAt(path)`, `formatted(path, format, currency)` | A context value, raw or formatted for the step's language |
+| `headingModifier` | For the step's heading: marks it as one, and takes focus when a new step appears, so TalkBack announces it |
+
+A node whose component or major version the registry has no composable for, or whose props do not decode, makes the whole step show the fallback: it says the step needs a newer app, and offers to continue in the browser when `webBase` is set. The step's actions are left out.
+
+## How it works
+
+`Journey` holds a `JourneyModel`, which exposes everything it shows as one `StateFlow<JourneyState>` and does what the web renderer's server and `journey.js` do together:
+
+- **Requests** carry `Accept: application/vnd.journey-atlas+json; version=1`, `Accept-Language` from the device's locales, `Journey-Channel: android`, `Journey-Components` from the registry, and the host's headers. Events send field values as JSON with the step's `ETag` in `If-Match`.
+- **One step on screen.** A new state replaces the step; the same state again, such as a waiting step with a new status, is updated in place. Values typed into fields last until the step changes.
+- **A tap during a request** is sent once the step is updated, if the action is still offered; an automatic action is dropped.
+- **Other devices and windows.** While the journey is on screen and the app is started, `Journey` follows the instance's [change stream](../engines/README.md#changes), and fetches the step when the stream is ahead. A fetch that finds the version on screen changes nothing.
+- **Back.** The system back fires the step's `back` action when the engine offers one; otherwise it goes to the host, as usual. The instance stays saved either way.
+- **Notices** are live regions, so TalkBack reads them at once.
+- **When an event fails**, the user sees the same as on iOS and the web; see the [iOS renderer](../ios-renderer/README.md#how-it-works) for the table. `Messages` adds languages or changes text.
+
+Summaries are formatted with `java.text` and `java.time`, which on Android are backed by ICU, so they match the web's `Intl` output.
+
+## Developing it
+
+```sh
+cd android-renderer
+./gradlew build     # the core's and the views' tests, lint, and the library's jar and AAR
+```
+
+It needs a JDK and the Android SDK, with `ANDROID_HOME` set; the wrapper fetches Gradle. The tests run on the JVM, with no emulator: the core's against OkHttp's `MockWebServer` and the [renderer fixtures](../conformance/README.md#renderer-fixtures), every state of J-014 and J-015 as the engines draw it.

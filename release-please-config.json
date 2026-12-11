@@ -31,7 +31,8 @@
         { "type": "generic", "path": "hosts/elixir/mix.exs" },
         { "type": "generic", "path": "engines/java/pom.xml" },
         { "type": "generic", "path": "hosts/java/pom.xml" },
-        { "type": "generic", "path": "engines/java/README.md" }
+        { "type": "generic", "path": "engines/java/README.md" },
+        { "type": "generic", "path": "android-renderer/gradle.properties" }
       ]
     }
   }

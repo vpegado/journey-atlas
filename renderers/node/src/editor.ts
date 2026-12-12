@@ -7,6 +7,8 @@ import { apply, forDownload, hashText, journeyText, lineDiff, OperationRefused, 
 import type { ActionProps, DiffLine, Draft, JsonObject, Operation } from './draft.ts';
 import { EngineClient } from './engine.ts';
 import type { AuthoringOptions, DefinitionTransition, JourneyDefinition, SourceFile } from './engine.ts';
+import { catalogOf, Components, keyList, keysIn, viewForms } from './editor-view.ts';
+import type { CatalogEntry } from './editor-view.ts';
 import { flowChart } from './flow.ts';
 import type { WebMapping } from './mapping.ts';
 import type { MessageKey, Messages } from './messages.ts';
@@ -169,7 +171,16 @@ ${form('anyState.set', {}, `${input('event', '', t('inspector.event'), ' require
 ${form('guard.declare', {}, `${input('guard', '', t('inspector.guard'), ' required')} ${input('description', '', t('editor.description'), ' required')}`, t('editor.declareGuard'))}`;
   }
 
-  function stateTab(draft: Draft, def: JourneyDefinition, name: string | null, authoring: AuthoringOptions | null, t: (k: MessageKey) => string): string {
+  /** What a state's view forms need besides the draft: the schemas, the copy, and where else keys are used. */
+  interface ViewContext {
+    components: Components;
+    catalog: Map<string, CatalogEntry>;
+    files: string[];
+    usedElsewhere: (key: string) => string[];
+    warnings: ReleaseWarning[];
+  }
+
+  function stateTab(draft: Draft, def: JourneyDefinition, name: string | null, authoring: AuthoringOptions | null, vc: ViewContext, t: (k: MessageKey) => string): string {
     const s = name ? def.machine.states[name] : undefined;
     if (!name || !s) return `<p>${h(t('editor.pickState'))}</p>`;
     const names = Object.keys(def.machine.states);
@@ -189,8 +200,14 @@ ${def.machine.initial === name ? '' : form('state.initial', { state: name }, '',
 ${form('state.delete', { state: name }, '', t('editor.delete'), 'editor-danger')}
 </div>
 </div>`;
+    const locales = Array.isArray(draft.journey.locales) ? (draft.journey.locales as string[]) : ['en'];
+    const warnings = vc.warnings.filter((w) => w.state === name).map((w) => `<li>${h(warningText(w, t))}</li>`).join('');
+    const view = `<h3>${h(t('editor.view'))}</h3>
+${warnings ? `<ul class="editor-problems">${warnings}</ul>` : ''}
+${viewForms({ journeyId: draft.id, state: name, view: s.view as Json | undefined, components: vc.components, events: Object.keys(s.on ?? {}), catalog: vc.catalog, files: vc.files, locales, usedElsewhere: vc.usedElsewhere, t, form })}
+${keyList(vc.catalog)}`;
     if (kind === 'final') {
-      return `${head}\n${form('state.outcome', { state: name }, input('outcome', s.outcome ?? '', t('editor.outcome'), ' required'), t('editor.save'))}`;
+      return `${head}\n${form('state.outcome', { state: name }, input('outcome', s.outcome ?? '', t('editor.outcome'), ' required'), t('editor.save'))}\n${view}`;
     }
     const transitionFields = (tr: Partial<DefinitionTransition>) =>
       `${select('target', names, tr.target, t('inspector.leadsTo'))} ${select('guard', guards, tr.guard ?? undefined, t('inspector.guard'), t('inspector.none'))}`;
@@ -215,15 +232,77 @@ ${form('transition.delete', { state: name, event }, '', t('editor.delete'), 'edi
     return `${head}
 <h3>${h(t('inspector.waysOut'))}</h3>
 <ul class="editor-list">${events}</ul>
-${form('transition.set', { state: name }, fields('', {}), t('editor.newEvent'))}`;
+${form('transition.set', { state: name }, fields('', {}), t('editor.newEvent'))}
+${view}`;
   }
 
-  function problemsTab(errors: string[], t: (k: MessageKey) => string): string {
-    if (!errors.length) return `<p class="editor-valid">${h(t('editor.valid'))}</p>`;
-    return `<ul class="editor-problems">${errors.map((e) => {
-      const state = stateOfError(e);
-      return `<li>${h(e)}${state ? ` <a href="#state=${h(enc(state))}">${h(state)}</a>` : ''}</li>`;
-    }).join('')}</ul>`;
+  /** A step the oldest supported app on a platform would get as a fallback, and what it lacks. */
+  interface ReleaseWarning {
+    platform: string;
+    state: string;
+    components: string[];
+  }
+
+  const warningText = (w: ReleaseWarning, t: (k: MessageKey) => string) =>
+    t('editor.releaseWarning').replace('{platform}', w.platform).replace('{state}', w.state).replace('{components}', w.components.join(', '));
+
+  /**
+   * The release-order warnings for some states of a draft: each step the oldest supported app on a
+   * platform the journey is offered on would get as a fallback, unless it is accepted. The engine
+   * draws each for that app's components, as the hosts' validation does.
+   */
+  async function releaseWarnings(draft: Draft, states: string[], authoring: AuthoringOptions | null): Promise<ReleaseWarning[]> {
+    const supported = authoring?.supported;
+    if (!supported) return [];
+    const channels = Array.isArray(draft.journey.channels) ? (draft.journey.channels as string[]) : [];
+    const def = toDefinition(draft.journey);
+    const checks: Promise<ReleaseWarning | null>[] = [];
+    for (const [platform, app] of Object.entries(supported.platforms)) {
+      if (!channels.includes(platform)) continue;
+      for (const state of states) {
+        if (!def.machine.states[state]?.view || supported.accepted?.[`${draft.id}.${state}`]) continue;
+        checks.push(
+          engine
+            .previewDraft(base, { journey: draft.journey, copy: copyEntries(draft), state, context: contextFor(draft.journey, state) }, undefined, app.components.join(', '))
+            .then((r) => (r && 'preview' in r && r.preview.fallback ? { platform, state, components: r.preview.fallback.components } : null))
+            .catch(() => null),
+        );
+      }
+    }
+    return (await Promise.all(checks)).filter((w): w is ReleaseWarning => w !== null);
+  }
+
+  /** Where else each copy key is used: other states of the draft, and the engine's other journeys. */
+  async function usagesOf(draft: Draft, state: string, acceptLanguage: string | undefined): Promise<(key: string) => string[]> {
+    const own = keysIn(draft.journey);
+    const others = new Map<string, string[]>();
+    try {
+      const journeys = (await engine.journeys(base, acceptLanguage)).filter((j) => j.id !== draft.id);
+      const sources = await Promise.all(journeys.map((j) => engine.source(base, j.id)));
+      sources.forEach((src, i) => {
+        if (!src) return;
+        for (const [key, states] of keysIn(JSON.parse(src.text) as JsonObject)) {
+          others.set(key, [...(others.get(key) ?? []), ...states.map((s) => `${journeys[i]!.id} ${s}`)]);
+        }
+      });
+    } catch {
+      // Without the other journeys, the note lists this journey's states only.
+    }
+    return (key) => [...(own.get(key) ?? []).filter((s) => s !== state), ...(others.get(key) ?? [])];
+  }
+
+  function problemsTab(errors: string[], t: (k: MessageKey) => string, warnings: ReleaseWarning[] = []): string {
+    const list = errors.length
+      ? `<ul class="editor-problems">${errors.map((e) => {
+          const state = stateOfError(e);
+          return `<li>${h(e)}${state ? ` <a href="#state=${h(enc(state))}">${h(state)}</a>` : ''}</li>`;
+        }).join('')}</ul>`
+      : `<p class="editor-valid">${h(t('editor.valid'))}</p>`;
+    if (!warnings.length) return list;
+    return `${list}
+<h3>${h(t('editor.releaseOrder'))}</h3>
+<p>${h(t('editor.releaseOrderNote'))}</p>
+<ul class="editor-problems">${warnings.map((w) => `<li>${h(warningText(w, t))} <a href="#state=${h(enc(w.state))}">${h(w.state)}</a></li>`).join('')}</ul>`;
   }
 
   function diffHtml(before: string, after: string): string {
@@ -234,14 +313,15 @@ ${form('transition.set', { state: name }, fields('', {}), t('editor.newEvent'))}
   }
 
   /** The Download tab: a form for the history entry, then the files with their diffs, once asked for. */
-  function downloadTab(draft: Draft, source: SourceFile, copySources: SourceFile[], errors: string[], prepared: { author: string; reason: string } | null, t: (k: MessageKey) => string): string {
+  function downloadTab(draft: Draft, source: SourceFile, copySources: SourceFile[], errors: string[], warnings: ReleaseWarning[], prepared: { author: string; reason: string } | null, t: (k: MessageKey) => string): string {
     const blocking = errors.filter((e) => !HOST_WORK.test(e));
     const hostWork = errors.filter((e) => HOST_WORK.test(e));
     if (blocking.length) return `<p>${h(t('editor.blocked'))}</p>\n${problemsTab(blocking, t)}`;
     const changed = journeyText(draft) !== source.text || Object.keys(draft.copy).length > 0;
     if (!changed) return `<p>${h(t('editor.noChanges'))}</p>`;
     const ask = form('download', {}, `${input('author', prepared?.author ?? '', t('editor.author'), ' required')} ${input('reason', prepared?.reason ?? '', t('editor.reason'), ' required size="60"')}`, t('editor.prepare'));
-    const work = hostWork.length ? `<p>${h(t('editor.hostWork'))}</p>\n${problemsTab(hostWork, t)}` : '';
+    const work = (hostWork.length ? `<p>${h(t('editor.hostWork'))}</p>\n${problemsTab(hostWork, t)}` : '') +
+      (warnings.length ? `\n<p>${h(t('editor.releaseOrderNote'))}</p>\n<ul class="editor-problems">${warnings.map((w) => `<li>${h(warningText(w, t))}</li>`).join('')}</ul>` : '');
     if (!prepared) return `${work}\n${ask}`;
     const journey = forDownload(draft.journey, { ...prepared, date: today() });
     const files: { path: string; before: string; after: string }[] = [{ path: source.path, before: source.text, after: journeyText({ ...draft, journey }) }];
@@ -250,6 +330,7 @@ ${form('transition.set', { state: name }, fields('', {}), t('editor.newEvent'))}
       if (!entries.length) continue;
       const catalog = JSON.parse(file.text) as JsonObject;
       for (const [key, c] of entries) catalog[key] = c.entry;
+      // A new key goes at the end of its file; a changed one stays where it is.
       files.push({ path: file.path, before: file.text, after: journeyText({ ...draft, journey: catalog }) });
     }
     const links = files.map((f) => {
@@ -278,6 +359,13 @@ ${ask}
     const state = select.startsWith('state=') ? decodeURIComponent(select.slice(6)) : null;
     const shownState = state && def.machine.states[state] ? state : null;
     const tab = shownState ? 'state' : select === 'problems' || select === 'download' ? select : 'journey';
+    const components = new Components(authoring?.components ?? []);
+    const withViews = Object.keys(def.machine.states).filter((n) => def.machine.states[n]?.view);
+    const [warnings, usedElsewhere] = await Promise.all([
+      errors.length ? Promise.resolve([]) : releaseWarnings(draft, tab === 'state' ? [shownState!] : tab === 'journey' ? [] : withViews, authoring),
+      tab === 'state' ? usagesOf(draft, shownState!, acceptLanguage) : Promise.resolve(() => []),
+    ]);
+    const vc: ViewContext = { components, catalog: catalogOf(copySources ?? [], draft.copy), files: (copySources ?? []).map((f) => f.path), usedElsewhere, warnings };
     let chart: string;
     try {
       chart = flowChart(def, {
@@ -297,9 +385,9 @@ ${ask}
     const notice = opts.notice ? renderNotice(opts.notice.tone, opts.notice.text, ctx) : '';
     const tabs: [string, string, string][] = [
       ['journey', t('editor.journeyTab'), journeyTab(draft, def, t)],
-      ['state', t('editor.stateTab'), stateTab(draft, def, shownState, authoring, t)],
-      ['problems', `${t('editor.problems')} (${errors.length})`, problemsTab(errors, t)],
-      ['download', t('editor.download'), source ? downloadTab(draft, source, copySources ?? [], errors, opts.prepared ?? null, t) : ''],
+      ['state', t('editor.stateTab'), stateTab(draft, def, shownState, authoring, vc, t)],
+      ['problems', `${t('editor.problems')} (${errors.length})`, problemsTab(errors, t, tab === 'problems' ? warnings : [])],
+      ['download', t('editor.download'), source ? downloadTab(draft, source, copySources ?? [], errors, tab === 'download' ? warnings : [], opts.prepared ?? null, t) : ''],
     ];
     const tabList = tabs.map(([key, label]) => `<a href="#${key === 'state' && shownState ? `state=${h(enc(shownState))}` : key}" role="tab" aria-selected="${key === tab}">${h(label)}</a>`).join('');
     const preview = shownState ? await previewFrame(draft, shownState, acceptLanguage, locale) : '';
@@ -356,9 +444,14 @@ ${await workspace(draft, 'journey', acceptLanguage, locale)}
     } else if (op) {
       try {
         const authoring = await engine.authoring(base);
-        const result = apply(draft.journey, op, actionPropsOf(authoring));
-        draft = { ...draft, journey: result.journey };
-        if (result.notes.length) notice = { tone: 'info', text: result.notes.join('. ') };
+        const components = new Components(authoring?.components ?? []);
+        if (op.op === 'view.text') {
+          draft = await withText(draft, op, components);
+        } else {
+          const result = apply(draft.journey, op, actionPropsOf(authoring), components.shapeOf);
+          draft = { ...draft, journey: result.journey };
+          if (result.notes.length) notice = { tone: 'info', text: result.notes.join('. ') };
+        }
         // Follow a renamed or new state; leave a deleted one.
         if (op.op === 'state.rename' && op.to) select = `state=${enc(op.to.trim())}`;
         if (op.op === 'state.add' && op.name) select = `state=${enc(op.name.trim())}`;
@@ -370,6 +463,30 @@ ${await workspace(draft, 'journey', acceptLanguage, locale)}
     }
     const html = await workspace(draft, select, acceptLanguage, locale, { ...(notice ? { notice } : {}), prepared });
     return { status: 200, answer: { html, draft, select } };
+  }
+
+  /**
+   * `view.text`: points a text prop at a copy key, and gives the key the text typed for each language.
+   * A key the catalog has keeps its file and anything not typed here, such as channel variants; text
+   * left empty is removed, which the engine's validation reports for a language the journey needs.
+   */
+  async function withText(draft: Draft, op: Operation, components: Components): Promise<Draft> {
+    const key = op.key?.trim() ?? '';
+    const journey = apply(draft.journey, { op: 'view.prop', state: op.state, path: op.path, prop: op.prop, order: op.order, kind: 'text', value: key }, undefined, components.shapeOf).journey;
+    if (!key) return { ...draft, journey };
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(key)) throw new OperationRefused(`A copy key is letters, digits, dots, dashes and underscores, not "${key}"`);
+    const sources = (await engine.copySource(base)) ?? [];
+    const known = catalogOf(sources, draft.copy).get(key);
+    const texts = Object.entries(op).filter(([field]) => field.startsWith('text.')).map(([field, text]) => [field.slice(5), text?.trim() ?? ''] as const);
+    const entry: JsonObject = { ...(known?.entry ?? {}) };
+    for (const [locale, text] of texts) {
+      if (text) entry[locale] = text;
+      else delete entry[locale];
+    }
+    const unchanged = known && JSON.stringify(entry) === JSON.stringify(known.entry);
+    if (unchanged) return { ...draft, journey };
+    const file = known?.file ?? (sources.some((f) => f.path === op.file) ? op.file! : sources[0]?.path ?? 'copy/catalog.json');
+    return { ...draft, journey, copy: { ...draft.copy, [key]: { file, entry } } };
   }
 
   return { editPage, editPost };

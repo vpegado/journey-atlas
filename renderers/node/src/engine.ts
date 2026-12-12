@@ -90,6 +90,8 @@ export interface Preview {
   actions: Record<string, PreviewTransition>;
   always?: PreviewTransition[];
   next?: string;
+  /** Only when the app the preview was asked for cannot draw the step: what it lacks. */
+  fallback?: { reason: string; components: string[] };
 }
 
 /** The parts of the engine's health dashboard the inspector shows. */
@@ -110,7 +112,7 @@ export interface AuthoringOptions {
   services: string[];
   providers: string[];
   contextRefs: string[];
-  supported: { platforms: Record<string, { oldest: string; components: string[] }> } | null;
+  supported: { platforms: Record<string, { oldest: string; components: string[] }>; accepted?: Record<string, string> } | null;
 }
 
 /** A component schema, as the design system writes it. */
@@ -124,9 +126,12 @@ export interface ComponentSchema {
 
 /** A prop in a component schema: its type, such as text, enum, action or component, and its rules. */
 export interface PropSchema {
-  type: string;
+  type?: string;
   required?: boolean;
-  values?: string[];
+  enum?: string[];
+  /** For a prop that holds a component, such as a form's button: that component's name. */
+  component?: string;
+  description?: string;
   [key: string]: Json | undefined;
 }
 

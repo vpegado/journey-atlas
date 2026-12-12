@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/vpegado/journey-atlas/compare/v0.12.0...v0.13.0) (2026-12-12)
+
+
+### Features
+
+* **hosts:** add the iOS and Android sample apps ([#27](https://github.com/vpegado/journey-atlas/issues/27)) ([e792831](https://github.com/vpegado/journey-atlas/commit/e79283180b11241226361c40784611cfb1c7998a213ab99dcffb368cfc5f959f))
+
 ## [0.12.0](https://github.com/vpegado/journey-atlas/compare/v0.11.0...v0.12.0) (2026-12-11)
 
 

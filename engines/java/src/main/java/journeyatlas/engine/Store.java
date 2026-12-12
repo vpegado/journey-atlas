@@ -10,6 +10,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -24,7 +25,8 @@ import java.util.concurrent.BlockingQueue;
  * one per CPU.
  */
 final class Store implements AutoCloseable {
-    record Entry(String event, String from, String to, String channel, String at) {}
+    /** A history entry; client is the app and its version from Journey-Client, or null. */
+    record Entry(String event, String from, String to, String channel, String client, String at) {}
 
     private static final String[] SCHEMA = {
         """
@@ -39,12 +41,16 @@ final class Store implements AutoCloseable {
           timer_event text, timer_due bigint,
           created_at text NOT NULL, updated_at text NOT NULL)""",
         "ALTER TABLE instances ADD COLUMN IF NOT EXISTS timer_left bigint",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_since bigint",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_ms bigint NOT NULL DEFAULT 0",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallbacks integer NOT NULL DEFAULT 0",
         "CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL",
         """
         CREATE TABLE IF NOT EXISTS history (
           instance text NOT NULL, seq integer NOT NULL, event text NOT NULL,
           from_state text, to_state text NOT NULL, channel text NOT NULL, at text NOT NULL,
-          PRIMARY KEY (instance, seq))"""
+          PRIMARY KEY (instance, seq))""",
+        "ALTER TABLE history ADD COLUMN IF NOT EXISTS client text"
     };
 
     /** A connection with its compiled statements, by SQL text, so each is prepared once. Used by one thread at a time. */
@@ -191,14 +197,14 @@ final class Store implements AutoCloseable {
     // trip. An entry's seq is the etag its transition produced: every instance starts at etag 1 with
     // one entry, and every saved transition adds one entry and one to the etag. created_at and
     // updated_at are the time of the instance's first and latest entry; only the health dashboard
-    // reads them.
+    // reads them. A transition ends a fallback: the time since fallback_since is added to fallback_ms.
     void insert(Instance i, Entry e) throws SQLException {
         with(c -> {
             PreparedStatement ps = c.prepare("""
                     WITH i AS (
                       INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
-                    INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES (?, ?, ?, ?, ?, ?, ?)""");
+                    INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""");
             ps.setString(1, i.id());
             ps.setString(2, i.journey());
             ps.setInt(3, i.version());
@@ -220,7 +226,7 @@ final class Store implements AutoCloseable {
     Instance get(String id) throws SQLException {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
-                    SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left
+                    SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since
                     FROM instances WHERE id = ?""");
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
@@ -229,6 +235,8 @@ final class Store implements AutoCloseable {
                 Long timerDue = rs.wasNull() ? null : due;
                 long left = rs.getLong("timer_left");
                 Long timerLeft = rs.wasNull() ? null : left;
+                long since = rs.getLong("fallback_since");
+                Long fallbackSince = rs.wasNull() ? null : since;
                 return new Instance(
                         id,
                         rs.getString("journey"),
@@ -240,24 +248,48 @@ final class Store implements AutoCloseable {
                         rs.getString("outcome"),
                         rs.getString("timer_event"),
                         timerDue,
-                        timerLeft);
+                        timerLeft,
+                        fallbackSince);
             }
         });
     }
 
     /**
-     * Pauses or resumes the instance's timer for a fallback step: only the timer columns change, and
-     * only while the instance is still at etag, since a transition sets its own timer.
+     * Marks the step a fallback from now, and counts it, pausing the timer to pausedDue with left
+     * when they are not null. Only while the instance is still at etag and not already a fallback, so
+     * two answers at once count it once: true when this call marked it.
      */
-    void setTimer(String id, int etag, long due, Long left) throws SQLException {
+    boolean startFallback(String id, int etag, long now, Long pausedDue, Long left) throws SQLException {
+        return with(c -> {
+            PreparedStatement ps = c.prepare("""
+                    UPDATE instances SET fallback_since = ?, fallbacks = fallbacks + 1,
+                      timer_due = COALESCE(?::bigint, timer_due), timer_left = COALESCE(?::bigint, timer_left)
+                    WHERE id = ? AND etag = ? AND fallback_since IS NULL""");
+            ps.setLong(1, now);
+            setLong(ps, 2, pausedDue);
+            setLong(ps, 3, left);
+            ps.setString(4, id);
+            ps.setInt(5, etag);
+            return ps.executeUpdate() == 1;
+        });
+    }
+
+    /**
+     * Ends a fallback at now: its time is added to fallback_ms, and the timer resumes with due when it
+     * was paused. Only while the instance is still at etag and in the fallback that was read.
+     */
+    void endFallback(String id, int etag, Long since, long now, Long due) throws SQLException {
         with(c -> {
-            PreparedStatement ps = c.prepare("UPDATE instances SET timer_due = ?, timer_left = ? WHERE id = ? AND etag = ?");
-            ps.setLong(1, due);
-            setLong(ps, 2, left);
+            PreparedStatement ps = c.prepare("""
+                    UPDATE instances SET fallback_ms = fallback_ms + COALESCE(?::bigint - fallback_since, 0), fallback_since = NULL,
+                      timer_due = COALESCE(?::bigint, timer_due), timer_left = NULL
+                    WHERE id = ? AND etag = ? AND fallback_since IS NOT DISTINCT FROM ?::bigint""");
+            ps.setLong(1, now);
+            setLong(ps, 2, due);
             ps.setString(3, id);
             ps.setInt(4, etag);
-            ps.executeUpdate();
-            return null;
+            setLong(ps, 5, since);
+            return ps.executeUpdate();
         });
     }
 
@@ -267,10 +299,11 @@ final class Store implements AutoCloseable {
             PreparedStatement ps = c.prepare("""
                     WITH u AS (
                       UPDATE instances SET state = ?, context = ?, etag = ?, final = ?, outcome = ?,
-                        timer_event = ?, timer_due = ?, timer_left = NULL, updated_at = ?
+                        timer_event = ?, timer_due = ?, timer_left = NULL,
+                        fallback_ms = fallback_ms + COALESCE(?::bigint - fallback_since, 0), fallback_since = NULL, updated_at = ?
                       WHERE id = ? AND etag = ? RETURNING id)
-                    INSERT INTO history (instance, seq, event, from_state, to_state, channel, at)
-                    SELECT id, ?, ?, ?, ?, ?, ? FROM u""");
+                    INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client)
+                    SELECT id, ?, ?, ?, ?, ?, ?, ? FROM u""");
             ps.setString(1, i.state());
             ps.setString(2, Json.write(i.context()));
             ps.setInt(3, i.etag());
@@ -278,15 +311,17 @@ final class Store implements AutoCloseable {
             ps.setString(5, i.outcome());
             ps.setString(6, i.timerEvent());
             setLong(ps, 7, i.timerDue());
-            ps.setString(8, e.at());
-            ps.setString(9, i.id());
-            ps.setInt(10, expectedEtag);
-            ps.setInt(11, i.etag());
-            ps.setString(12, e.event());
-            ps.setString(13, e.from());
-            ps.setString(14, e.to());
-            ps.setString(15, e.channel());
-            ps.setString(16, e.at());
+            ps.setLong(8, Instant.parse(e.at()).toEpochMilli());
+            ps.setString(9, e.at());
+            ps.setString(10, i.id());
+            ps.setInt(11, expectedEtag);
+            ps.setInt(12, i.etag());
+            ps.setString(13, e.event());
+            ps.setString(14, e.from());
+            ps.setString(15, e.to());
+            ps.setString(16, e.channel());
+            ps.setString(17, e.at());
+            ps.setString(18, e.client());
             if (ps.executeUpdate() != 1) return false;
             announcer.announce(i.id(), i.etag());
             return true;
@@ -297,7 +332,7 @@ final class Store implements AutoCloseable {
         return with(c -> {
             List<Map<String, Object>> entries = new ArrayList<>();
             PreparedStatement ps = c.prepare(
-                    "SELECT seq, event, from_state, to_state, channel, at FROM history WHERE instance = ? ORDER BY seq");
+                    "SELECT seq, event, from_state, to_state, channel, client, at FROM history WHERE instance = ? ORDER BY seq");
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -307,7 +342,8 @@ final class Store implements AutoCloseable {
                     e.put("from", rs.getString(3));
                     e.put("to", rs.getString(4));
                     e.put("channel", rs.getString(5));
-                    e.put("at", rs.getString(6));
+                    e.put("client", rs.getString(6));
+                    e.put("at", rs.getString(7));
                     entries.add(e);
                 }
             }
@@ -320,12 +356,13 @@ final class Store implements AutoCloseable {
         return with(c -> {
             List<Health.Row> out = new ArrayList<>();
             try (ResultSet rs = c.prepare("""
-                    SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel
+                    SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel, i.fallbacks, i.fallback_ms
                     FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1""").executeQuery()) {
                 while (rs.next()) {
                     String channel = rs.getString("channel");
                     out.add(new Health.Row(rs.getString("journey"), rs.getBoolean("final"), rs.getString("outcome"),
-                            rs.getString("created_at"), rs.getString("updated_at"), channel == null ? "unknown" : channel));
+                            rs.getString("created_at"), rs.getString("updated_at"), channel == null ? "unknown" : channel,
+                            rs.getInt("fallbacks"), rs.getLong("fallback_ms")));
                 }
             }
             return out;
@@ -353,6 +390,7 @@ final class Store implements AutoCloseable {
         ps.setString(first + 4, e.to());
         ps.setString(first + 5, e.channel());
         ps.setString(first + 6, e.at());
+        ps.setString(first + 7, e.client());
     }
 
     private static void setLong(PreparedStatement ps, int index, Long value) throws SQLException {

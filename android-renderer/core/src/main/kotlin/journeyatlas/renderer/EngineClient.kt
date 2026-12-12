@@ -33,11 +33,16 @@ public data class EngineConfiguration(
     val languages: () -> List<String> = { listOf(Locale.getDefault().toLanguageTag()) },
     /**
      * Every component and major version the app can draw, such as `Button@1`, sent as
-     * `Journey-Components`. Engines ignore it today; it lets them pick versions an app knows later.
+     * `Journey-Components`, so the engine draws each step in versions the app has.
      */
     val components: List<String> = emptyList(),
     /** Headers added to every request, such as the host's own `Authorization`. */
     val headers: suspend () -> Map<String, String> = { emptyMap() },
+    /**
+     * The app and its version, such as `com.example.atlas/1.4.0`, sent as `Journey-Client`, so the
+     * engine records which apps fall behind. Not sent when null.
+     */
+    val client: String? = null,
 )
 
 /** Why a request to the engine did not give a step. */
@@ -86,6 +91,7 @@ public class EngineClient(
         val languages = configuration.languages()
         if (languages.isNotEmpty()) b.header("Accept-Language", acceptLanguage(languages))
         if (configuration.components.isNotEmpty()) b.header("Journey-Components", configuration.components.joinToString(", "))
+        configuration.client?.let { b.header("Journey-Client", it) }
         return b
     }
 

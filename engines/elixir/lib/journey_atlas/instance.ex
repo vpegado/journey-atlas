@@ -92,10 +92,34 @@ defmodule JourneyAtlas.Instance do
     end
   end
 
-  def handle_event({:call, from}, {:set_timer, etag, due, left}, _state, instance) do
-    if instance.etag == etag and Store.set_timer(instance.id, etag, due, left),
-      do: reply(%{instance | timer_due: due} |> Map.put(:timer_left, left), from, :ok),
-      else: reply(instance, from, :ok)
+  # A step answered as a fallback, or without one again: see JourneyAtlas.Engine.settle_fallback/4.
+  # Here, in the instance's process, so its copy stays current and two answers at once count once.
+  def handle_event({:call, from}, {:start_fallback, etag, now, pause}, _state, instance) do
+    if instance.etag == etag and Map.get(instance, :fallback_since) == nil and
+         Store.start_fallback(instance.id, etag, now, pause) do
+      instance = Map.put(instance, :fallback_since, now)
+
+      instance =
+        case pause do
+          {due, left} -> instance |> Map.put(:timer_due, due) |> Map.put(:timer_left, left)
+          nil -> instance
+        end
+
+      reply(instance, from, :started)
+    else
+      reply(instance, from, :ok)
+    end
+  end
+
+  def handle_event({:call, from}, {:end_fallback, etag, now, due}, _state, instance) do
+    since = Map.get(instance, :fallback_since)
+
+    if instance.etag == etag and Store.end_fallback(instance.id, etag, since, now, due) do
+      instance = instance |> Map.put(:fallback_since, nil) |> Map.put(:timer_left, nil)
+      reply(if(due, do: %{instance | timer_due: due}, else: instance), from, :ok)
+    else
+      reply(instance, from, :ok)
+    end
   end
 
   def handle_event(:timeout, :idle, _state, _instance), do: {:stop, :normal}

@@ -19,13 +19,17 @@ defmodule JourneyAtlas.Store do
       created_at text NOT NULL, updated_at text NOT NULL)
     """,
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS timer_left bigint",
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_since bigint",
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_ms bigint NOT NULL DEFAULT 0",
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallbacks integer NOT NULL DEFAULT 0",
     "CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL",
     """
     CREATE TABLE IF NOT EXISTS history (
       instance text NOT NULL, seq integer NOT NULL, event text NOT NULL,
       from_state text, to_state text NOT NULL, channel text NOT NULL, at text NOT NULL,
       PRIMARY KEY (instance, seq))
-    """
+    """,
+    "ALTER TABLE history ADD COLUMN IF NOT EXISTS client text"
   ]
 
   @doc """
@@ -86,17 +90,17 @@ defmodule JourneyAtlas.Store do
   # trip. An entry's seq is the etag its transition produced: every instance starts at etag 1 with
   # one entry, and every saved transition adds one entry and one to the etag. created_at and
   # updated_at are the time of the instance's first and latest entry; only the health dashboard
-  # reads them.
+  # reads them. A transition ends a fallback: the time since fallback_since is added to fallback_ms.
   def insert(i, e) do
     query(
       """
       WITH i AS (
         INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15))
-      INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES ($1, $6, $11, $12, $13, $14, $15)
+      INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at) VALUES ($1, $6, $11, $12, $13, $14, $16, $15)
       """,
       [i.id, i.journey, i.version, i.state, JSON.encode!(i.context), i.etag, i.final, i.outcome, i.timer_event,
-       i.timer_due, e.event, e.from, e.to, e.channel, e.at]
+       i.timer_due, e.event, e.from, e.to, e.channel, e.at, e.client]
     )
 
     :ok
@@ -106,14 +110,15 @@ defmodule JourneyAtlas.Store do
   def get(id) do
     rows =
       query(
-        "SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left FROM instances WHERE id = $1",
+        "SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since FROM instances WHERE id = $1",
         [id]
       )
 
     case rows do
-      [[journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left]] ->
+      [[journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since]] ->
         %{id: id, journey: journey, version: version, state: state, context: JSON.decode!(context), etag: etag,
-          final: final, outcome: outcome, timer_event: timer_event, timer_due: timer_due, timer_left: timer_left}
+          final: final, outcome: outcome, timer_event: timer_event, timer_due: timer_due, timer_left: timer_left,
+          fallback_since: fallback_since}
 
       [] ->
         nil
@@ -127,25 +132,54 @@ defmodule JourneyAtlas.Store do
         """
         WITH u AS (
           UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7,
-            timer_event = $8, timer_due = $9, timer_left = NULL, updated_at = $14
+            timer_event = $8, timer_due = $9, timer_left = NULL,
+            fallback_ms = fallback_ms + COALESCE($16::bigint - fallback_since, 0), fallback_since = NULL, updated_at = $14
           WHERE id = $1 AND etag = $2 RETURNING id)
-        INSERT INTO history (instance, seq, event, from_state, to_state, channel, at)
-        SELECT id, $5, $10, $11, $12, $13, $14 FROM u
+        INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at)
+        SELECT id, $5, $10, $11, $12, $13, $15, $14 FROM u
         """,
         [i.id, expected, i.state, JSON.encode!(i.context), i.etag, i.final, i.outcome, i.timer_event, i.timer_due,
-         e.event, e.from, e.to, e.channel, e.at]
+         e.event, e.from, e.to, e.channel, e.at, e.client, e.at_ms]
       )
 
     n == 1
   end
 
   @doc """
-  Pauses or resumes the instance's timer for a fallback step: only the timer columns change, and
-  only while the instance is still at `etag`, since a transition sets its own timer.
+  Marks the step a fallback from `now`, and counts it, pausing the timer when `pause` is
+  `{due, left}`. Only while the instance is still at `etag` and not already a fallback; returns
+  whether this call marked it.
   """
-  def set_timer(id, etag, due, left) do
+  def start_fallback(id, etag, now, pause) do
+    {due, left} = pause || {nil, nil}
+
     %{num_rows: n} =
-      execute("UPDATE instances SET timer_due = $3, timer_left = $4 WHERE id = $1 AND etag = $2", [id, etag, due, left])
+      execute(
+        """
+        UPDATE instances SET fallback_since = $3, fallbacks = fallbacks + 1,
+          timer_due = COALESCE($4::bigint, timer_due), timer_left = COALESCE($5::bigint, timer_left)
+        WHERE id = $1 AND etag = $2 AND fallback_since IS NULL
+        """,
+        [id, etag, now, due, left]
+      )
+
+    n == 1
+  end
+
+  @doc """
+  Ends a fallback at `now`: its time is added to fallback_ms, and the timer resumes with `due` when
+  it was paused. Only while the instance is still at `etag` and in the fallback that was read.
+  """
+  def end_fallback(id, etag, since, now, due) do
+    %{num_rows: n} =
+      execute(
+        """
+        UPDATE instances SET fallback_ms = fallback_ms + COALESCE($4::bigint - fallback_since, 0), fallback_since = NULL,
+          timer_due = COALESCE($5::bigint, timer_due), timer_left = NULL
+        WHERE id = $1 AND etag = $2 AND fallback_since IS NOT DISTINCT FROM $3::bigint
+        """,
+        [id, etag, since, now, due]
+      )
 
     n == 1
   end
@@ -166,23 +200,24 @@ defmodule JourneyAtlas.Store do
   end
 
   def history(id) do
-    rows = query("SELECT seq, event, from_state, to_state, channel, at FROM history WHERE instance = $1 ORDER BY seq", [id])
-    for [seq, event, from, to, channel, at] <- rows,
-        do: %{"seq" => seq, "event" => event, "from" => from, "to" => to, "channel" => channel, "at" => at}
+    rows = query("SELECT seq, event, from_state, to_state, channel, client, at FROM history WHERE instance = $1 ORDER BY seq", [id])
+
+    for [seq, event, from, to, channel, client, at] <- rows,
+        do: %{"seq" => seq, "event" => event, "from" => from, "to" => to, "channel" => channel, "client" => client, "at" => at}
   end
 
   @doc "Every instance with the channel that started it, for the health dashboard."
   def health_rows do
     rows =
       query(
-        "SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel " <>
+        "SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel, i.fallbacks, i.fallback_ms " <>
           "FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1",
         []
       )
 
-    for [journey, final, outcome, created_at, updated_at, channel] <- rows do
+    for [journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms] <- rows do
       %{journey: journey, final: final, outcome: outcome, created_at: created_at, updated_at: updated_at,
-        channel: channel || "unknown"}
+        channel: channel || "unknown", fallbacks: fallbacks, fallback_ms: fallback_ms}
     end
   end
 

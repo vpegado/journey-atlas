@@ -134,7 +134,7 @@ defmodule JourneyAtlas.Engine do
 
   ## Instances
 
-  def start(journey_id, context, channel) do
+  def start(journey_id, context, channel, client \\ nil) do
     journey = journey!(journey_id)
     context = check_context!(journey, context, "initial context")
 
@@ -163,7 +163,7 @@ defmodule JourneyAtlas.Engine do
         timer_for(journey, state_name, now)
       )
 
-    entry = %{event: "start", from: nil, to: instance.state, channel: channel, at: at}
+    entry = %{event: "start", from: nil, to: instance.state, channel: channel, client: client, at: at, at_ms: now}
     :ok = Store.insert(instance, entry)
     emit(journey, instance, entry)
     # A journey that has just started is active; one that is already finished needs no process.
@@ -223,7 +223,7 @@ defmodule JourneyAtlas.Engine do
              :ok <- check_guard(tr, event, candidate),
              {:ok, target, context} <- run_invoke(tr, candidate),
              {:ok, target, context} <- arrive(journey, decide(journey, target, context), context) do
-          commit(journey, instance, event, target, context, opts.channel)
+          commit(journey, instance, event, target, context, opts.channel, Map.get(opts, :client))
         end
     end
   end
@@ -378,7 +378,7 @@ defmodule JourneyAtlas.Engine do
       # A timer whose providers fail stays due, and is tried again at the next sweep.
       with {:ok, target, context} <-
              arrive(journey, decide(journey, timer.target, instance.context), instance.context),
-           {:ok, updated} <- commit(journey, instance, timer.event, target, context, "system") do
+           {:ok, updated} <- commit(journey, instance, timer.event, target, context, "system", nil) do
         {:ok, updated}
       else
         {:error, %Problem{} = p} ->
@@ -404,7 +404,7 @@ defmodule JourneyAtlas.Engine do
     end
   end
 
-  defp commit(journey, instance, event, target, context, channel) do
+  defp commit(journey, instance, event, target, context, channel, client) do
     now = now()
     at = iso(now)
     target_state = journey.states[target]
@@ -419,7 +419,7 @@ defmodule JourneyAtlas.Engine do
       })
       |> Map.merge(timer_for(journey, target, now))
 
-    entry = %{event: event, from: instance.state, to: target, channel: channel, at: at}
+    entry = %{event: event, from: instance.state, to: target, channel: channel, client: client, at: at, at_ms: now}
 
     if Store.update(updated, instance.etag, entry) do
       emit(journey, updated, entry)
@@ -431,10 +431,10 @@ defmodule JourneyAtlas.Engine do
 
   defp timer_for(journey, state_name, now) do
     if journey.states[state_name].final or journey.timers == [] do
-      %{timer_event: nil, timer_due: nil, timer_left: nil}
+      %{timer_event: nil, timer_due: nil, timer_left: nil, fallback_since: nil}
     else
       next = Enum.min_by(journey.timers, & &1.after)
-      %{timer_event: next.event, timer_due: now + next.after, timer_left: nil}
+      %{timer_event: next.event, timer_due: now + next.after, timer_left: nil, fallback_since: nil}
     end
   end
 
@@ -478,31 +478,53 @@ defmodule JourneyAtlas.Engine do
   end
 
   @doc """
-  Pauses the instance's timer when it was just answered with a fallback step, and resumes it when
-  it was answered without one, so updating the app does not abandon the journey. Only the timer
-  changes, through the instance's process so its copy stays current. A pause lasts at most
-  `:fallback_pause_max_ms`: the paused deadline is that much later than the running one, so the
-  sweeper fires it then. A timer with pausesOnFallback false is left running.
-  """
-  def settle_timer(%{final: true}, _fallback?), do: :ok
-  def settle_timer(%{timer_event: nil}, _fallback?), do: :ok
-  def settle_timer(%{timer_due: nil}, _fallback?), do: :ok
+  Settles an instance just answered with or without a fallback step, through its process so its
+  copy stays current. Only the fallback and timer columns change: not the version, context or
+  history.
 
-  def settle_timer(instance, fallback?) do
+  A step that becomes a fallback is marked from now, counted, and recorded as one analytics event,
+  and its timer pauses, so updating the app does not abandon the journey. A pause lasts at most
+  `:fallback_pause_max_ms`: the paused deadline is that much later than the running one, so the
+  sweeper fires it then. A timer with pausesOnFallback false is left running. A step answered
+  without a fallback again ends it: its time is added up for health, and the timer resumes with the
+  time it had left. Another fallback answer while it is one changes nothing.
+  """
+  def settle_fallback(%{final: true}, _fallback, _channel, _client), do: :ok
+
+  def settle_fallback(instance, fallback, channel, client) do
     now = System.system_time(:millisecond)
+    since = Map.get(instance, :fallback_since)
     left = Map.get(instance, :timer_left)
 
     cond do
-      fallback? and left == nil ->
-        timer = Enum.find(definition_for(instance).timers, &(&1.event == instance.timer_event))
+      fallback != nil and since == nil ->
+        journey = definition_for(instance)
+        timer = Enum.find(journey.timers, &(&1.event == instance.timer_event))
 
-        if timer && timer.pauses_on_fallback do
-          left = max(0, instance.timer_due - now)
-          Instance.call(instance.id, {:set_timer, instance.etag, now + runtime().fallback_pause_max_ms + left, left})
+        pause =
+          if timer && timer.pauses_on_fallback && instance.timer_due != nil && left == nil do
+            left = max(0, instance.timer_due - now)
+            {now + runtime().fallback_pause_max_ms + left, left}
+          end
+
+        if Instance.call(instance.id, {:start_fallback, instance.etag, now, pause}) == :started do
+          JourneyAtlas.Analytics.write(%{
+            "name" => "#{journey.id}.#{instance.state}.fallback",
+            "journey" => journey.id,
+            "journeyVersion" => journey.version,
+            "instance" => instance.id,
+            "event" => "fallback",
+            "state" => instance.state,
+            "components" => fallback["components"],
+            "channel" => channel,
+            "client" => client,
+            "at" => iso(now)
+          })
         end
 
-      not fallback? and left != nil ->
-        Instance.call(instance.id, {:set_timer, instance.etag, min(instance.timer_due, now + left), nil})
+      fallback == nil and (since != nil or left != nil) ->
+        due = if left != nil and instance.timer_due != nil, do: min(instance.timer_due, now + left)
+        Instance.call(instance.id, {:end_fallback, instance.etag, now, due})
 
       true ->
         :ok
@@ -662,6 +684,7 @@ defmodule JourneyAtlas.Engine do
       "to" => entry.to,
       "outcome" => if(target.final, do: target.outcome),
       "channel" => entry.channel,
+      "client" => entry.client,
       "at" => entry.at
     }
 

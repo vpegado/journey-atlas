@@ -100,8 +100,8 @@ Negotiation only covers major versions, so a minor version must not break any ap
 
 ## Knowing who is behind
 
-- **The app says who it is.** The renderers send `Journey-Client: <app>/<version>`, such as `atlas-sample-ios/1.4.0`, from the host's configuration. Engines record it with the channel on history entries and analytics events, as `client`.
-- **Fallbacks are recorded** as analytics events with `event: "fallback"`, the state, the client and the components that caused it, once per pause rather than on every read. Health leaves them out of a journey's effectiveness and efficiency, and reports them per journey as a count, so a journey whose new step strands old apps shows up.
+- **The app says who it is.** The renderers send `Journey-Client: <app>/<version>`, such as `com.example.atlas/1.4.0`: on iOS the app's bundle ID and version by default, on Android what the host passes, with `appClient(context)` giving the package name and version name. Engines record it with the channel on history entries and analytics events, as `client`.
+- **Fallbacks are recorded** as analytics events with `event: "fallback"`, the state, the client and the components that caused it, once per pause rather than on every read. Health leaves an instance that ended without success after a fallback out of the journey's effectiveness, and the time a step was a fallback out of its efficiency, and reports per journey how many instances were shown one and how many of those were left behind, so a journey whose new step strands old apps shows up.
 - **Retiring a version is a decision people make,** not a rule the system applies: see [Decisions](#decisions). The share of requests that still need a kept major, from `client` and the fallback events, informs it. Retiring deletes the major's schema file and its downgrade in a pull request, and apps that still need it get the fallback. The apps keep the old views registered until then, as the design system's rules already say.
 
 ## Checked in CI

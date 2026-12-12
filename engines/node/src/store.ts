@@ -20,33 +20,38 @@ CREATE TABLE IF NOT EXISTS instances (
   timer_event text, timer_due bigint,
   created_at text NOT NULL, updated_at text NOT NULL);
 ALTER TABLE instances ADD COLUMN IF NOT EXISTS timer_left bigint;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_since bigint;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_ms bigint NOT NULL DEFAULT 0;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallbacks integer NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL;
 CREATE TABLE IF NOT EXISTS history (
   instance text NOT NULL, seq integer NOT NULL, event text NOT NULL,
   from_state text, to_state text NOT NULL, channel text NOT NULL, at text NOT NULL,
   PRIMARY KEY (instance, seq));
+ALTER TABLE history ADD COLUMN IF NOT EXISTS client text;
 `;
 
 // The instance and its history entry are saved by one statement, so together and in one round
 // trip. An entry's seq is the etag its transition produced: every instance starts at etag 1 with
 // one entry, and every saved transition adds one entry and one to the etag. created_at and
 // updated_at are the time of the instance's first and latest entry; only the health dashboard
-// reads them.
+// reads them. A transition ends a fallback: the time since fallback_since is added to fallback_ms.
 const INSERT = `
 WITH i AS (
   INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15))
-INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VALUES ($1, $6, $11, $12, $13, $14, $15)`;
+INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at) VALUES ($1, $6, $11, $12, $13, $14, $16, $15)`;
 
 const UPDATE = `
 WITH u AS (
-  UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7, timer_event = $8, timer_due = $9, timer_left = NULL, updated_at = $14
+  UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7, timer_event = $8, timer_due = $9, timer_left = NULL,
+    fallback_ms = fallback_ms + COALESCE($16::bigint - fallback_since, 0), fallback_since = NULL, updated_at = $14
   WHERE id = $1 AND etag = $2 RETURNING id)
-INSERT INTO history (instance, seq, event, from_state, to_state, channel, at)
-SELECT id, $5, $10, $11, $12, $13, $14 FROM u`;
+INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at)
+SELECT id, $5, $10, $11, $12, $13, $15, $14 FROM u`;
 
 // Only the columns an instance needs, which makes each read cheaper to decode.
-const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left FROM instances WHERE id = $1';
+const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since FROM instances WHERE id = $1';
 
 interface InstanceRow {
   journey: string;
@@ -59,6 +64,7 @@ interface InstanceRow {
   timer_event: string | null;
   timer_due: number | null;
   timer_left: number | null;
+  fallback_since: number | null;
 }
 
 export interface StoredEntry extends HistoryEntry {
@@ -106,7 +112,7 @@ export class Store {
 
   async insert(i: Instance, h: HistoryEntry): Promise<void> {
     await this.query(this.pool, INSERT, [i.id, i.journey, i.version, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome,
-      i.timerEvent, i.timerDue, h.event, h.from, h.to, h.channel, h.at]);
+      i.timerEvent, i.timerDue, h.event, h.from, h.to, h.channel, h.at, h.client]);
   }
 
   async get(id: string): Promise<Instance | null> {
@@ -130,7 +136,7 @@ export class Store {
           name: statementName(UPDATE),
           text: UPDATE,
           values: [i.id, instance?.etag, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome, i.timerEvent, i.timerDue,
-            h.event, h.from, h.to, h.channel, h.at],
+            h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at)],
         });
         if (res.rowCount !== 1) throw new Error(`instance ${id} changed while locked`);
         saved = i.etag;
@@ -146,17 +152,35 @@ export class Store {
   }
 
   /**
-   * Pauses or resumes the instance's timer for a fallback step: only the timer columns change, and
-   * only while the instance is still at `etag`, since a transition sets its own timer.
+   * Marks the step a fallback from `now`, and counts it, pausing the timer when `pause` gives its
+   * new deadline and the time it had left. Only while the instance is still at `etag` and not
+   * already a fallback, so two answers at once count it once: true when this call marked it.
    */
-  async setTimer(id: string, etag: number, due: number, left: number | null): Promise<void> {
-    await this.query(this.pool, 'UPDATE instances SET timer_due = $3, timer_left = $4 WHERE id = $1 AND etag = $2', [id, etag, due, left]);
+  async startFallback(id: string, etag: number, now: number, pause: { due: number; left: number } | null): Promise<boolean> {
+    const rows = await this.query<{ id: string }>(this.pool,
+      `UPDATE instances SET fallback_since = $3, fallbacks = fallbacks + 1,
+         timer_due = COALESCE($4::bigint, timer_due), timer_left = COALESCE($5::bigint, timer_left)
+       WHERE id = $1 AND etag = $2 AND fallback_since IS NULL RETURNING id`,
+      [id, etag, now, pause?.due ?? null, pause?.left ?? null]);
+    return rows.length === 1;
+  }
+
+  /**
+   * Ends a fallback at `now`: its time is added to fallback_ms, and the timer resumes with `due`
+   * when it was paused. Only while the instance is still at `etag` and in the fallback that was read.
+   */
+  async endFallback(id: string, etag: number, since: number | null, now: number, due: number | null): Promise<void> {
+    await this.query(this.pool,
+      `UPDATE instances SET fallback_ms = fallback_ms + COALESCE($4::bigint - fallback_since, 0), fallback_since = NULL,
+         timer_due = COALESCE($5::bigint, timer_due), timer_left = NULL
+       WHERE id = $1 AND etag = $2 AND fallback_since IS NOT DISTINCT FROM $3::bigint`,
+      [id, etag, since, now, due]);
   }
 
   async history(id: string): Promise<StoredEntry[]> {
-    const rows = await this.query<{ seq: number; event: string; from_state: string | null; to_state: string; channel: string; at: string }>(
-      this.pool, 'SELECT seq, event, from_state, to_state, channel, at FROM history WHERE instance = $1 ORDER BY seq', [id]);
-    return rows.map((r) => ({ seq: r.seq, event: r.event, from: r.from_state, to: r.to_state, channel: r.channel, at: r.at }));
+    const rows = await this.query<{ seq: number; event: string; from_state: string | null; to_state: string; channel: string; client: string | null; at: string }>(
+      this.pool, 'SELECT seq, event, from_state, to_state, channel, client, at FROM history WHERE instance = $1 ORDER BY seq', [id]);
+    return rows.map((r) => ({ seq: r.seq, event: r.event, from: r.from_state, to: r.to_state, channel: r.channel, client: r.client, at: r.at }));
   }
 
   async dueTimers(now: number): Promise<string[]> {
@@ -167,8 +191,9 @@ export class Store {
 
   /** Every instance with the channel that started it, for the health dashboard. */
   async healthRows(): Promise<InstanceRowForHealth[]> {
-    const rows = await this.query<{ journey: string; final: boolean; outcome: string | null; created_at: string; updated_at: string; channel: string | null }>(
-      this.pool, `SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel
+    const rows = await this.query<{ journey: string; final: boolean; outcome: string | null; created_at: string; updated_at: string; channel: string | null;
+      fallbacks: number; fallback_ms: number }>(
+      this.pool, `SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel, i.fallbacks, i.fallback_ms
                   FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1`, []);
     return rows.map((r) => ({
       journey: r.journey,
@@ -177,6 +202,8 @@ export class Store {
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       channel: r.channel ?? 'unknown',
+      fallbacks: r.fallbacks,
+      fallbackMs: r.fallback_ms,
     }));
   }
 
@@ -222,5 +249,6 @@ function fromRow(id: string, r: InstanceRow): Instance {
     timerEvent: r.timer_event,
     timerDue: r.timer_due,
     timerLeft: r.timer_left,
+    fallbackSince: r.fallback_since,
   };
 }

@@ -87,7 +87,7 @@ defmodule JourneyAtlas.Router do
     respond(conn, fn ->
       Engine.journey!(id)
       {body, conn} = read_json(conn)
-      instance = Engine.start(id, body, channel(conn))
+      instance = Engine.start(id, body, channel(conn), client(conn))
 
       conn
       |> put_resp_header("location", "#{base()}/journeys/#{id}/instances/#{instance.id}")
@@ -146,7 +146,7 @@ defmodule JourneyAtlas.Router do
     respond(conn, fn ->
       {body, conn} = read_json(conn)
       if_match = conn |> get_req_header("if-match") |> List.first()
-      opts = %{if_match: if_match, channel: channel(conn)}
+      opts = %{if_match: if_match, channel: channel(conn), client: client(conn)}
 
       case Engine.fire(id, iid, event, body || %{}, opts) do
         {:ok, instance} -> send_instance(conn, 200, instance)
@@ -342,16 +342,24 @@ defmodule JourneyAtlas.Router do
     end
   end
 
-  # The representation, with the instance's timer paused while it is a fallback step.
-  defp represent(instance, locale, channel, components) do
+  # The representation, with the instance settled for a fallback step: see Engine.settle_fallback/4.
+  defp represent(instance, locale, channel, client, components) do
     representation = Engine.representation(instance, locale, channel, components)
-    Engine.settle_timer(instance, Map.has_key?(representation, "fallback"))
+    Engine.settle_fallback(instance, representation["fallback"], channel, client)
     representation
   end
 
   # The component versions the app says it has, from Journey-Components, or nil.
   defp components(conn) do
     conn |> get_req_header("journey-components") |> Enum.join(",") |> then(&if(&1 == "", do: nil, else: &1)) |> Schemas.parse_app_components()
+  end
+
+  # The app and its version, from Journey-Client, or nil.
+  defp client(conn) do
+    case conn |> get_req_header("journey-client") |> List.first() |> then(&(&1 && String.trim(&1))) do
+      c when c in [nil, ""] -> nil
+      c -> c
+    end
   end
 
   defp channel(conn) do
@@ -370,7 +378,7 @@ defmodule JourneyAtlas.Router do
     |> put_resp_header("etag", Engine.etag(instance))
     |> put_resp_header("content-language", locale)
     |> put_resp_header("vary", @vary)
-    |> send_json(status, represent(instance, locale, channel(conn), components(conn)))
+    |> send_json(status, represent(instance, locale, channel(conn), client(conn), components(conn)))
   end
 
   defp send_json(conn, status, body) do

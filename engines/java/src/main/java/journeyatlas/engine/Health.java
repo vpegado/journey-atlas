@@ -35,7 +35,14 @@ final class Health {
 
     record Edge(String from, String event, String to) {}
 
-    record Row(String journey, boolean fin, String outcome, String createdAt, String updatedAt, String channel) {}
+    /** One instance; fallbacks and fallbackMs say how often one of its steps was a fallback, and for how long in ms. */
+    record Row(String journey, boolean fin, String outcome, String createdAt, String updatedAt, String channel, int fallbacks,
+            long fallbackMs) {
+        /** Ended without success after a fallback: left behind by the app, not the journey. */
+        boolean stranded() {
+            return fallbacks > 0 && fin && !"success".equals(outcome);
+        }
+    }
 
     record Covered(String journey, int version, Edge edge) {}
 
@@ -163,10 +170,16 @@ final class Health {
 
     private static Map<String, Object> journeyReport(Journey journey, List<Row> rows, List<Covered> coverage, int minSample) {
         List<Row> own = rows.stream().filter(r -> r.journey().equals(journey.id())).toList();
-        List<Row> finished = own.stream().filter(Row::fin).toList();
+        // An instance that ended without success after the app could not draw one of its steps is
+        // left behind by the app, not the journey: it is reported apart, and not rated.
+        long shown = own.stream().filter(r -> r.fallbacks() > 0).count();
+        long stranded = own.stream().filter(Row::stranded).count();
+        List<Row> finished = own.stream().filter(r -> r.fin() && !r.stranded()).toList();
         List<Row> succeeded = finished.stream().filter(r -> "success".equals(r.outcome())).toList();
+        // Time spent on a fallback step, waiting for the app to update, is not the journey's.
         List<Double> minutes = succeeded.stream()
-                .map(r -> (Instant.parse(r.updatedAt()).toEpochMilli() - Instant.parse(r.createdAt()).toEpochMilli()) / 60_000.0)
+                .map(r -> (Instant.parse(r.updatedAt()).toEpochMilli() - Instant.parse(r.createdAt()).toEpochMilli() - r.fallbackMs())
+                        / 60_000.0)
                 .toList();
 
         List<Edge> all = transitions(journey);
@@ -222,6 +235,7 @@ final class Health {
                 return n;
             });
             c.put("started", (int) c.get("started") + 1);
+            if (r.stranded()) continue;
             if (r.fin()) c.put("finished", (int) c.get("finished") + 1);
             if (r.fin() && "success".equals(r.outcome())) c.put("succeeded", (int) c.get("succeeded") + 1);
         }
@@ -245,6 +259,10 @@ final class Health {
                 .sorted(Comparator.comparing((Map<String, Object> c) -> -(int) c.get("started"))
                         .thenComparing(c -> (String) c.get("channel")))
                 .toList());
+        Map<String, Object> fallbacks = new LinkedHashMap<>();
+        fallbacks.put("instances", (int) shown);
+        fallbacks.put("stranded", (int) stranded);
+        out.put("fallbacks", fallbacks);
         return out;
     }
 
@@ -305,6 +323,12 @@ final class Health {
                     Map<String, Object> c = (Map<String, Object>) co;
                     return esc(c.get("channel")) + " " + c.get("started") + " started, " + c.get("finished") + " finished, " + c.get("succeeded") + " succeeded";
                 }).collect(Collectors.joining("; "))).append("</td></tr>");
+            }
+            Map<String, Object> fallbacks = (Map<String, Object>) j.get("fallbacks");
+            if ((int) fallbacks.get("instances") > 0) {
+                rows.append("<tr><td></td><td colspan=\"6\">Fallbacks: ").append(fallbacks.get("instances"))
+                        .append(" shown a step the app could not draw, ").append(fallbacks.get("stranded"))
+                        .append(" of them ended without success and are not rated</td></tr>");
             }
             rows.append("\n</tbody>\n");
         }

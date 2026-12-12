@@ -82,7 +82,15 @@ import Testing
     #expect(r.headers["Accept-Language"] == "sv-SE, en;q=0.9")
     #expect(r.headers["Journey-Channel"] == "ios")
     #expect(r.headers["Journey-Components"] == "Button@1, Form@3")
+    #expect(r.headers["Journey-Client"] == "com.example.atlas/1.4.0")
     #expect(r.headers["Authorization"] == "Bearer t")
+  }
+
+  @Test func noClientWithoutOne() async throws {
+    let engine = FakeEngine { _ in try Fixtures.response("J-014/add-client/empty.en") }
+    let configuration = EngineConfiguration(engine: URL(string: "https://atlas.example.com")!, client: nil)
+    _ = try await EngineClient(configuration: configuration, transport: engine).step("/journeys/J-014/instances/fixture")
+    #expect(engine.requests.first?.headers["Journey-Client"] == nil)
   }
 
   @Test func acceptLanguageWeights() {

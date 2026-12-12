@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,7 @@ import journeyatlas.designsystem.atlasRegistry
 import journeyatlas.renderer.ui.Journey
 import journeyatlas.renderer.ui.JourneyOptions
 import journeyatlas.renderer.ui.JourneyRenderer
+import journeyatlas.renderer.ui.appClient
 
 private enum class Screen { Home, Gallery }
 
@@ -46,7 +48,8 @@ private enum class Screen { Home, Gallery }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SampleApp(engine: String, gallery: () -> List<GalleryEntry>) {
-    val renderer = remember(engine) { JourneyRenderer(engine, atlasRegistry()) }
+    val context = LocalContext.current
+    val renderer = remember(engine) { JourneyRenderer(engine, atlasRegistry(), client = appClient(context)) }
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
     // The invoice under way, kept when its sheet is closed half-way so it can be continued.
     var invoice by rememberSaveable { mutableStateOf<String?>(null) }

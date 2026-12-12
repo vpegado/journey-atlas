@@ -9,8 +9,11 @@ public struct EngineConfiguration: Sendable {
   /// The user's languages, most preferred first, sent as `Accept-Language`.
   public var languages: @Sendable () -> [String]
   /// Every component and major version the app can draw, such as `Button@1`, sent as
-  /// `Journey-Components`. Engines ignore it today; it lets them pick versions an app knows later.
+  /// `Journey-Components`, so the engine draws each step in versions the app has.
   public var components: [String]
+  /// The app and its version, such as `com.example.atlas/1.4.0`, sent as `Journey-Client`, so the
+  /// engine records which apps fall behind. By default the app's bundle ID and version.
+  public var client: String?
   /// Headers added to every request, such as the host's own `Authorization`.
   public var headers: @Sendable () async -> [String: String]
 
@@ -19,13 +22,23 @@ public struct EngineConfiguration: Sendable {
     channel: String = "ios",
     languages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
     components: [String] = [],
+    client: String? = EngineConfiguration.appClient,
     headers: @escaping @Sendable () async -> [String: String] = { [:] }
   ) {
     self.engine = engine
     self.channel = channel
     self.languages = languages
     self.components = components
+    self.client = client
     self.headers = headers
+  }
+
+  /// The app's bundle ID and version, such as `com.example.atlas/1.4.0`, or nil outside an app.
+  public static var appClient: String? {
+    guard let id = Bundle.main.bundleIdentifier,
+      let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    else { return nil }
+    return "\(id)/\(version)"
   }
 }
 
@@ -78,6 +91,7 @@ public struct EngineClient: Sendable {
     let languages = configuration.languages()
     if !languages.isEmpty { headers["Accept-Language"] = Self.acceptLanguage(languages) }
     if !configuration.components.isEmpty { headers["Journey-Components"] = configuration.components.joined(separator: ", ") }
+    if let client = configuration.client { headers["Journey-Client"] = client }
     if body != nil { headers["Content-Type"] = "application/json" }
     return HTTPRequest(method: method, url: url, headers: headers, body: body)
   }

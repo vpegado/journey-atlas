@@ -108,6 +108,6 @@ func client(_ engine: FakeEngine, languages: [String] = ["sv-SE", "en"]) -> Engi
   EngineClient(
     configuration: EngineConfiguration(
       engine: URL(string: "https://atlas.example.com")!, languages: { languages }, components: ["Button@1", "Form@3"],
-      headers: { ["Authorization": "Bearer t"] }),
+      client: "com.example.atlas/1.4.0", headers: { ["Authorization": "Bearer t"] }),
     transport: engine)
 }

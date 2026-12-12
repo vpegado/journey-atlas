@@ -4,7 +4,7 @@ import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
 import type { AppComponents, Schemas } from './schemas.ts';
 import type { Save, StoredEntry, Store } from './store.ts';
-import type { AnalyticsEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, Service, Transition, ViewNode } from './types.ts';
+import type { AnalyticsEvent, FallbackEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, Service, Transition, ViewNode } from './types.ts';
 import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
 
 
@@ -232,13 +232,14 @@ export class Engine {
     }
   }
 
-  private timerFor(journey: Journey, stateName: string, now: number): Pick<Instance, 'timerEvent' | 'timerDue' | 'timerLeft'> {
-    if (journey.states[stateName]!.final || journey.timers.length === 0) return { timerEvent: null, timerDue: null, timerLeft: null };
+  // The timer of a state just entered, which also ends any fallback.
+  private timerFor(journey: Journey, stateName: string, now: number): Pick<Instance, 'timerEvent' | 'timerDue' | 'timerLeft' | 'fallbackSince'> {
+    if (journey.states[stateName]!.final || journey.timers.length === 0) return { timerEvent: null, timerDue: null, timerLeft: null, fallbackSince: null };
     const next = journey.timers.reduce((a, b) => (b.after < a.after ? b : a));
-    return { timerEvent: next.event, timerDue: now + next.after, timerLeft: null };
+    return { timerEvent: next.event, timerDue: now + next.after, timerLeft: null, fallbackSince: null };
   }
 
-  async start(journeyId: string, initialContext: Json | undefined, channel: string): Promise<Instance> {
+  async start(journeyId: string, initialContext: Json | undefined, channel: string, client: string | null = null): Promise<Instance> {
     const journey = this.journey(journeyId);
     const context = checkContext(journey, initialContext, 'initial context');
     const arrived = await this.arrive(journey, journey.initial, context);
@@ -256,7 +257,7 @@ export class Engine {
       outcome: initial.outcome,
       ...this.timerFor(journey, arrived.state, now),
     };
-    const entry: HistoryEntry = { event: 'start', from: null, to: instance.state, channel, at };
+    const entry: HistoryEntry = { event: 'start', from: null, to: instance.state, channel, client, at };
     await this.store.insert(instance, entry);
     this.emit(journey, instance, entry);
     return instance;
@@ -287,7 +288,7 @@ export class Engine {
     return this.store.history(id);
   }
 
-  async fire(journeyId: string, id: string, event: string, body: Json, opts: { ifMatch?: string; channel: string }): Promise<Instance> {
+  async fire(journeyId: string, id: string, event: string, body: Json, opts: { ifMatch?: string; channel: string; client?: string | null }): Promise<Instance> {
     this.journey(journeyId);
     // The lock here queues this process's events on the instance; the row lock in the store
     // queues them against other processes', and holds while a side effect runs, so it runs once.
@@ -297,7 +298,7 @@ export class Engine {
     return saved.instance;
   }
 
-  private async attempt(instance: Instance, event: string, body: Json, opts: { ifMatch?: string; channel: string }, save: Save): Promise<Saved> {
+  private async attempt(instance: Instance, event: string, body: Json, opts: { ifMatch?: string; channel: string; client?: string | null }, save: Save): Promise<Saved> {
     const journey = await this.load(instance);
     if (instance.final) throw new Problem(409, 'journey-finished', 'Journey finished', `The instance ended in "${instance.state}"`);
     if (opts.ifMatch && !etagMatches(opts.ifMatch, instance.etag)) throw new PreconditionFailed(instance);
@@ -343,7 +344,7 @@ export class Engine {
     }
     const [next] = transition(journey.machine, snapshot, { type: firedEvent });
     const arrived = await this.arrive(journey, this.decide(journey, next.value as string, context), context);
-    return this.commit(journey, instance, event, arrived.state, arrived.context, opts.channel, save);
+    return this.commit(journey, instance, event, arrived.state, arrived.context, opts.channel, opts.client ?? null, save);
   }
 
   // Runs a side effect or a provider, which fails if it has not answered within invokeTimeoutMs.
@@ -394,6 +395,7 @@ export class Engine {
     target: string,
     context: JsonObject,
     channel: string,
+    client: string | null,
     save: Save,
   ): Promise<Saved> {
     const now = this.clock();
@@ -408,7 +410,7 @@ export class Engine {
       outcome: targetState.outcome,
       ...this.timerFor(journey, target, now),
     };
-    const entry: HistoryEntry = { event, from: instance.state, to: target, channel, at };
+    const entry: HistoryEntry = { event, from: instance.state, to: target, channel, client, at };
     await save(updated, entry);
     return { journey, instance: updated, entry };
   }
@@ -428,7 +430,7 @@ export class Engine {
           const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
           const [next] = transition(journey.machine, snapshot, { type: timer.event });
           const arrived = await this.arrive(journey, this.decide(journey, next.value as string, instance.context), instance.context);
-          return this.commit(journey, instance, timer.event, arrived.state, arrived.context, 'system', save);
+          return this.commit(journey, instance, timer.event, arrived.state, arrived.context, 'system', null, save);
         })).catch((e: unknown) => {
           this.reportError(e, `the timer of instance ${id} did not fire`);
           return null;
@@ -449,6 +451,7 @@ export class Engine {
       to: entry.to,
       outcome: to.final ? to.outcome : null,
       channel: entry.channel,
+      client: entry.client,
       at: entry.at,
     });
   }
@@ -528,22 +531,42 @@ export class Engine {
   }
 
   /**
-   * Pauses the instance's timer when it was just answered with a fallback step, and resumes it when
-   * it was answered without one, so updating the app does not abandon the journey. Only the timer
-   * changes: not the version, context or history. A pause lasts at most fallbackPauseMaxMs: the
-   * paused deadline is that much later than the running one, so the sweeper fires it then. A timer
-   * with pausesOnFallback false is left running.
+   * Settles an instance just answered with or without a fallback step. Only the fallback and timer
+   * columns change: not the version, context or history.
+   *
+   * A step that becomes a fallback is marked from now, counted, and recorded as one analytics event,
+   * and its timer pauses, so updating the app does not abandon the journey. A pause lasts at most
+   * fallbackPauseMaxMs: the paused deadline is that much later than the running one, so the sweeper
+   * fires it then. A timer with pausesOnFallback false is left running. A step answered without a
+   * fallback again ends it: its time is added up for health, and the timer resumes with the time it
+   * had left. Another fallback answer while it is one changes nothing.
    */
-  async settleTimer(instance: Instance, fallback: boolean): Promise<void> {
-    if (instance.final || instance.timerEvent === null || instance.timerDue === null) return;
+  async settleFallback(instance: Instance, fallback: Fallback | undefined, who: { channel: string; client: string | null }): Promise<void> {
+    if (instance.final) return;
     const now = this.clock();
-    if (fallback && instance.timerLeft === null) {
-      const timer = this.definitionFor(instance).timers.find((t) => t.event === instance.timerEvent);
-      if (!timer?.pausesOnFallback) return;
-      const left = Math.max(0, instance.timerDue - now);
-      await this.store.setTimer(instance.id, instance.etag, now + this.fallbackPauseMaxMs + left, left);
-    } else if (!fallback && instance.timerLeft !== null) {
-      await this.store.setTimer(instance.id, instance.etag, Math.min(instance.timerDue, now + instance.timerLeft), null);
+    if (fallback && instance.fallbackSince === null) {
+      const journey = this.definitionFor(instance);
+      const timer = journey.timers.find((t) => t.event === instance.timerEvent);
+      const pause = timer?.pausesOnFallback && instance.timerDue !== null && instance.timerLeft === null
+        ? { due: now + this.fallbackPauseMaxMs + Math.max(0, instance.timerDue - now), left: Math.max(0, instance.timerDue - now) }
+        : null;
+      if (!(await this.store.startFallback(instance.id, instance.etag, now, pause))) return;
+      const event: FallbackEvent = {
+        name: `${journey.id}.${instance.state}.fallback`,
+        journey: journey.id,
+        journeyVersion: journey.version,
+        instance: instance.id,
+        event: 'fallback',
+        state: instance.state,
+        components: fallback.components,
+        channel: who.channel,
+        client: who.client,
+        at: new Date(now).toISOString(),
+      };
+      this.analytics(event);
+    } else if (!fallback && (instance.fallbackSince !== null || instance.timerLeft !== null)) {
+      const due = instance.timerLeft !== null && instance.timerDue !== null ? Math.min(instance.timerDue, now + instance.timerLeft) : null;
+      await this.store.endFallback(instance.id, instance.etag, instance.fallbackSince, now, due);
     }
   }
 

@@ -649,25 +649,58 @@ test('the change stream negotiates and checks the instance', async () => {
   expectProblem(await call('POST', `/journeys/J-014/instances/${rep.instance}/changes`, { body: {} }), 405, 'method-not-allowed');
 });
 
-test('one analytics event per transition', { skip: !process.env.ANALYTICS_FILE && 'ANALYTICS_FILE not set' }, async () => {
+const analyticsOf = async (instance) => {
   const { readFileSync } = await import('node:fs');
-  const d = await toConfirm(CLIENT, { 'Journey-Channel': 'ios' });
-  await fire(d.body, 'send', {}, { 'Journey-Channel': 'ios' });
-  const events = readFileSync(process.env.ANALYTICS_FILE, 'utf8')
+  return readFileSync(process.env.ANALYTICS_FILE, 'utf8')
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line))
-    .filter((e) => e.instance === d.body.instance);
+    .filter((e) => e.instance === instance);
+};
+
+test('one analytics event per transition', { skip: !process.env.ANALYTICS_FILE && 'ANALYTICS_FILE not set' }, async () => {
+  const app = { 'Journey-Channel': 'ios', 'Journey-Client': 'atlas-sample-ios/1.4.0' };
+  const d = await toConfirm(CLIENT, app);
+  await fire(d.body, 'send', {}, app);
+  const events = await analyticsOf(d.body.instance);
   assert.deepEqual(
-    events.map(({ name, journey, journeyVersion, event, from, to, outcome, channel }) => ({ name, journey, journeyVersion, event, from, to, outcome, channel })),
+    events.map(({ name, journey, journeyVersion, event, from, to, outcome, channel, client }) => ({ name, journey, journeyVersion, event, from, to, outcome, channel, client })),
     [
-      { name: 'J-014.add-client.start', journey: 'J-014', journeyVersion: 10, event: 'start', from: null, to: 'add-client', outcome: null, channel: 'ios' },
-      { name: 'J-014.add-client.save', journey: 'J-014', journeyVersion: 10, event: 'save', from: 'add-client', to: 'create-invoice', outcome: null, channel: 'ios' },
-      { name: 'J-014.create-invoice.next', journey: 'J-014', journeyVersion: 10, event: 'next', from: 'create-invoice', to: 'confirm-details', outcome: null, channel: 'ios' },
-      { name: 'J-014.confirm-details.send', journey: 'J-014', journeyVersion: 10, event: 'send', from: 'confirm-details', to: 'invoice-sent', outcome: 'success', channel: 'ios' },
+      { name: 'J-014.add-client.start', journey: 'J-014', journeyVersion: 10, event: 'start', from: null, to: 'add-client', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
+      { name: 'J-014.add-client.save', journey: 'J-014', journeyVersion: 10, event: 'save', from: 'add-client', to: 'create-invoice', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
+      { name: 'J-014.create-invoice.next', journey: 'J-014', journeyVersion: 10, event: 'next', from: 'create-invoice', to: 'confirm-details', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
+      { name: 'J-014.confirm-details.send', journey: 'J-014', journeyVersion: 10, event: 'send', from: 'confirm-details', to: 'invoice-sent', outcome: 'success', channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
     ],
   );
   for (const e of events) assert.ok(!Number.isNaN(Date.parse(e.at)), e.at);
+});
+
+test('Journey-Client is recorded as client on history entries, and is null without it', async () => {
+  const s = await start('J-014', undefined, { 'Journey-Client': 'atlas-sample-android/2.0.1' });
+  await fire(s.body, 'save', CLIENT);
+  const history = await call('GET', s.body.links.history.href);
+  assert.deepEqual(history.body.entries.map((e) => [e.event, e.client]), [['start', 'atlas-sample-android/2.0.1'], ['save', null]]);
+});
+
+test('a step that becomes a fallback is one analytics event, until it is drawn again', { skip: !process.env.ANALYTICS_FILE && 'ANALYTICS_FILE not set' }, async () => {
+  const app = { 'Journey-Components': 'Notice@1', 'Journey-Channel': 'ios', 'Journey-Client': 'atlas-sample-ios/1.3.0' };
+  const { body: rep } = await start('J-900', { count: 1, who: 'me' });
+  // Read twice as a fallback, then drawn in the browser, then a fallback again: two events.
+  await call('GET', rep.links.self.href, { headers: app });
+  await call('GET', rep.links.self.href, { headers: app });
+  await call('GET', rep.links.self.href);
+  await call('GET', rep.links.self.href, { headers: app });
+  const fallbacks = (await analyticsOf(rep.instance)).filter((e) => e.event === 'fallback');
+  assert.equal(fallbacks.length, 2);
+  const [first] = fallbacks;
+  assert.match(first.components[0], /^Button@\d+$/);
+  assert.deepEqual(first, {
+    name: 'J-900.waiting.fallback', journey: 'J-900', journeyVersion: first.journeyVersion, instance: rep.instance,
+    event: 'fallback', state: 'waiting', components: first.components, channel: 'ios', client: 'atlas-sample-ios/1.3.0', at: first.at,
+  });
+  assert.ok(!Number.isNaN(Date.parse(first.at)), first.at);
+  // It is not a transition: the history is still the start.
+  assert.equal((await call('GET', rep.links.history.href)).body.entries.length, 1);
 });
 
 // The health dashboard, on J-901, which only this test uses. Coverage comes from
@@ -682,6 +715,15 @@ test('the health dashboard rates journeys from their instances and the test cove
   await run('web');
   await run('ios', 'finish');
   await run('ios', 'quit');
+  // On an app that cannot draw step a: four finish after a 1.2 s fallback, and one quits.
+  const OLD = { 'Journey-Channel': 'ios', 'Journey-Components': 'Notice@1' };
+  const behind = async (event) => {
+    const s = await start('J-901', undefined, OLD);
+    assert.ok((await call('GET', s.body.links.self.href, { headers: OLD })).body.fallback);
+    await new Promise((r) => setTimeout(r, 1200));
+    expectState(await fire(s.body, event, {}, OLD), 200, event === 'finish' ? 'done' : 'quit');
+  };
+  await Promise.all([behind('finish'), behind('finish'), behind('finish'), behind('finish'), behind('quit')]);
 
   const res = await call('GET', '/health?min=1', { headers: { Accept: 'application/json' } });
   assert.equal(res.status, 200);
@@ -701,13 +743,14 @@ test('the health dashboard rates journeys from their instances and the test cove
   const [effectiveness, efficiency, satisfaction, coverage, inclusion] = j.dimensions;
   assert.deepEqual(effectiveness, {
     dimension: 'effectiveness', metric: 'success_rate', better: 'higher', green: 0.8, amber: 0.5,
-    value: 0.75, status: 'amber', counts: { started: 5, finished: 4, succeeded: 3 },
+    value: 0.875, status: 'green', counts: { started: 10, finished: 8, succeeded: 7 },
   });
   assert.equal(efficiency.metric, 'median_minutes_to_final');
   assert.equal(efficiency.better, 'lower');
-  assert.ok(efficiency.value >= 0 && efficiency.value < 1, `minutes: ${efficiency.value}`);
+  // Four of seven took 1.2 s on a fallback step, which is left out: counted, the median would be 0.02.
+  assert.ok(efficiency.value >= 0 && efficiency.value < 0.01, `minutes: ${efficiency.value}`);
   assert.equal(efficiency.status, 'green');
-  assert.deepEqual(efficiency.counts, { succeeded: 3 });
+  assert.deepEqual(efficiency.counts, { succeeded: 7 });
   assert.deepEqual(satisfaction, {
     dimension: 'satisfaction', metric: 'task_csat', better: 'higher', green: 4.2, amber: 3.8, value: null, status: 'no data', counts: {},
   });
@@ -720,10 +763,12 @@ test('the health dashboard rates journeys from their instances and the test cove
     { from: 'a', event: 'quit', to: 'quit' },
     { from: 'b', event: 'back', to: 'a' },
   ]);
+  // The one that quit after a fallback is left behind by the app: counted apart, not rated.
   assert.deepEqual(j.channels, [
+    { channel: 'ios', started: 7, finished: 6, succeeded: 5 },
     { channel: 'web', started: 3, finished: 2, succeeded: 2 },
-    { channel: 'ios', started: 2, finished: 2, succeeded: 1 },
   ]);
+  assert.deepEqual(j.fallbacks, { instances: 5, stranded: 1 });
 
   // Below the sample size, effectiveness and efficiency are not rated.
   const few = await call('GET', '/health', { headers: { Accept: 'application/json' } });

@@ -138,6 +138,9 @@ export interface InstanceRow {
   createdAt: string;
   updatedAt: string;
   channel: string;
+  /** How many times one of its steps became a fallback, and for how long in all, in ms. */
+  fallbacks: number;
+  fallbackMs: number;
 }
 
 export interface Options {
@@ -169,9 +172,15 @@ export function healthReport(journeys: Journey[], rows: InstanceRow[], coverage:
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((journey) => {
       const own = inPeriod.filter((r) => r.journey === journey.id);
-      const finished = own.filter((r) => r.final);
+      // An instance that ended without success after the app could not draw one of its steps is
+      // left behind by the app, not the journey: it is reported apart, and not rated.
+      const shown = own.filter((r) => r.fallbacks > 0);
+      const stranded = shown.filter((r) => r.final && r.outcome !== 'success');
+      const rated = own.filter((r) => !stranded.includes(r));
+      const finished = rated.filter((r) => r.final);
       const succeeded = finished.filter((r) => r.outcome === 'success');
-      const minutes = succeeded.map((r) => (Date.parse(r.updatedAt) - Date.parse(r.createdAt)) / 60_000);
+      // Time spent on a fallback step, waiting for the app to update, is not the journey's.
+      const minutes = succeeded.map((r) => (Date.parse(r.updatedAt) - Date.parse(r.createdAt) - r.fallbackMs) / 60_000);
 
       const all = transitions(journey);
       const seen = new Set(coverage.filter((c) => c.journey === journey.id && c.version === journey.version).map((c) => c.key));
@@ -204,6 +213,10 @@ export function healthReport(journeys: Journey[], rows: InstanceRow[], coverage:
       for (const r of own) {
         const c = channels.get(r.channel) ?? { channel: r.channel, started: 0, finished: 0, succeeded: 0 };
         c.started++;
+        if (stranded.includes(r)) {
+          channels.set(r.channel, c);
+          continue;
+        }
         if (r.final) c.finished++;
         if (r.final && r.outcome === 'success') c.succeeded++;
         channels.set(r.channel, c);
@@ -218,6 +231,7 @@ export function healthReport(journeys: Journey[], rows: InstanceRow[], coverage:
         rated: ratings.length,
         dimensions,
         untested: covered ? all.filter((e) => !seen.has(edgeKey(e))) : [],
+        fallbacks: { instances: shown.length, stranded: stranded.length },
         channels: [...channels.values()].sort((a, b) => b.started - a.started || (a.channel < b.channel ? -1 : a.channel > b.channel ? 1 : 0)),
       };
     });
@@ -256,7 +270,10 @@ export function healthHtml(r: HealthReport): string {
       const channels = j.channels.length
         ? `<tr><td></td><td colspan="6">By channel: ${j.channels.map((c) => `${esc(c.channel)} ${c.started} started, ${c.finished} finished, ${c.succeeded} succeeded`).join('; ')}</td></tr>`
         : '';
-      return `<tbody>\n${head}\n${dims}\n${untested}${channels}\n</tbody>`;
+      const fallbacks = j.fallbacks.instances
+        ? `<tr><td></td><td colspan="6">Fallbacks: ${j.fallbacks.instances} shown a step the app could not draw, ${j.fallbacks.stranded} of them ended without success and are not rated</td></tr>`
+        : '';
+      return `<tbody>\n${head}\n${dims}\n${untested}${channels}${fallbacks}\n</tbody>`;
     })
     .join('\n');
   return `<!doctype html>

@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -19,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -28,30 +33,31 @@ import journeyatlas.designsystem.AtlasTheme
 import journeyatlas.designsystem.GalleryEntry
 import journeyatlas.designsystem.atlasRegistry
 import journeyatlas.renderer.ui.Journey
+import journeyatlas.renderer.ui.JourneyOptions
 import journeyatlas.renderer.ui.JourneyRenderer
 
-private enum class Screen { Home, Invoice, Gallery }
+private enum class Screen { Home, Gallery }
 
 /**
  * The sample app: send an invoice with J-014 against the engine at [engine], or look through the
  * design system's gallery. Everything a host writes to run journeys is the renderer below and one
  * `Journey` call.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SampleApp(engine: String, gallery: () -> List<GalleryEntry>) {
     val renderer = remember(engine) { JourneyRenderer(engine, atlasRegistry()) }
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
-    // Back from a journey or the gallery goes home; a step's own back action, which Journey
-    // handles, comes first.
+    // The invoice under way, kept when its sheet is closed half-way so it can be continued.
+    var invoice by rememberSaveable { mutableStateOf<String?>(null) }
+    var sheetOpen by rememberSaveable { mutableStateOf(false) }
+    var sent by rememberSaveable { mutableStateOf(false) }
+    // Back from the gallery goes home.
     BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
     AtlasTheme {
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
             when (screen) {
-                Screen.Home -> Home(open = { screen = it })
-                Screen.Invoice -> {
-                    TextButton({ screen = Screen.Home }) { Text("Close") }
-                    Journey(renderer, start = "J-014", modifier = Modifier.weight(1f))
-                }
+                Screen.Home -> Home(continues = invoice != null, invoice = { sheetOpen = true }, gallery = { screen = Screen.Gallery })
                 Screen.Gallery -> {
                     TextButton({ screen = Screen.Home }) { Text("Close") }
                     val entries = remember { gallery() }
@@ -59,15 +65,41 @@ fun SampleApp(engine: String, gallery: () -> List<GalleryEntry>) {
                 }
             }
         }
+        // The journey in a sheet over the app's own screen. Closing it keeps the instance, saved on
+        // the engine, to continue; once the invoice is sent, the next one starts afresh. The system
+        // back fires the step's own back action first, and otherwise closes the sheet.
+        if (sheetOpen) {
+            val close = {
+                sheetOpen = false
+                if (sent) {
+                    invoice = null
+                    sent = false
+                }
+            }
+            // The instance it continues, fixed while the sheet is open, so learning the new
+            // instance's path does not start the journey again.
+            val opened = remember { invoice }
+            ModalBottomSheet(onDismissRequest = close, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))) {
+                Column(Modifier.fillMaxSize()) {
+                    TextButton(close, Modifier.align(Alignment.End).padding(horizontal = 8.dp)) { Text(if (sent) "Done" else "Close") }
+                    val options = JourneyOptions(onInstance = { invoice = it }, onFinish = { sent = true })
+                    if (opened != null) {
+                        Journey(renderer, instance = opened, modifier = Modifier.weight(1f), options = options)
+                    } else {
+                        Journey(renderer, start = "J-014", modifier = Modifier.weight(1f), options = options)
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun Home(open: (Screen) -> Unit) {
+private fun Home(continues: Boolean, invoice: () -> Unit, gallery: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Journey Atlas", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
         Text("Journeys from the engine, drawn with this app's design system.")
-        Button({ open(Screen.Invoice) }, Modifier.fillMaxWidth()) { Text("Send an invoice") }
-        OutlinedButton({ open(Screen.Gallery) }, Modifier.fillMaxWidth()) { Text("Design system gallery") }
+        Button(invoice, Modifier.fillMaxWidth()) { Text(if (continues) "Continue the invoice" else "Send an invoice") }
+        OutlinedButton(gallery, Modifier.fillMaxWidth()) { Text("Design system gallery") }
     }
 }

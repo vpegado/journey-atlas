@@ -1,6 +1,7 @@
 import XCTest
 
-/// The sample app in the simulator: J-014 from start to sent against a real engine, and the
+/// The sample app in the simulator: J-014 from start to sent against a real engine, closing its
+/// sheet half-way and continuing the same invoice, and the
 /// accessibility audit on every screen it passes and on one state of each step in the gallery.
 /// The engine comes from `ATLAS_ENGINE`; xcodebuild passes it to the tests as
 /// `TEST_RUNNER_ATLAS_ENGINE`. Without one, the end-to-end test is skipped.
@@ -72,6 +73,10 @@ final class SampleUITests: XCTestCase {
     type("Client email", "billing@acme.example")
     tap("Save")
 
+    // Closed half-way, the invoice is continued where it was.
+    waitFor("What are you charging for?")
+    tap("Close")
+    tap("Continue the invoice")
     waitFor("What are you charging for?")
     try audit("What are you charging for?")
     type("Description", "Design, November")
@@ -87,6 +92,9 @@ final class SampleUITests: XCTestCase {
 
     waitFor("invoice sent to Acme AB")
     try audit("invoice sent to Acme AB")
+    // Once sent, the sheet says so, and the next invoice starts afresh.
+    tap("Done")
+    XCTAssertTrue(app.buttons["Send an invoice"].waitForExistence(timeout: 5))
   }
 
   /// One state of each step, as the design system's snapshot tests draw them.

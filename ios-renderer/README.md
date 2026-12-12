@@ -41,6 +41,21 @@ JourneyView(renderer: renderer, start: "J-014")
 JourneyView(renderer: renderer, instance: url.path)  // from a Universal Link
 ```
 
+### In a sheet or part of a screen
+
+By default a journey fills the space it is given and scrolls itself, which suits a screen of its own. A journey can also sit in the app's own screens, such as in a sheet over a tab:
+
+```swift
+JourneyView(renderer: renderer, start: "J-014")
+  .onInstance { saved = $0 }          // the instance's path, to open it again with instance:
+  .onFinish { outcome in done = true } // once it has ended, such as "sent"
+  .scrolls(false)                      // inside a screen that scrolls, sized to its step
+```
+
+- **Closing half-way.** The instance stays saved on the engine. Keep the path `onInstance` gives and open it again with `JourneyView(renderer:instance:)`; the renderer's cache shows its last step at once. Fix the path when the sheet opens rather than reading it while it is open, so learning the path does not start the journey again.
+- **Back.** Back belongs to the host, as in a screen of its own: `journey.back()` fires the step's `back` action, or returns false so the sheet can close.
+- **Leaving.** The host decides whether to ask before a sheet closes, for example with `interactiveDismissDisabled` until `onFinish`. The renderer does not ask, since an instance left half-way can be continued.
+
 `ButtonProps` and `FormProps` here are this repository's generated props, in [`AtlasDesignSystem`](../design-system/README.md#generated-code-for-ios-and-android); any `Decodable` type works.
 
 ### What a component gets

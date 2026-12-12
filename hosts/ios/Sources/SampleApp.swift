@@ -23,11 +23,18 @@ struct SampleApp: App {
 struct Home: View {
   let renderer: JourneyRenderer
 
-  private enum Screen: String, Identifiable {
-    case invoice, gallery
-    var id: String { rawValue }
+  /// The invoice under way, kept when its sheet is closed half-way so it can be continued.
+  @State private var invoice: String?
+  /// The invoice in the sheet: the instance it continues, or nil for a new one. It is fixed while
+  /// the sheet is open, so learning the new instance's path does not start the journey again.
+  @State private var sheet: InvoiceSheet?
+  @State private var sent = false
+  @State private var galleryShown = false
+
+  private struct InvoiceSheet: Identifiable {
+    let id = UUID()
+    let instance: String?
   }
-  @State private var shown: Screen?
 
   var body: some View {
     NavigationStack {
@@ -36,31 +43,49 @@ struct Home: View {
           Text("Journeys from the engine, drawn with this app's design system.")
         }
         Section {
-          Button("Send an invoice") { shown = .invoice }
-          Button("Design system gallery") { shown = .gallery }
+          Button(invoice == nil ? "Send an invoice" : "Continue the invoice") { sheet = InvoiceSheet(instance: invoice) }
+          Button("Design system gallery") { galleryShown = true }
         }
       }
       .navigationTitle("Journey Atlas")
     }
     // The design system's accent, which meets AA contrast in both themes; the system blue does not.
     .tint(AtlasTokens.colorAccent.color)
-    // A journey or the gallery takes the whole screen. Close goes home; an instance stays saved on
-    // the engine.
-    .fullScreenCover(item: $shown) { screen in
+    // The journey in a sheet over the app's own screen. Closing it keeps the instance, saved on the
+    // engine, to continue; once the invoice is sent, the next one starts afresh.
+    .sheet(item: $sheet, onDismiss: {
+      if sent { invoice = nil; sent = false }
+    }) { opened in
       VStack(spacing: 0) {
-        HStack {
-          Spacer()
-          Button("Close") { shown = nil }
-            .font(.body.weight(.medium))
-            .padding(.horizontal)
-            .frame(minHeight: 44)
-        }
-        switch screen {
-        case .invoice: JourneyView(renderer: renderer, start: "J-014")
-        case .gallery: AtlasGallery(entries: GalleryFixtures.all)
-        }
+        closeBar(sent ? "Done" : "Close") { sheet = nil }
+        journey(opened.instance)
+          .onInstance { invoice = $0 }
+          .onFinish { _ in sent = true }
+      }
+      .presentationDragIndicator(.visible)
+      .tint(AtlasTokens.colorAccent.color)
+    }
+    // The gallery takes the whole screen.
+    .fullScreenCover(isPresented: $galleryShown) {
+      VStack(spacing: 0) {
+        closeBar("Close") { galleryShown = false }
+        AtlasGallery(entries: GalleryFixtures.all)
       }
       .tint(AtlasTokens.colorAccent.color)
+    }
+  }
+
+  private func journey(_ instance: String?) -> JourneyView {
+    if let instance { JourneyView(renderer: renderer, instance: instance) } else { JourneyView(renderer: renderer, start: "J-014") }
+  }
+
+  private func closeBar(_ title: String, action: @escaping () -> Void) -> some View {
+    HStack {
+      Spacer()
+      Button(title, action: action)
+        .font(.body.weight(.medium))
+        .padding(.horizontal)
+        .frame(minHeight: 44)
     }
   }
 }

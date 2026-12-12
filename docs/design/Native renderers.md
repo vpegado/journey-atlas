@@ -79,6 +79,7 @@ The host's registry maps a component name and major version, such as `SummaryLis
 
 One view, `JourneyView` in SwiftUI and `Journey()` in Compose, takes an instance URL, or a journey to start with an optional initial context, and shows its current step.
 
+- **In the host's screens.** The view fills its space and scrolls by default, as a screen of its own. It can also sit in a sheet or part of a screen, with `onInstance`, `onFinish` and `scrolls`, as under [Decisions](#decisions).
 - **One step on screen.** The view shows the current step only, and replaces it with the next. It does not push a screen per step: a step left behind is out of date, and the engine owns where back leads. This differs from Architecture's "one navigation entry per step"; the host can still put the whole journey on its own navigation stack.
 - **Back.** On Android, the system back fires the step's `back` action if it has one, and otherwise goes to the host as usual. On iOS, back belongs to the host's navigation, so the host calls the model's `back()`, which fires the action or answers that there is none, and the host decides whether to leave. The instance stays saved on the engine either way.
 - **Actions.** Each component fires actions through one callback, `ActionHandler`, with the action's name, a form's values and whether a person fired it. That is the design system's `ds-action` on the web. The view posts the event with `If-Match` and the values as JSON, keyed by each field's `bind`, and shows the answer.
@@ -199,8 +200,11 @@ No step changes the engines' contract, so none is breaking. Steps 3 and 4 can ea
 - **Prefetching** likely next steps, as Architecture's "Speed" convention suggests, once there is data on where steps are slow.
 - **Kotlin Multiplatform** for the client, if the two libraries drift.
 
+## Decisions
+
+- **Android libraries are attached to each release,** as `journey-atlas-android-<version>.zip`, and not published to Maven Central or GitHub Packages for now.
+- **A journey can sit inside the app's own screens,** such as a sheet over a tab, as well as on a screen of its own. Both views take the same options: `onInstance` gives the instance's path, so a journey closed half-way can be opened again; `onFinish` gives the outcome once it has ended; and `scrolls` turns off the view's own scrolling, to place it inside a screen that scrolls. On Android, `handlesBack` leaves the system back to the host. Back on iOS and the prompt before leaving stay the host's, as on a screen of its own. The sample apps show J-014 in a sheet.
+
 ## Open questions
 
-1. **Where should the Android libraries be published?** Maven Central reaches every project with no setup, but needs a verified namespace and signing keys in CI. GitHub Packages needs a token even to read a public package. Release assets work today but need a manual step in each app.
-2. **Does an app need to show a journey inside its own screens,** such as a sheet over a tab, or is a whole screen per journey enough? The view works either way, but back handling and the leave prompt differ.
-3. **Which journey after J-014?** J-015 needs the BankID component above; a new journey made for native could show something the web cannot.
+1. **Which journey after J-014?** J-015 needs the BankID component above; a new journey made for native could show something the web cannot.

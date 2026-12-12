@@ -49,6 +49,27 @@ Journey(renderer, start = "J-014")
 Journey(renderer, instance = uri.path)  // from an App Link
 ```
 
+### In a sheet or part of a screen
+
+By default a journey fills the space it is given, scrolls itself, and takes the system back when its step has a `back` action, which suits a screen of its own. A journey can also sit in the app's own screens, such as in a bottom sheet over a tab, with `JourneyOptions`:
+
+```kotlin
+Journey(
+    renderer,
+    start = "J-014",
+    options = JourneyOptions(
+        onInstance = { saved = it },  // the instance's path, to open it again with instance =
+        onFinish = { done = true },    // once it has ended, with its outcome, such as "sent"
+        scrolls = false,               // inside a screen that scrolls, sized to its step
+        handlesBack = true,            // false: back leaves at once; fire model.back() yourself
+    ),
+)
+```
+
+- **Closing half-way.** The instance stays saved on the engine. Keep the path `onInstance` gives and open it again with `Journey(renderer, instance = ...)`; the renderer's cache shows its last step at once. Fix the path when the sheet opens rather than reading it while it is open, so learning the path does not start the journey again.
+- **Back.** In a `ModalBottomSheet`, the system back fires the step's `back` action first, and otherwise closes the sheet.
+- **Leaving.** The host decides whether to ask before a sheet closes. The renderer does not ask, since an instance left half-way can be continued.
+
 `ButtonProps` and `FormProps` here are this repository's [generated props](../design-system/README.md#generated-code-for-ios-and-android); any `@Serializable` class works.
 
 ### What a component gets

@@ -4,7 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -19,7 +19,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * J-014 from start to sent, through the app's screens, against a real engine: run it with
+ * J-014 from start to sent, through the app's screens, against a real engine, closing its sheet
+ * half-way and continuing the same invoice: run it with
  * `-Patlas.test-engine=<url>`, as CI does with the Node host. Without one, it is skipped.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -32,7 +33,8 @@ class EndToEndTest {
         try {
             waitUntil(timeoutMillis = 15_000) { onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("${matcher.description} did not appear. On screen:\n${onRoot().printToString()}", e)
+            val screens = onAllNodes(isRoot()).fetchSemanticsNodes().indices.joinToString("\n") { onAllNodes(isRoot())[it].printToString() }
+            throw AssertionError("${matcher.description} did not appear. On screen:\n$screens", e)
         }
     }
 
@@ -53,6 +55,11 @@ class EndToEndTest {
         type("Client email", "billing@acme.example")
         tap("Save")
 
+        // Closed half-way, the invoice is continued where it was.
+        waitFor(hasText("What are you charging for?"))
+        tap("Close")
+        waitFor(hasText("Continue the invoice"))
+        tap("Continue the invoice")
         waitFor(hasText("What are you charging for?"))
         type("Description", "Design, November")
         onNode(hasSetTextAction() and hasText("Amount")).performTextInput("12500")
@@ -66,5 +73,8 @@ class EndToEndTest {
         tap("Send invoice")
 
         waitFor(hasText("invoice sent to Acme AB", substring = true))
+        // Once sent, the sheet says so, and the next invoice starts afresh.
+        tap("Done")
+        waitFor(hasText("Send an invoice"))
     }
 }

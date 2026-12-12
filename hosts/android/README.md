@@ -1,6 +1,6 @@
 # Android sample app
 
-An app that runs [J-014](../../journeys/J-014.md), sending an invoice, against an engine, drawn with this repository's [design system](../../design-system/README.md#using-the-ios-and-android-components), and shows the design system's gallery with every state of J-014 and J-015. It is also what a host app writes to run journeys: one `JourneyRenderer` and one `Journey` call, in [`SampleApp.kt`](app/src/main/kotlin/journeyatlas/sample/SampleApp.kt).
+An app that runs [J-014](../../journeys/J-014.md), sending an invoice, against an engine, drawn with this repository's [design system](../../design-system/README.md#using-the-ios-and-android-components), and shows the design system's gallery with every state of J-014 and J-015. The invoice opens in a sheet over the app's own screen: closed half-way, it can be continued where it was, and once sent, the next one starts afresh. It is also what a host app writes to run journeys: one `JourneyRenderer` and one `Journey` call, in [`SampleApp.kt`](app/src/main/kotlin/journeyatlas/sample/SampleApp.kt).
 
 It builds the [Android renderer](../../android-renderer/README.md) and the design system from this repository, as an included build, and shares their version catalog.
 
@@ -21,4 +21,5 @@ The app talks to `http://10.0.2.2:4001/`; build with `-Patlas.engine=<url>` for 
 `./gradlew build` builds the app and runs its tests on the JVM, with Robolectric:
 
 - **Accessibility.** Every state of J-014 and J-015, in English and Swedish, as the gallery draws it, and the home screen: whatever can be tapped or typed into has a name, is drawn at least 24dp each way (WCAG 2.2's AA minimum) and has a tap area of at least 48dp, and a step's title is a heading. Contrast comes from the design system's tokens and shows in its snapshots.
-- **End to end.** J-014 from start to sent through the app's screens, against a real engine: add `-Patlas.test-engine=http://localhost:4001/` with the Node host running, as CI does. Without it, the test is skipped.
+- **Embedding.** A journey with `scrolls = false` sits inside a screen that scrolls, between that screen's own content.
+- **End to end.** J-014 from start to sent through the app's screens, closing the sheet half-way and continuing the same invoice, against a real engine: add `-Patlas.test-engine=http://localhost:4001/` with the Node host running, as CI does. Without it, the test is skipped.

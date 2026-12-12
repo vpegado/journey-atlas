@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/vpegado/journey-atlas/compare/v0.18.0...v0.19.0) (2026-12-12)
+
+
+### Features
+
+* **engines:** record which app asks, and count fallbacks in analytics and health ([#40](https://github.com/vpegado/journey-atlas/issues/40)) ([63ae925](https://github.com/vpegado/journey-atlas/commit/63ae925bcd66d42bf10b3e0dbc4d44aa67fcbe9543c1ee8023335304b8329c19))
+
 ## [0.18.0](https://github.com/vpegado/journey-atlas/compare/v0.17.0...v0.18.0) (2026-12-12)
 
 

@@ -854,11 +854,46 @@ test('views may use any kept major version of a component, each with its own pro
 
   // An instance goes through every version the same way.
   let { body: rep } = await start('J-904');
-  for (const state of ['first', 'second', 'third', 'latest']) {
+  for (const state of ['first', 'second', 'third', 'latest', 'badged']) {
     assert.equal(rep.state, state);
     rep = (await fire(rep, 'next')).body;
   }
   assert.equal(rep.state, 'done');
+});
+
+test('a step is drawn in the component versions the app has, stepping down with each schema\'s downgrade', async () => {
+  const draw = async (state, components) => {
+    const res = await preview('J-904', state, {}, { 'Accept-Language': 'en', ...(components ? { 'Journey-Components': components } : {}) });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.match(res.headers.get('vary') ?? '', /Journey-Components/);
+    return res.body.view;
+  };
+  // Stamp@3 steps down to 2, renaming heading to label, with the heading's copy, and mapping loud
+  // to bold, and on to 1, dropping tone.
+  const third = { component: 'Stamp@3', props: { heading: 'Stamped with a heading', tone: 'loud', action: 'next' } };
+  assert.deepEqual(await draw('third', 'Button@1, Stamp@2'), { component: 'Stamp@2', props: { label: 'Stamped with a heading', tone: 'bold', action: 'next' } });
+  assert.deepEqual(await draw('third', 'Stamp@1'), { component: 'Stamp@1', props: { label: 'Stamped with a heading', action: 'next' } });
+  // The highest version the app has is used, and the latest is named so.
+  assert.deepEqual(await draw('third', 'Stamp@1, Stamp@3'), third);
+  assert.deepEqual(await draw('latest', 'Stamp@2'), { component: 'Stamp@2', props: { label: 'Stamped with a heading', action: 'next' } });
+  // Without the header, or for an app without the component at all, the step is as written.
+  assert.deepEqual(await draw('third'), third);
+  assert.deepEqual(await draw('third', 'Button@1'), third);
+  // Version 2 has no badge, and the downgrade does not drop it: the result would not be a valid
+  // Stamp@2, so the step stays at version 3, and the app shows what it does with a version it lacks.
+  assert.deepEqual(await draw('badged', 'Stamp@2'), { component: 'Stamp@3', props: { heading: 'Stamped with a heading', badge: 'new', action: 'next' } });
+
+  // An instance is drawn the same way, with the same version and ETag for every app.
+  let rep = (await start('J-904')).body;
+  rep = (await fire(rep, 'next')).body;
+  rep = (await fire(rep, 'next')).body;
+  assert.equal(rep.state, 'third');
+  const plain = await call('GET', rep.links.self.href);
+  const old = await call('GET', rep.links.self.href, { headers: { 'Journey-Components': 'Stamp@1' } });
+  assert.equal(old.headers.get('etag'), plain.headers.get('etag'));
+  assert.match(old.headers.get('vary'), /Journey-Components/);
+  assert.equal(old.body.view.component, 'Stamp@1');
+  assert.equal(plain.body.view.component, 'Stamp@3');
 });
 
 test('a preview of a final step has its outcome and no actions', async () => {

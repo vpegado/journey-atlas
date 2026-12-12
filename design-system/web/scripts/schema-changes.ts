@@ -22,6 +22,7 @@ export interface ComponentSchema {
   props: Record<string, Prop>;
   input?: { type: string };
   children?: { allowed: string[]; min?: number; max?: number };
+  downgrade?: unknown;
 }
 
 const parts = (version: string) => version.split('.').map(Number) as [number, number, number];
@@ -94,7 +95,12 @@ export function versionProblems(before: ComponentSchema[], after: ComponentSchem
       out.push(`${old.component}: version went down, from ${old.version} to ${schema.version}`);
       continue;
     }
-    if (b[0] > a[0]) continue;
+    if (b[0] > a[0]) {
+      if (schema.downgrade === undefined) {
+        out.push(`${old.component} ${schema.version}: a new major version needs a "downgrade" to ${a[0]}, or "downgrade": { "none": "<why>" }, so apps that only have ${a[0]} can still draw it.`);
+      }
+      continue;
+    }
     for (const change of breakingChanges(old, schema)) {
       out.push(`${old.component} ${schema.version}: ${change}. That needs a new major version, ${a[0] + 1}.0.0.`);
     }

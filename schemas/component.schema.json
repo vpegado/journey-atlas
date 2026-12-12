@@ -53,6 +53,28 @@
         "$ref": "#/$defs/prop"
       }
     },
+    "downgrade": {
+      "description": "How this major version's props become the version before, for apps that only have that one: props renamed to their old names, props dropped, and enum values mapped to ones the old version takes. Or none, with the reason it cannot be done. Engines check the result against the older schema.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["to"],
+          "additionalProperties": false,
+          "properties": {
+            "to": { "description": "The major version before this one.", "type": "integer", "minimum": 1 },
+            "rename": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } },
+            "drop": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+            "values": { "type": "object", "additionalProperties": { "type": "object", "additionalProperties": { "type": "string" } } }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["none"],
+          "additionalProperties": false,
+          "properties": { "none": { "description": "Why no downgrade can be written.", "type": "string", "minLength": 1 } }
+        }
+      ]
+    },
     "children": {
       "description": "Present when the component holds child components in its body.",
       "type": "object",

@@ -5,7 +5,10 @@ defmodule JourneyAtlas.Router do
   """
   use Plug.Router
   require Logger
-  alias JourneyAtlas.{Changes, Copy, Engine, Problem}
+  alias JourneyAtlas.{Changes, Copy, Engine, Problem, Schemas}
+
+  # A step's body differs by language, and by the component versions the app said it has.
+  @vary "Accept-Language, Journey-Components"
 
   @media_type "application/vnd.journey-atlas+json; version=1"
   @accepted ["application/vnd.journey-atlas+json", "application/json", "application/*", "*/*"]
@@ -75,8 +78,8 @@ defmodule JourneyAtlas.Router do
 
       conn
       |> put_resp_header("content-language", locale)
-      |> put_resp_header("vary", "Accept-Language")
-      |> send_json(200, Engine.preview(id, state, body, locale, channel(conn)))
+      |> put_resp_header("vary", @vary)
+      |> send_json(200, Engine.preview(id, state, body, locale, channel(conn), components(conn)))
     end)
   end
 
@@ -339,6 +342,11 @@ defmodule JourneyAtlas.Router do
     end
   end
 
+  # The component versions the app says it has, from Journey-Components, or nil.
+  defp components(conn) do
+    conn |> get_req_header("journey-components") |> Enum.join(",") |> then(&if(&1 == "", do: nil, else: &1)) |> Schemas.parse_app_components()
+  end
+
   defp channel(conn) do
     case get_req_header(conn, "journey-channel") do
       [c | _] when c != "" -> c
@@ -354,8 +362,8 @@ defmodule JourneyAtlas.Router do
     conn
     |> put_resp_header("etag", Engine.etag(instance))
     |> put_resp_header("content-language", locale)
-    |> put_resp_header("vary", "Accept-Language")
-    |> send_json(status, Engine.representation(instance, locale, channel(conn)))
+    |> put_resp_header("vary", @vary)
+    |> send_json(status, Engine.representation(instance, locale, channel(conn), components(conn)))
   end
 
   defp send_json(conn, status, body) do

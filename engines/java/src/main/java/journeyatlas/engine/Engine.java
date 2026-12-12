@@ -8,6 +8,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -340,6 +341,11 @@ final class Engine {
     }
 
     Map<String, Object> representation(Instance instance, String locale, String channel) {
+        return representation(instance, locale, channel, null);
+    }
+
+    /** As above, with the view fitted to the component versions the app has, when it gave them. */
+    Map<String, Object> representation(Instance instance, String locale, String channel, Map<String, Set<Integer>> components) {
         Journey journey = definitionFor(instance);
         Journey.State state = journey.states().get(instance.state());
         String base = options.basePath() + "/journeys/" + journey.id() + "/instances/" + instance.id();
@@ -362,7 +368,7 @@ final class Engine {
         rep.put("state", instance.state());
         if (state.fin()) rep.put("outcome", state.outcome());
         rep.put("view", state.view() == null ? null
-                : copy.resolveView(state.view(), schemas, new Copy.Opts(locale, channel, instance.context())));
+                : draw(state.view(), new Copy.Opts(locale, channel, instance.context()), components));
         rep.put("context", instance.context());
         rep.put("actions", actions);
         Map<String, Object> links = new LinkedHashMap<>();
@@ -415,6 +421,15 @@ final class Engine {
      * nothing is saved, and no side effect, provider or timer runs. Guards do run, on that context.
      */
     Map<String, Object> preview(String journeyId, String stateName, Object body, String locale, String channel) {
+        return preview(journeyId, stateName, body, locale, channel, null);
+    }
+
+    // A view fitted to the app's component versions, when it said which it has, with its copy resolved.
+    private Map<String, Object> draw(Map<String, Object> view, Copy.Opts opts, Map<String, Set<Integer>> components) {
+        return copy.resolveView(components == null ? view : schemas.fit(view, components), schemas, opts);
+    }
+
+    Map<String, Object> preview(String journeyId, String stateName, Object body, String locale, String channel, Map<String, Set<Integer>> components) {
         Journey journey = journey(journeyId);
         Journey.State state = journey.states().get(stateName);
         if (state == null) throw new Problem(404, "not-found", "State not found", "No state \"" + stateName + "\" in " + journey.id());
@@ -431,7 +446,7 @@ final class Engine {
         p.put("version", journey.version());
         p.put("state", state.name());
         if (state.fin()) p.put("outcome", state.outcome());
-        p.put("view", state.view() == null ? null : copy.resolveView(state.view(), schemas, new Copy.Opts(locale, channel, context)));
+        p.put("view", state.view() == null ? null : draw(state.view(), new Copy.Opts(locale, channel, context), components));
         p.put("context", context);
         p.put("actions", actions);
         if (state.always() != null) {

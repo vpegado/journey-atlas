@@ -117,6 +117,37 @@ defmodule JourneyAtlas.LibraryTest do
     # Another major version of a component is kept beside it.
     kept = Fixture.components() ++ [%{"component" => "Page", "version" => "2.0.0"}]
     assert {:ok, _} = JourneyAtlas.compile(Keyword.merge(defs, journeys: [], components: kept))
+
+    # A downgrade is checked when the schemas load: one major down, real props, and nothing the
+    # person needs dropped.
+    page2 = fn downgrade ->
+      %{
+        "component" => "Page",
+        "version" => "2.0.0",
+        "props" => %{
+          "heading" => %{"type" => "text", "required" => true},
+          "size" => %{"type" => "string", "enum" => ["s", "l"]},
+          "go" => %{"type" => "action"}
+        },
+        "downgrade" => downgrade
+      }
+    end
+
+    errors = fn downgrade ->
+      case JourneyAtlas.compile(Keyword.merge(defs, journeys: [], components: Fixture.components() ++ [page2.(downgrade)])) do
+        {:ok, _} -> []
+        {:error, errors} -> errors
+      end
+    end
+
+    assert errors.(%{"to" => 1, "rename" => %{"heading" => "title"}, "drop" => ["size"], "values" => %{"size" => %{"l" => "s"}}}) == []
+    assert errors.(%{"none" => "the layout cannot be shown in version 1"}) == []
+    assert errors.(%{"to" => 0}) == [~s(component schema "Page": "downgrade.to" must be 1, the major version before)]
+    assert Enum.join(errors.(%{"to" => 1, "drop" => ["go"]})) =~ ~s(cannot drop "go": an action, a bind or required text)
+    assert Enum.join(errors.(%{"to" => 1, "drop" => ["heading"]})) =~ ~s(cannot drop "heading")
+    assert Enum.join(errors.(%{"to" => 1, "rename" => %{"title" => "heading"}})) =~ ~s("downgrade.rename" names "title", which is not a prop)
+    assert Enum.join(errors.(%{"to" => 1, "values" => %{"size" => %{"m" => "s"}}})) =~ ~s("downgrade.values.size" maps "m", which size does not take)
+    assert Enum.join(errors.(%{"none" => ""})) =~ ~s("downgrade.none" must say why)
   end
 
   test "an engine whose journeys do not validate does not start", %{state: state} do

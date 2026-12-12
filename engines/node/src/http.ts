@@ -6,6 +6,7 @@ import { etagOf, PreconditionFailed, Problem } from './engine.ts';
 import type { Engine } from './engine.ts';
 import { coverageOf, healthHtml, healthReport } from './health.ts';
 import { definitionOf } from './journeys.ts';
+import { parseAppComponents } from './schemas.ts';
 import type { Instance, Json } from './types.ts';
 
 export const MEDIA_TYPE = 'application/vnd.journey-atlas+json; version=1';
@@ -53,6 +54,9 @@ function sendProblem(res: ServerResponse, problem: Problem): void {
 }
 
 const channelOf = (req: IncomingMessage) => (req.headers['journey-channel'] as string | undefined) || 'unknown';
+const componentsOf = (req: IncomingMessage) => parseAppComponents(req.headers['journey-components']);
+/** A step's body differs by language, and by the component versions the app said it has. */
+const VARY = 'Accept-Language, Journey-Components';
 
 const CHANGES = /^\/journeys\/([^/]+)\/instances\/([^/]+)\/changes$/;
 
@@ -78,10 +82,10 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
   const instanceResponse = (req: IncomingMessage, res: ServerResponse, instance: Instance, status: number, extra: Record<string, string> = {}) => {
     const journey = engine.definitionFor(instance);
     const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
-    send(res, status, engine.representation(instance, { locale, channel: channelOf(req) }), {
+    send(res, status, engine.representation(instance, { locale, channel: channelOf(req), components: componentsOf(req) }), {
       ETag: etagOf(instance),
       'Content-Language': locale,
-      Vary: 'Accept-Language',
+      Vary: VARY,
       ...extra,
     });
   };
@@ -117,7 +121,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     const journey = engine.journey(id);
     const body = await readJson(req);
     const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
-    send(res, 200, engine.preview(id, state, body, { locale, channel: channelOf(req) }), { 'Content-Language': locale, Vary: 'Accept-Language' });
+    send(res, 200, engine.preview(id, state, body, { locale, channel: channelOf(req), components: componentsOf(req) }), { 'Content-Language': locale, Vary: VARY });
   };
 
   const startInstance: Handler = async (req, res, [id = '']) => {

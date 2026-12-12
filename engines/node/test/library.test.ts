@@ -84,6 +84,23 @@ test('validation: providers, onLoadError and the host design system', () => {
   assert.deepEqual(badSchemas, ['component schema "Page": version 1 is defined twice', 'component schema #4: needs a "component" name']);
   // Another major version of a component is kept beside it.
   assert.deepEqual(compile({ ...defs, journeys: [], components: [...components, { component: 'Page', version: '2.0.0' }] }).errors, []);
+
+  // A downgrade is checked when the schemas load: one major down, real props, and nothing the person needs dropped.
+  const page2 = (downgrade: unknown) => ({
+    component: 'Page',
+    version: '2.0.0',
+    props: { heading: { type: 'text', required: true }, size: { type: 'string', enum: ['s', 'l'] }, go: { type: 'action' } },
+    downgrade,
+  });
+  const downgradeErrors = (downgrade: unknown) => compile({ ...defs, journeys: [], components: [...components, page2(downgrade)] }).errors;
+  assert.deepEqual(downgradeErrors({ to: 1, rename: { heading: 'title' }, drop: ['size'], values: { size: { l: 's' } } }), []);
+  assert.deepEqual(downgradeErrors({ none: 'the layout cannot be shown in version 1' }), []);
+  assert.deepEqual(downgradeErrors({ to: 0 }), ['component schema "Page": "downgrade.to" must be 1, the major version before']);
+  assert.match(downgradeErrors({ to: 1, drop: ['go'] }).join(), /cannot drop "go": an action, a bind or required text/);
+  assert.match(downgradeErrors({ to: 1, drop: ['heading'] }).join(), /cannot drop "heading"/);
+  assert.match(downgradeErrors({ to: 1, rename: { title: 'heading' } }).join(), /"downgrade.rename" names "title", which is not a prop/);
+  assert.match(downgradeErrors({ to: 1, values: { size: { m: 's' } } }).join(), /"downgrade.values.size" maps "m", which size does not take/);
+  assert.match(downgradeErrors({ none: '' }).join(), /"downgrade.none" must say why/);
 });
 
 test('createEngine refuses journeys that do not validate', async () => {

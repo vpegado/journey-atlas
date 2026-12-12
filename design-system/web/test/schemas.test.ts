@@ -52,6 +52,27 @@ test('every schema file, current or kept, follows the meta-schema and is named f
   assert.ok(files.some((f) => f.file.includes('@')), 'the conformance suite keeps previous versions of a test component');
 });
 
+test('supported.json names only versions that are kept, for the platforms the apps are on', () => {
+  const supported = JSON.parse(readFileSync(fileURLToPath(new URL('../../supported.json', import.meta.url)), 'utf8')) as {
+    platforms: Record<string, { oldest: string; components: string[] }>;
+    accepted?: Record<string, string>;
+  };
+  assert.deepEqual(Object.keys(supported.platforms).sort(), ['android', 'ios']);
+  // A version an app has can still be drawn: it is the current major or one kept beside it.
+  const kept = new Set(readdirSync(`${SCHEMAS}components`).filter((f) => f.endsWith('.json')).map((f) => {
+    const schema = JSON.parse(readFileSync(`${SCHEMAS}components/${f}`, 'utf8')) as ComponentSchema;
+    return `${schema.component}@${schema.version.split('.')[0]}`;
+  }));
+  for (const [platform, app] of Object.entries(supported.platforms)) {
+    assert.match(app.oldest, /^\d+\.\d+\.\d+$/, `${platform}: oldest is an app version`);
+    for (const ref of app.components) assert.ok(kept.has(ref), `${platform}: ${ref} is neither current nor kept, so the oldest app cannot be served`);
+  }
+  for (const [step, why] of Object.entries(supported.accepted ?? {})) {
+    assert.match(step, /^[A-Z]+-\d+\.[\w-]+$/, `${step}: an accepted fallback names a step as J-014.confirm-details`);
+    assert.ok(why.trim().length > 0, `${step}: say why its fallback is accepted`);
+  }
+});
+
 test('every component schema follows the meta-schema', () => {
   for (const schema of schemas) assert.ok(validate(schema), `${schema.component}: ${JSON.stringify(validate.errors)}`);
 });

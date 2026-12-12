@@ -41,6 +41,8 @@ A change to the shared contract goes into all three engines and `engines/README.
 
 A change to a journey, its copy or what the engines draw also changes the [renderer fixtures](conformance/README.md#renderer-fixtures): write them again with `RENDERER_FIXTURES=write conformance/run.sh node`, or the conformance suite fails.
 
+A journey on iOS or Android must be drawable by the oldest supported app in [`design-system/supported.json`](design-system/supported.json), or the hosts' validation fails: see [Release order](design-system/README.md#release-order).
+
 ## Commits and pull requests
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<scope>): <description>`, the description in the imperative, starting lower-case, with no full stop.

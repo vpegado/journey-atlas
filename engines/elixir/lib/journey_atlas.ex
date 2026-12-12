@@ -39,6 +39,38 @@ defmodule JourneyAtlas do
   end
 
   @doc """
+  The steps an app with these components, such as `"Button@1"`, would get as a fallback, even with
+  every downgrade: `{:ok, [%{journey, state, components}]}`, sorted by journey and state, or
+  `{:error, errors}` when the definitions do not validate. Only journeys that list the channel are
+  checked. Hosts use it to keep a journey from reaching apps that cannot draw it.
+  """
+  def unreachable(opts, channel, components) do
+    {defs, opts} = Keyword.split(opts, @definitions)
+
+    with {:ok, runtime} <- Engine.build(defs, opts) do
+      app = JourneyAtlas.Schemas.parse_app_components(Enum.join(components, ",")) || %{}
+
+      steps =
+        for id <- runtime.journeys |> Map.keys() |> Enum.sort(),
+            journey = runtime.journeys[id],
+            channel in journey.channels,
+            name <- journey.states |> Map.keys() |> Enum.sort(),
+            view = journey.states[name].view,
+            view != nil,
+            lacking =
+              JourneyAtlas.Schemas.missing(
+                JourneyAtlas.Schemas.fit(view, runtime.schemas, app),
+                runtime.schemas,
+                app
+              ),
+            lacking != [],
+            do: %{journey: id, state: name, components: lacking}
+
+      {:ok, steps}
+    end
+  end
+
+  @doc """
   Validates the journeys, prepares the database and starts the engine. A journey that does not
   validate stops it from starting, with {:error, {:invalid_journeys, errors}}.
 
@@ -91,7 +123,8 @@ defmodule JourneyAtlas do
         Keyword.get(opts, :install, true) && {JourneyAtlas.Installer, runtime},
         {JourneyAtlas.Analytics, Keyword.get(opts, :analytics)},
         {Registry, keys: :unique, name: JourneyAtlas.InstanceRegistry},
-        {Registry, keys: :duplicate, name: JourneyAtlas.Changes, partitions: System.schedulers_online()},
+        {Registry,
+         keys: :duplicate, name: JourneyAtlas.Changes, partitions: System.schedulers_online()},
         {JourneyAtlas.Changes.Listener, url},
         JourneyAtlas.Changes.Announcer,
         {DynamicSupervisor, name: JourneyAtlas.InstanceSupervisor, strategy: :one_for_one},

@@ -194,7 +194,7 @@ No step changes the engines' contract, so none is breaking. Steps 3 and 4 can ea
 
 ## Later
 
-- **Version negotiation.** Engines read `Journey-Components` and draw a step with component versions the app knows, or answer with a fallback step, as Architecture describes. A contract change in all three engines, with conformance tests.
+- **Version negotiation.** Engines read `Journey-Components` and draw a step with component versions the app knows, or answer with a fallback step, as Architecture describes. Planned in [Component versions](Component%20versions.md).
 - **J-015 on native.** A component that opens the BankID app with the order's start token and returns to the journey, and `ios` and `android` in J-015's channels.
 - **Previews in the apps.** The galleries render any journey's states from the preview endpoint with its examples, which is the inspector's "Other channels" item in [Journey inspector](Journey%20inspector.md#later).
 - **Prefetching** likely next steps, as Architecture's "Speed" convention suggests, once there is data on where steps are slow.

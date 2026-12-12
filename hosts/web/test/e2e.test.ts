@@ -284,7 +284,7 @@ test('the renderer is recorded as the web channel', async () => {
   assert.deepEqual([...new Set(lines.map((l) => l.channel))], ['web']);
 });
 
-test('the inspector shows every state of J-014 and J-015 with the design system, without starting an instance', async () => {
+test('the inspector shows every state of J-014 to J-017 with the design system, without starting an instance', async () => {
   const analytics = join(work, 'analytics.ndjson');
   const before = existsSync(analytics) ? readFileSync(analytics, 'utf8') : '';
   const get = async (path: string) => {
@@ -297,7 +297,7 @@ test('the inspector shows every state of J-014 and J-015 with the design system,
   assert.ok(list.includes('<a href="/inspector/journeys/J-014">First invoice sent</a>'));
   assert.ok(list.includes('<a href="/inspector/journeys/J-015">'));
 
-  for (const id of ['J-014', 'J-015']) {
+  for (const id of ['J-014', 'J-015', 'J-016', 'J-017']) {
     const journey = await get(`/inspector/journeys/${id}`);
     assert.ok(journey.includes('<svg class="flow-chart"'), id);
     const states = [...journey.matchAll(/<tr><th scope="row"><a href="([^"]*)">/g)].map((m) => decode(m[1]!));
@@ -322,6 +322,6 @@ test('the inspector shows every state of J-014 and J-015 with the design system,
   assert.equal(existsSync(analytics) ? readFileSync(analytics, 'utf8') : '', before);
 });
 
-test('no rendering warnings for J-014 and J-015', () => {
+test('no rendering warnings for any journey', () => {
   assert.deepEqual(logs.filter((l) => l.startsWith('warning')), []);
 });

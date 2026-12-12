@@ -1,0 +1,107 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "back": {
+        "href": "/journeys/J-016/instances/fixture/events/back",
+        "method": "POST"
+      },
+      "next": {
+        "href": "/journeys/J-016/instances/fixture/events/next",
+        "method": "POST"
+      }
+    },
+    "context": {
+      "customer": {
+        "address": "Storgatan 1",
+        "city": "Stockholm",
+        "monthlyIncoming": 45000,
+        "occupation": "Graphic designer",
+        "postalCode": "111 22",
+        "purpose": "Receive payments from clients",
+        "sourceOfFunds": "Income from my design business",
+        "taxCountry": "Sweden"
+      },
+      "identity": {
+        "givenName": "Test",
+        "name": "Test Testsson",
+        "personalNumber": "190001010000",
+        "surname": "Testsson"
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "state": "usage",
+    "version": 1,
+    "view": {
+      "children": [
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.purpose",
+            "hint": "Till exempel: betalningar från kunder",
+            "label": "Vad ska kontot användas till?",
+            "required": true
+          }
+        },
+        {
+          "component": "MoneyField@1",
+          "props": {
+            "bind": "customer.monthlyIncoming",
+            "currency": "SEK",
+            "label": "Insättningar per månad, ungefär"
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.sourceOfFunds",
+            "hint": "Till exempel: inkomst från ditt företag",
+            "label": "Var kommer pengarna ifrån?",
+            "required": true
+          }
+        }
+      ],
+      "component": "Form@3",
+      "props": {
+        "description": "Det hjälper oss att märka om något ovanligt händer på ditt konto.",
+        "secondaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "back",
+            "label": "Tillbaka"
+          }
+        },
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "next",
+            "label": "Nästa"
+          }
+        },
+        "title": "Hur ska du använda kontot?"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "filled-in",
+    "journey": "J-016",
+    "locale": "sv",
+    "state": "usage"
+  }
+}

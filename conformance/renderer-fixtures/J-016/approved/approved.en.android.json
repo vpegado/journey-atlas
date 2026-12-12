@@ -1,0 +1,46 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {
+      "identity": {
+        "givenName": "Test"
+      },
+      "screening": {
+        "status": "cleared"
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "outcome": "success",
+    "state": "approved",
+    "version": 1,
+    "view": {
+      "component": "Confirmation@1",
+      "props": {
+        "message": "Welcome, Test. Your business account is open."
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "approved",
+    "journey": "J-016",
+    "locale": "en",
+    "state": "approved"
+  }
+}

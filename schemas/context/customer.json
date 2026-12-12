@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Customer",
+  "description": "What a new customer tells the bank about themselves for customer due diligence.",
+  "type": "object",
+  "properties": {
+    "occupation": {
+      "type": "string"
+    },
+    "address": {
+      "type": "string"
+    },
+    "postalCode": {
+      "type": "string",
+      "pattern": "^\\d{3} ?\\d{2}$"
+    },
+    "city": {
+      "type": "string"
+    },
+    "taxCountry": {
+      "type": "string"
+    },
+    "purpose": {
+      "type": "string"
+    },
+    "monthlyIncoming": {
+      "type": "number",
+      "minimum": 0
+    },
+    "sourceOfFunds": {
+      "type": "string"
+    },
+    "pepRole": {
+      "type": "string"
+    }
+  }
+}

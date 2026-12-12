@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Transfer",
+  "description": "An incoming payment that the bank's transaction monitoring flagged.",
+  "type": "object",
+  "properties": {
+    "amount": {
+      "type": "number",
+      "minimum": 0
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "sender": {
+      "type": "string"
+    },
+    "reference": {
+      "type": "string"
+    }
+  }
+}

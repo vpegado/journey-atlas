@@ -1,10 +1,17 @@
-// This repository's guards and side effects, for J-014 and J-015. Journey files refer to them by
+// This repository's guards and side effects, for J-014 to J-017. Journey files refer to them by
 // name; validation fails on a name that is missing here. Guards are pure functions of the context.
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { getPath } from '@journey-atlas/engine';
 import type { Guard, JsonObject, Provider, Service } from '@journey-atlas/engine';
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+// Above this many kronor a month, the simulated screening asks for a person to look.
+const KYC_REVIEW_MONTHLY = 250_000;
+
+const filled = (ctx: JsonObject, path: string) => {
+  const value = getPath(ctx, path);
+  return typeof value === 'string' && value.trim() !== '';
+};
 
 export const guards: Record<string, Guard> = {
   clientIsValid: (ctx) => {
@@ -23,6 +30,16 @@ export const guards: Record<string, Guard> = {
   },
   bankidComplete: (ctx) => getPath(ctx, 'bankid.status') === 'complete',
   bankidFailed: (ctx) => getPath(ctx, 'bankid.status') === 'failed',
+  customerIsComplete: (ctx) =>
+    ['occupation', 'address', 'postalCode', 'city', 'taxCountry'].every((k) => filled(ctx, `customer.${k}`)),
+  usageIsComplete: (ctx) => {
+    const monthly = getPath(ctx, 'customer.monthlyIncoming');
+    return filled(ctx, 'customer.purpose') && filled(ctx, 'customer.sourceOfFunds') && typeof monthly === 'number' && monthly >= 0;
+  },
+  pepRoleGiven: (ctx) => filled(ctx, 'customer.pepRole'),
+  screeningCleared: (ctx) => getPath(ctx, 'screening.status') === 'cleared',
+  screeningNeedsReview: (ctx) => getPath(ctx, 'screening.status') === 'review',
+  explanationIsComplete: (ctx) => filled(ctx, 'explanation.origin') && filled(ctx, 'explanation.details'),
 };
 
 // The simulated BankID service. See "Guards and side effects for J-015" in engines/README.md.
@@ -81,6 +98,21 @@ export const services: Record<string, Service> = {
   },
   'bankid.collect': bankidCollect,
   'bankid.cancel': async () => ({ bankid: { status: 'cancelled', hintCode: null, qr: null } }),
+  // The simulated screening and case services, for J-016 and J-017. See "Guards and side effects for
+  // J-016 and J-017" in engines/README.md.
+  'kyc.screen': async (ctx: JsonObject) => {
+    const scenario = String(getPath(ctx, 'screening.scenario') ?? 'auto');
+    if (scenario === 'error') throw new ServiceError('the screening service did not answer');
+    if (scenario === 'match') return { screening: { status: 'match' } };
+    const monthly = Number(getPath(ctx, 'customer.monthlyIncoming') ?? 0);
+    const review = filled(ctx, 'customer.pepRole') || monthly > KYC_REVIEW_MONTHLY;
+    return { screening: { status: review ? 'review' : 'cleared' } };
+  },
+  'aml.submit': async (ctx: JsonObject) => {
+    if (getPath(ctx, 'amlCase.scenario') === 'error') throw new ServiceError('the case service did not answer');
+    return { amlCase: { status: 'submitted', caseId: `AML-${randomBytes(4).toString('hex').toUpperCase()}` } };
+  },
+  'aml.report': async () => ({ amlCase: { status: 'reported' } }),
 };
 
 // Context data providers for the conformance suite's J-902. See "Providers for J-902" in engines/README.md.

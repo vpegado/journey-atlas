@@ -447,3 +447,19 @@ J-015 identifies the user against a simulated BankID service that follows the sh
 The completed order returns `"identity": { "personalNumber": "190001010000", "name": "Test Testsson", "givenName": "Test", "surname": "Testsson" }`.
 
 The QR code changes on every poll, as BankID's animated QR code does each second: `qr` is `bankid.<qrStartToken>.<time>.<authCode>`, where `time` is `polls × 2` and `authCode` is the lowercase hex HMAC-SHA256 of `time` as decimal text, keyed with the order's secret. The secret is the lowercase hex HMAC-SHA256 of `orderRef`, keyed with the text `journey-atlas-bankid-simulator`. The secret is never stored in the context.
+
+### Guards and side effects for J-016 and J-017
+
+J-016 screens a new customer's answers against a simulated sanctions and PEP screening service, and J-017 opens a case with a simulated anti-money-laundering case service. Neither keeps state: everything is in the instance's context, so all three engines answer alike. Text counts as given when it is a string that is not only whitespace.
+
+| Name | Rule |
+| --- | --- |
+| `customerIsComplete` | `customer.occupation`, `customer.address`, `customer.postalCode`, `customer.city` and `customer.taxCountry` are given |
+| `usageIsComplete` | `customer.purpose` and `customer.sourceOfFunds` are given, and `customer.monthlyIncoming` is a number, zero or more |
+| `pepRoleGiven` | `customer.pepRole` is given |
+| `screeningCleared` | `screening.status` is `cleared` |
+| `screeningNeedsReview` | `screening.status` is `review` |
+| `explanationIsComplete` | `explanation.origin` and `explanation.details` are given |
+| `kyc.screen` | Follows `screening.scenario`, which only the initial context can set, `auto` by default. `error` fails, as when the service cannot be reached. `match` returns `{ "screening": { "status": "match" } }`. `auto` returns `"review"` when `customer.pepRole` is given or `customer.monthlyIncoming` is more than 250000, and `"cleared"` otherwise |
+| `aml.submit` | Fails when `amlCase.scenario`, which only the initial context can set, is `error`. Otherwise returns `{ "amlCase": { "status": "submitted", "caseId" } }`, where `caseId` is `AML-` and eight random uppercase hex digits |
+| `aml.report` | Returns `{ "amlCase": { "status": "reported" } }` |

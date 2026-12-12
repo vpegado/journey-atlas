@@ -32,7 +32,7 @@
   }
 
   /// Every step it is given, drawn with this design system, with the actions each one fires. A
-  /// gallery app gives it the renderer fixtures, every state of J-014 and J-015.
+  /// gallery app gives it the renderer fixtures, every state of J-014 to J-017.
   public struct AtlasGallery: View {
     let entries: [GalleryEntry]
     @State private var fired: [String] = []

@@ -1,0 +1,94 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "next": {
+        "href": "/journeys/J-016/instances/fixture/events/next",
+        "method": "POST"
+      }
+    },
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "state": "about-you",
+    "version": 1,
+    "view": {
+      "children": [
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.occupation",
+            "label": "Occupation",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.address",
+            "label": "Street address",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.postalCode",
+            "label": "Postal code",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.city",
+            "label": "City",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.taxCountry",
+            "hint": "The country where you pay tax. If more than one, list them all.",
+            "label": "Country of tax residence",
+            "required": true
+          }
+        }
+      ],
+      "component": "Form@3",
+      "props": {
+        "description": "Banks must know their customers. We ask the same questions of everyone who opens an account.",
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "next",
+            "label": "Next"
+          }
+        },
+        "title": "Tell us about yourself"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "empty",
+    "journey": "J-016",
+    "locale": "en",
+    "state": "about-you"
+  }
+}

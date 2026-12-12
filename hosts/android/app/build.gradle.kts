@@ -29,7 +29,7 @@ android {
         compose = true
         buildConfig = true
     }
-    // The renderer fixtures, every state of J-014 and J-015, for the gallery.
+    // The renderer fixtures, every state of J-014 to J-017, for the gallery.
     sourceSets["main"].assets.directories.add(rootDir.resolve("../../conformance/renderer-fixtures").path)
     testOptions {
         unitTests {

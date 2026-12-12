@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** The renderer fixtures in the app's assets, every state of J-014 and J-015, for the gallery. */
+/** The renderer fixtures in the app's assets, every state of J-014 to J-017, for the gallery. */
 fun fixtures(assets: AssetManager): List<GalleryEntry> {
     fun walk(dir: String): List<String> = assets.list(dir).orEmpty().flatMap { name ->
         val path = if (dir.isEmpty()) name else "$dir/$name"

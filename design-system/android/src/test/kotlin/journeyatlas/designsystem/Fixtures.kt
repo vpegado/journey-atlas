@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** The renderer fixtures: every state of J-014 and J-015 as the engines draw it, for Android. */
+/** The renderer fixtures: every state of J-014 to J-017 as the engines draw it, for Android. */
 object Fixtures {
     val root = File(checkNotNull(System.getProperty("fixtures")) { "the fixtures property is not set" })
 

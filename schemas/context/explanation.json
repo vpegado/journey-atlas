@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Explanation",
+  "description": "What the customer says about where a flagged payment came from.",
+  "type": "object",
+  "properties": {
+    "origin": {
+      "type": "string"
+    },
+    "details": {
+      "type": "string"
+    }
+  }
+}

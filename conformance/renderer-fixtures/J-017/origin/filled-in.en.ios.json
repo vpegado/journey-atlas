@@ -1,0 +1,93 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "back": {
+        "href": "/journeys/J-017/instances/fixture/events/back",
+        "method": "POST"
+      },
+      "next": {
+        "href": "/journeys/J-017/instances/fixture/events/next",
+        "method": "POST"
+      }
+    },
+    "context": {
+      "explanation": {
+        "details": "I sold my Volvo V60 to a car dealer. I have the bill of sale.",
+        "origin": "Sale of my car"
+      },
+      "transfer": {
+        "amount": 180000,
+        "date": "2026-12-02",
+        "reference": "Volvo V60, reg ABC123",
+        "sender": "Bilhandeln i Norr AB"
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-017",
+    "links": {
+      "history": {
+        "href": "/journeys/J-017/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-017"
+      },
+      "self": {
+        "href": "/journeys/J-017/instances/fixture"
+      }
+    },
+    "state": "origin",
+    "version": 1,
+    "view": {
+      "children": [
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "explanation.origin",
+            "hint": "For example: sale of a car, an inheritance, a loan",
+            "label": "Source",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "explanation.details",
+            "hint": "Who paid you, and why",
+            "label": "Tell us more",
+            "required": true
+          }
+        }
+      ],
+      "component": "Form@3",
+      "props": {
+        "description": "Answer as precisely as you can. We may ask for documents later.",
+        "secondaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "back",
+            "label": "Back"
+          }
+        },
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "next",
+            "label": "Next"
+          }
+        },
+        "title": "Where did the money come from?"
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "filled-in",
+    "journey": "J-017",
+    "locale": "en",
+    "state": "origin"
+  }
+}

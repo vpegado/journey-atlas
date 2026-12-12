@@ -1,0 +1,107 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "back": {
+        "href": "/journeys/J-016/instances/fixture/events/back",
+        "method": "POST"
+      },
+      "next": {
+        "href": "/journeys/J-016/instances/fixture/events/next",
+        "method": "POST"
+      }
+    },
+    "context": {
+      "customer": {
+        "address": "Storgatan 1",
+        "city": "Stockholm",
+        "monthlyIncoming": 45000,
+        "occupation": "Graphic designer",
+        "postalCode": "111 22",
+        "purpose": "Receive payments from clients",
+        "sourceOfFunds": "Income from my design business",
+        "taxCountry": "Sweden"
+      },
+      "identity": {
+        "givenName": "Test",
+        "name": "Test Testsson",
+        "personalNumber": "190001010000",
+        "surname": "Testsson"
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "state": "usage",
+    "version": 1,
+    "view": {
+      "children": [
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.purpose",
+            "hint": "For example: payments from clients",
+            "label": "What is the account for?",
+            "required": true
+          }
+        },
+        {
+          "component": "MoneyField@1",
+          "props": {
+            "bind": "customer.monthlyIncoming",
+            "currency": "SEK",
+            "label": "Payments in per month, about"
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.sourceOfFunds",
+            "hint": "For example: income from your business",
+            "label": "Where does the money come from?",
+            "required": true
+          }
+        }
+      ],
+      "component": "Form@3",
+      "props": {
+        "description": "This helps us notice if something unusual happens on your account.",
+        "secondaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "back",
+            "label": "Back"
+          }
+        },
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "next",
+            "label": "Next"
+          }
+        },
+        "title": "How will you use the account?"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "filled-in",
+    "journey": "J-016",
+    "locale": "en",
+    "state": "usage"
+  }
+}

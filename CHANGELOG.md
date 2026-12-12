@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/vpegado/journey-atlas/compare/v0.14.0...v0.15.0) (2026-12-12)
+
+
+### Features
+
+* **design-system:** read unknown enum values as a fallback and check schema changes ([#31](https://github.com/vpegado/journey-atlas/issues/31)) ([801d59d](https://github.com/vpegado/journey-atlas/commit/801d59d1afe544e0c35977918d0630c5d60b6ec52d325ea89c34425a6df26106))
+
 ## [0.14.0](https://github.com/vpegado/journey-atlas/compare/v0.13.0...v0.14.0) (2026-12-12)
 
 

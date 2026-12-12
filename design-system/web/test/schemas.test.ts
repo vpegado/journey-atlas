@@ -5,6 +5,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { ELEMENTS, WEB_MAPPING } from '../src/index.ts';
+import { versionProblems } from '../scripts/schema-changes.ts';
+import type { ComponentSchema as ComponentSchemaForCheck } from '../scripts/schema-changes.ts';
 import { cleanup, mount } from './setup.ts';
 
 const SCHEMAS = fileURLToPath(new URL('../../../schemas/', import.meta.url));
@@ -83,4 +85,59 @@ test('input components are form-associated', () => {
     const ctor = ELEMENTS[WEB_MAPPING[s.component]!.tag] as unknown as { formAssociated?: boolean };
     assert.equal(Boolean(ctor.formAssociated), Boolean(s.input), s.component);
   }
+});
+
+test('every enum prop names a fallback that is one of its values', () => {
+  for (const s of schemas) {
+    for (const [prop, spec] of Object.entries(s.props) as [string, { enum?: string[]; fallback?: string }][]) {
+      if (spec.fallback !== undefined) assert.ok(spec.enum, `${s.component}.${prop}: a fallback needs an enum`);
+      if (spec.enum) assert.ok(spec.enum.includes(spec.fallback ?? ''), `${s.component}.${prop}: fallback ${spec.fallback} is one of ${spec.enum.join(', ')}`);
+    }
+  }
+});
+
+test('the schema change check refuses what installed apps cannot follow without a new major version', () => {
+  const button: ComponentSchemaForCheck = {
+    component: 'Button',
+    version: '1.4.0',
+    props: {
+      label: { type: 'text', required: true },
+      action: { type: 'action', required: true },
+      variant: { type: 'string', enum: ['primary', 'secondary'], fallback: 'secondary' },
+      size: { type: 'string', enum: ['small', 'large'] },
+    },
+  };
+  const minor = (change: (s: ComponentSchemaForCheck) => void, version = '1.5.0') => {
+    const s = structuredClone(button);
+    s.version = version;
+    change(s);
+    return versionProblems([button], [s]);
+  };
+  // Changes old apps can follow.
+  assert.deepEqual(minor((s) => (s.props.icon = { type: 'string' })), []);
+  assert.deepEqual(minor((s) => s.props.variant!.enum!.push('ghost')), []);
+  assert.deepEqual(minor((s) => delete s.props.variant!.enum), []);
+  assert.deepEqual(versionProblems([button], [button]), []);
+  // Changes they cannot, each refused at 1.5.0 and allowed at 2.0.0.
+  const breaking: [string, (s: ComponentSchemaForCheck) => void][] = [
+    ['prop "variant" was removed', (s) => delete s.props.variant],
+    ['prop "variant" became required', (s) => (s.props.variant!.required = true)],
+    ['prop "label" changed type', (s) => (s.props.label = { type: 'string', required: true })],
+    ['prop "variant" no longer takes primary', (s) => (s.props.variant!.enum = ['secondary'])],
+    ['prop "size" takes medium', (s) => s.props.size!.enum!.push('medium')],
+    ['new prop "icon" is required', (s) => (s.props.icon = { type: 'string', required: true })],
+    ['children are now drawn', (s) => (s.children = { allowed: ['Notice'] })],
+  ];
+  for (const [message, change] of breaking) {
+    const problems = minor(change);
+    assert.equal(problems.length, 1, `${message}: ${problems.join('; ')}`);
+    assert.match(problems[0]!, new RegExp(message.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(problems[0]!, /needs a new major version, 2\.0\.0/);
+    assert.deepEqual(minor(change, '2.0.0'), [], message);
+  }
+  assert.match(versionProblems([button], [])[0]!, /Button: removed/);
+  assert.match(minor(() => {}, '1.3.9')[0]!, /version went down/);
+  const form: ComponentSchemaForCheck = { component: 'Form', version: '3.3.0', props: {}, children: { allowed: ['TextField', 'Notice'], max: 5 } };
+  const narrowed = { ...form, version: '3.4.0', children: { allowed: ['TextField'], min: 1, max: 3 } };
+  assert.equal(versionProblems([form], [narrowed]).length, 3);
 });

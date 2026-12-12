@@ -117,7 +117,7 @@ Each step is one pull request that passes on its own. Steps 1 and 4 matter most 
 
 | # | Change | Scope | Areas |
 | --- | --- | --- | --- |
-| 1 | Enum `fallback` values in the component schemas, decoders that use them on iOS and Android, and the schema change check | `feat(design-system)` | `schemas/`, `design-system/`, `ios-renderer/`, `android-renderer/` |
+| 1 | Enum `fallback` values in the component schemas, the generated iOS and Android decoders that use them, and the schema change check | `feat(design-system)` | `schemas/`, `design-system/`, `.github/` |
 | 2 | Previous majors kept as `<Name>@<major>.json` and loaded by every engine; views may name any kept major | `feat(engines)` | `engines/`, `conformance/`, `schemas/` |
 | 3 | `Journey-Components` read by every engine, downgrades declared in schemas and applied per node, `Vary: Journey-Components` | `feat(engines)` | `engines/`, `conformance/`, `schemas/component.schema.json` |
 | 4 | The fallback step: `fallback` in the representation, the paused timeout with `FALLBACK_PAUSE_MAX` and `pausesOnFallback`, and both native renderers drawing it with their store links; the web renderer ignores it, since it never sends the header | `feat(engines)`, `feat(ios)`, `feat(android)` | `engines/`, `conformance/`, `journeys/J-015.json`, `ios-renderer/`, `android-renderer/` |

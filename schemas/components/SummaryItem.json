@@ -20,6 +20,7 @@
         "currency",
         "date"
       ],
+      "fallback": "text",
       "description": "How to show the value. Defaults to text."
     },
     "currency": {

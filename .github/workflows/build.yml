@@ -217,6 +217,11 @@ jobs:
           npm run typecheck
           npm test
           npm run build
+      # Changes to the component schemas that installed apps cannot follow need a new major version.
+      - name: Schema changes
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          node design-system/web/scripts/schema-changes.ts FETCH_HEAD
 
       # This repository's web front end, end to end against the Node engine.
       - name: Host

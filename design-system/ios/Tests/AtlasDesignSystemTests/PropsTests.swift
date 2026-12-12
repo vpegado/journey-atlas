@@ -53,6 +53,21 @@ import Testing
     #expect(seen.count == atlasComponents.count)
   }
 
+  /// A value from a newer version of a schema reads as the enum's fallback, so the step still draws.
+  @Test func unknownEnumValuesReadAsTheirFallback() throws {
+    let d = JSONDecoder()
+    let button = try d.decode(ButtonProps.self, from: Data(#"{"label":"Save","action":"save","variant":"ghost"}"#.utf8))
+    #expect(button.variant == .secondary)
+    let notice = try d.decode(NoticeProps.self, from: Data(#"{"tone":"celebration","message":"Done"}"#.utf8))
+    #expect(notice.tone == .info)
+    let item = try d.decode(SummaryItemProps.self, from: Data(#"{"label":"Due","value":"invoice.due","format":"duration"}"#.utf8))
+    #expect(item.format == .text)
+    let field = try d.decode(TextFieldProps.self, from: Data(#"{"label":"Code","bind":"code","inputType":"otp"}"#.utf8))
+    #expect(field.inputType == .text)
+    // Known values are read as themselves.
+    #expect(try d.decode(ButtonProps.self, from: Data(#"{"label":"Delete","action":"delete","variant":"danger"}"#.utf8)).variant == .danger)
+  }
+
   @Test func tokensAndComponents() {
     #expect(AtlasTokens.colorBackground == ColorToken(light: 0xFFFFFF, dark: 0x111318))
     #expect(AtlasTokens.space4 == 16)

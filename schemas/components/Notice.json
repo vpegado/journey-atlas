@@ -11,6 +11,7 @@
         "warning",
         "critical"
       ],
+      "fallback": "info",
       "required": true
     },
     "message": {

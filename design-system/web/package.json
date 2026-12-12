@@ -16,6 +16,7 @@
     "gallery": "node scripts/build.ts --serve",
     "docs": "node scripts/docs.ts",
     "native": "node scripts/native.ts",
+    "schema-changes": "node scripts/schema-changes.ts",
     "typecheck": "tsc -p .",
     "test": "node --test"
   },

@@ -156,6 +156,10 @@
               "minItems": 1,
               "uniqueItems": true
             },
+            "fallback": {
+              "description": "With enum: the value an app reads in place of one it does not know, so that adding a value is a minor version. Without it, adding a value is a major version.",
+              "type": "string"
+            },
             "items": {
               "enum": [
                 "string"

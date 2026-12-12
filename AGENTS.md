@@ -29,7 +29,7 @@ Tool versions are in `mise.toml`. Start Postgres first with `engines/postgres.sh
 | `hosts/elixir` | `mix deps.get`, `mix test`, `mix atlas.validate` |
 | `hosts/java` | `mvn package`, `java -jar target/journey-atlas-host.jar --validate` |
 | Conformance | `conformance/run.sh node` (or `elixir`, `java`), from the repository root |
-| `design-system/web` | `npm install`, `npm run typecheck`, `npm test`, `npm run build` |
+| `design-system/web` | `npm install`, `npm run typecheck`, `npm test`, `npm run build`, `npm run schema-changes` (compares the component schemas with `origin/main`) |
 | `web-renderer` | `npm install`, `npm run typecheck`, `npm test` |
 | `ios-renderer` | `swift test` from the repository root (the SwiftUI views build only on macOS) |
 | `android-renderer` | `./gradlew build` (needs a JDK and the Android SDK) |

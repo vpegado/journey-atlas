@@ -17,7 +17,8 @@
         "primary",
         "secondary",
         "danger"
-      ]
+      ],
+      "fallback": "secondary"
     }
   }
 }

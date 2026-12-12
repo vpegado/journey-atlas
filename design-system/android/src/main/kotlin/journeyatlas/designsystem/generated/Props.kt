@@ -2,8 +2,14 @@
 
 package journeyatlas.designsystem.generated
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 /**
  * A nested component of one kind, such as a form's submit Button. [component] is as the view names
@@ -42,11 +48,19 @@ public data class ButtonProps(
     val action: String,
     val variant: Variant? = null,
 ) {
-    @Serializable
-    public enum class Variant {
-        @SerialName("primary") Primary,
-        @SerialName("secondary") Secondary,
-        @SerialName("danger") Danger,
+    /** A value from a newer version of the schema reads as [Secondary]. */
+    @Serializable(with = Variant.Serializer::class)
+    public enum class Variant(public val value: String) {
+        Primary("primary"),
+        Secondary("secondary"),
+        Danger("danger"),
+        ;
+
+        public object Serializer : KSerializer<Variant> {
+            override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("journeyatlas.designsystem.generated.ButtonProps.Variant", PrimitiveKind.STRING)
+            override fun deserialize(decoder: Decoder): Variant = decoder.decodeString().let { v -> Variant.entries.firstOrNull { it.value == v } ?: Secondary }
+            override fun serialize(encoder: Encoder, value: Variant): Unit = encoder.encodeString(value.value)
+        }
     }
 
     public companion object {
@@ -148,12 +162,20 @@ public data class NoticeProps(
     val message: String,
     val action: Nested<ButtonProps>? = null,
 ) {
-    @Serializable
-    public enum class Tone {
-        @SerialName("info") Info,
-        @SerialName("success") Success,
-        @SerialName("warning") Warning,
-        @SerialName("critical") Critical,
+    /** A value from a newer version of the schema reads as [Info]. */
+    @Serializable(with = Tone.Serializer::class)
+    public enum class Tone(public val value: String) {
+        Info("info"),
+        Success("success"),
+        Warning("warning"),
+        Critical("critical"),
+        ;
+
+        public object Serializer : KSerializer<Tone> {
+            override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("journeyatlas.designsystem.generated.NoticeProps.Tone", PrimitiveKind.STRING)
+            override fun deserialize(decoder: Decoder): Tone = decoder.decodeString().let { v -> Tone.entries.firstOrNull { it.value == v } ?: Info }
+            override fun serialize(encoder: Encoder, value: Tone): Unit = encoder.encodeString(value.value)
+        }
     }
 
     public companion object {
@@ -206,12 +228,20 @@ public data class SummaryItemProps(
     /** A way to change this value, such as Change client. It leads to the step where the value is entered. */
     val action: Nested<ButtonProps>? = null,
 ) {
-    @Serializable
-    public enum class Format {
-        @SerialName("text") Text,
-        @SerialName("number") Number,
-        @SerialName("currency") Currency,
-        @SerialName("date") Date,
+    /** A value from a newer version of the schema reads as [Text]. */
+    @Serializable(with = Format.Serializer::class)
+    public enum class Format(public val value: String) {
+        Text("text"),
+        Number("number"),
+        Currency("currency"),
+        Date("date"),
+        ;
+
+        public object Serializer : KSerializer<Format> {
+            override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("journeyatlas.designsystem.generated.SummaryItemProps.Format", PrimitiveKind.STRING)
+            override fun deserialize(decoder: Decoder): Format = decoder.decodeString().let { v -> Format.entries.firstOrNull { it.value == v } ?: Text }
+            override fun serialize(encoder: Encoder, value: Format): Unit = encoder.encodeString(value.value)
+        }
     }
 
     public companion object {
@@ -241,12 +271,20 @@ public data class TextFieldProps(
     val required: Boolean? = null,
     val inputType: InputType? = null,
 ) {
-    @Serializable
-    public enum class InputType {
-        @SerialName("text") Text,
-        @SerialName("email") Email,
-        @SerialName("tel") Tel,
-        @SerialName("url") Url,
+    /** A value from a newer version of the schema reads as [Text]. */
+    @Serializable(with = InputType.Serializer::class)
+    public enum class InputType(public val value: String) {
+        Text("text"),
+        Email("email"),
+        Tel("tel"),
+        Url("url"),
+        ;
+
+        public object Serializer : KSerializer<InputType> {
+            override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("journeyatlas.designsystem.generated.TextFieldProps.InputType", PrimitiveKind.STRING)
+            override fun deserialize(decoder: Decoder): InputType = decoder.decodeString().let { v -> InputType.entries.firstOrNull { it.value == v } ?: Text }
+            override fun serialize(encoder: Encoder, value: InputType): Unit = encoder.encodeString(value.value)
+        }
     }
 
     public companion object {

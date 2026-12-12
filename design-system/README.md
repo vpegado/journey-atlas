@@ -84,7 +84,7 @@ The gallery shows J-014's steps, every component in both themes, and the token v
 | [`android/…/generated/Props.kt`](android/src/main/kotlin/journeyatlas/designsystem/generated/Props.kt) | One `@Serializable` class per component, in `journeyatlas.designsystem.generated` |
 
 - **Tokens** are plain values, with no SwiftUI or Compose types, so the files build anywhere; the components turn them into colours and fonts. Colours hold the light and dark value. Dimensions are in points and dp, with 1rem as 16, durations in seconds on iOS and milliseconds on Android. Font families are left out: apps use the system font.
-- **Props** cover the props only, not children, which the renderer draws from the view. Copy props are strings, since the engine resolves them. A nested component, such as a form's submit button, is `Nested<ButtonProps>`. Props from a newer minor version of a schema are ignored: Swift's decoder does that already, and Kotlin needs `ignoreUnknownKeys`.
+- **Props** cover the props only, not children, which the renderer draws from the view. Copy props are strings, since the engine resolves them. A nested component, such as a form's submit button, is `Nested<ButtonProps>`. Props from a newer minor version of a schema are ignored: Swift's decoder does that already, and Kotlin needs `ignoreUnknownKeys`. An enum prop whose schema names a `fallback` reads a value it does not know as that one, such as a button's `variant` as `secondary`, so a value added in a newer minor version still draws.
 - `atlasComponents` lists every component with its major version, for the `Journey-Components` header.
 
 The tests fail when the files are out of date, as they do for `components.md`.
@@ -132,7 +132,11 @@ cd android-renderer && ./gradlew :design-system:testDebugUnitTest verifyPaparazz
 
 ## Changing a component
 
-1. Edit its schema in `schemas/components/` and bump its version: minor for a new optional prop, major for removing or renaming a prop or changing its children. A major change needs a pattern impact check on every journey that uses the component.
+1. Edit its schema in `schemas/components/` and bump its version. Apps already installed keep the version they were built with, so a change they cannot follow is a major version:
+   - **Minor:** a new optional prop, a new value in an enum that has a `fallback`, a new allowed child.
+   - **Major:** a removed or renamed prop, a prop that becomes required or changes type, a new required prop, a removed enum value, a new value in an enum with no `fallback`, a prop that gains or loses its list of values without a `fallback`, and children that are newly drawn, no longer allowed, or fewer or more limited.
+
+   `npm run schema-changes` compares the schemas with `origin/main`, or the commit you give it, and fails on a change that needs a major version but has none; CI runs it on every pull request. Every enum prop names a `fallback`, one of its values, which the tests check. A major change needs a pattern impact check on every journey that uses the component.
 2. Update the element in `web/src/components/` and its entry in `web/src/mapping.ts`.
 3. Update the SwiftUI view in `ios/Sources/AtlasDesignSystem/Components/`, the Compose view in `android/src/main/kotlin/journeyatlas/designsystem/`, and their entry in `native-mapping.json`. A new major version is registered next to the old one, so apps keep drawing journeys that use either.
 4. Run `npm run docs`, `npm run native`, `npm test`, both platforms' tests, and the [conformance suite](../conformance/) for each engine, since the engines validate journeys against the schemas. Record the snapshots again if a component looks different on purpose.

@@ -27,7 +27,8 @@
         "email",
         "tel",
         "url"
-      ]
+      ],
+      "fallback": "text"
     }
   }
 }

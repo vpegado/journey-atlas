@@ -26,4 +26,4 @@ TEST_RUNNER_ATLAS_ENGINE=http://localhost:4001/ xcodebuild test -project Journey
 ```
 
 - **End to end.** J-014 from start to sent through the app's screens, with `performAccessibilityAudit()` on every step. Without an engine, it is skipped.
-- **Accessibility.** The audit on the home screen and on one state of each step in the gallery.
+- **Accessibility.** The audit on the home screen and on one state of each step in the gallery. Each test reports every issue the audit finds, with its element. Issues inside the system navigation bar are left out: it caps the size of its text and shows it in the Large Content Viewer, which the audit does not see.

@@ -41,6 +41,10 @@
   /// JourneyView(renderer: renderer, start: "J-014")
   /// JourneyView(renderer: renderer, instance: url.path)   // from a Universal Link
   /// ```
+  ///
+  /// In a sheet or in part of a screen, ``onInstance(_:)`` keeps the instance so it can be opened
+  /// again, ``onFinish(_:)`` says when it has ended, and ``scrolls(_:)`` places it inside a screen
+  /// that scrolls.
   public struct JourneyView: View {
     private enum Source {
       case start(String, JSONValue?)
@@ -52,6 +56,9 @@
     private let source: Source
     @State private var model: JourneyModel
     @State private var loadingShown = false
+    private var scrollsContent = true
+    private var instanceChanged: ((String) -> Void)?
+    private var finished: ((String) -> Void)?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
@@ -79,6 +86,29 @@
     /// The model, for a host that drives it itself, such as to fire `back` from its own button.
     public var journey: JourneyModel { model }
 
+    /// Whether the journey scrolls itself and fills the space it is given, as it does by default.
+    /// Pass `false` to place it inside a screen that scrolls, where it takes the height of its step.
+    public func scrolls(_ scrolls: Bool) -> JourneyView {
+      var view = self
+      view.scrollsContent = scrolls
+      return view
+    }
+
+    /// Called with the instance's path once it is known, and again if it changes, so the host can
+    /// open the same instance later, such as after a sheet is closed half-way.
+    public func onInstance(_ action: @escaping (String) -> Void) -> JourneyView {
+      var view = self
+      view.instanceChanged = action
+      return view
+    }
+
+    /// Called with the outcome once the journey has ended, such as `sent`, so the host can move on.
+    public func onFinish(_ action: @escaping (String) -> Void) -> JourneyView {
+      var view = self
+      view.finished = action
+      return view
+    }
+
     public var body: some View {
       content
         .task { await load() }
@@ -92,7 +122,19 @@
           for await _ in NetworkPath.restored() { await model.sync() }
         }
         .onChange(of: model.stepIdentity) { announceScreenChange() }
+        // Tells the host the instance, and that the journey has ended. A preview has no instance.
+        .onChange(of: model.step?.href, initial: true) { _, href in
+          if let href, !href.isEmpty, !model.isPreview { instanceChanged?(href) }
+        }
+        .onChange(of: FinishKey(href: model.step?.href, outcome: model.step?.outcome), initial: true) { _, key in
+          if let outcome = key.outcome, !model.isPreview { finished?(outcome) }
+        }
         .onChange(of: model.notice) { _, notice in if let notice { announce(notice.text) } }
+    }
+
+    private struct FinishKey: Equatable {
+      let href: String?
+      let outcome: String?
     }
 
     private struct FollowKey: Hashable {
@@ -103,19 +145,21 @@
 
     @ViewBuilder private var content: some View {
       if let step = model.step {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 16) {
-            if let notice = model.notice { NoticeBanner(notice: notice) }
-            stepContent(step)
-          }
-          .padding()
-          .frame(maxWidth: .infinity, alignment: .leading)
+        let page = VStack(alignment: .leading, spacing: 16) {
+          if let notice = model.notice { NoticeBanner(notice: notice) }
+          stepContent(step)
         }
-        .id(model.stepIdentity)
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if scrollsContent {
+          ScrollView { page }.id(model.stepIdentity)
+        } else {
+          page.id(model.stepIdentity)
+        }
       } else if let failure = model.failure {
         NoticeBanner(notice: failure).padding()
       } else if loadingShown {
-        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        ProgressView().padding().frame(maxWidth: .infinity, maxHeight: scrollsContent ? .infinity : nil)
       } else {
         Color.clear.task {
           // A fast answer shows no flash: the indicator appears only after a short wait.

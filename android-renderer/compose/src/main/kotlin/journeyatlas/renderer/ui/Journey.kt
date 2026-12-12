@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,19 +80,50 @@ public class JourneyRenderer(
 
 /** Starts an instance of a journey, with an optional initial context, and shows it. */
 @Composable
-public fun Journey(renderer: JourneyRenderer, start: String, context: JsonElement? = null, modifier: Modifier = Modifier) {
-    val model = remember(renderer) { JourneyModel(renderer.client, renderer.messages, renderer.cache) }
+public fun Journey(
+    renderer: JourneyRenderer,
+    start: String,
+    context: JsonElement? = null,
+    modifier: Modifier = Modifier,
+    options: JourneyOptions = JourneyOptions(),
+) {
+    val model = remember(renderer, start, context) { JourneyModel(renderer.client, renderer.messages, renderer.cache) }
     LaunchedEffect(model) { if (model.state.value.step == null) model.start(start, context) }
-    Journey(renderer, model, modifier)
+    Journey(renderer, model, modifier, options)
 }
 
-/** Shows an instance by its URL or path, such as one from an App Link. */
+/** Shows an instance by its URL or path, such as one from an App Link or one [JourneyOptions.onInstance] gave. */
 @Composable
-public fun Journey(renderer: JourneyRenderer, instance: String, modifier: Modifier = Modifier) {
-    val model = remember(renderer) { JourneyModel(renderer.client, renderer.messages, renderer.cache) }
+public fun Journey(renderer: JourneyRenderer, instance: String, modifier: Modifier = Modifier, options: JourneyOptions = JourneyOptions()) {
+    val model = remember(renderer, instance) { JourneyModel(renderer.client, renderer.messages, renderer.cache) }
     LaunchedEffect(model) { if (model.state.value.step == null) model.open(instance) }
-    Journey(renderer, model, modifier)
+    Journey(renderer, model, modifier, options)
 }
+
+/**
+ * How a journey sits in the host's screens. The defaults suit a journey that has a screen of its
+ * own; a journey in a sheet or in part of a screen changes some of them.
+ */
+public data class JourneyOptions(
+    /**
+     * Whether the journey scrolls itself and fills the space it is given. Turn it off to place the
+     * journey inside a screen that scrolls, where it then takes the height of its step.
+     */
+    val scrolls: Boolean = true,
+    /**
+     * Whether the system back fires the step's `back` action when it has one. Turn it off where back
+     * should leave the host's screen at once, and fire `back` from the host's own button with
+     * [JourneyModel.back].
+     */
+    val handlesBack: Boolean = true,
+    /**
+     * Called with the instance's path once it is known, and again if it changes, so the host can
+     * open the same instance later, such as after a sheet is closed half-way.
+     */
+    val onInstance: (String) -> Unit = {},
+    /** Called with the outcome once the journey has ended, such as `sent`, so the host can move on. */
+    val onFinish: (String) -> Unit = {},
+)
 
 /**
  * One journey: its current step, drawn with the host's components, and the notices around it. It
@@ -99,13 +131,19 @@ public fun Journey(renderer: JourneyRenderer, instance: String, modifier: Modifi
  * system back fires the step's `back` action when it has one, and otherwise leaves to the host.
  */
 @Composable
-public fun Journey(renderer: JourneyRenderer, model: JourneyModel, modifier: Modifier = Modifier) {
+public fun Journey(renderer: JourneyRenderer, model: JourneyModel, modifier: Modifier = Modifier, options: JourneyOptions = JourneyOptions()) {
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
     val headingFocus = remember { FocusRequester() }
     val step = state.step
 
-    BackHandler(enabled = state.offers("back")) { scope.launch { model.back() } }
+    BackHandler(enabled = options.handlesBack && state.offers("back")) { scope.launch { model.back() } }
+
+    // Tells the host the instance, and that the journey has ended. A preview has no instance to tell.
+    val onInstance by rememberUpdatedState(options.onInstance)
+    val onFinish by rememberUpdatedState(options.onFinish)
+    LaunchedEffect(step?.href) { step?.href?.takeIf { it.isNotEmpty() && !model.isPreview }?.let { onInstance(it) } }
+    LaunchedEffect(step?.href, step?.outcome) { step?.outcome?.takeUnless { model.isPreview }?.let { onFinish(it) } }
 
     // Follows the instance while the app is in the foreground, and not once the journey has ended.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -146,7 +184,7 @@ public fun Journey(renderer: JourneyRenderer, model: JourneyModel, modifier: Mod
         when {
             step != null -> key(state.stepIdentity) {
                 Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                    (if (options.scrolls) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     state.notice?.let { NoticeBanner(it) }
@@ -154,7 +192,7 @@ public fun Journey(renderer: JourneyRenderer, model: JourneyModel, modifier: Mod
                 }
             }
             state.failure != null -> Box(Modifier.padding(16.dp)) { NoticeBanner(state.failure!!) }
-            else -> Loading()
+            else -> Loading(options.scrolls)
         }
     }
 }
@@ -214,11 +252,15 @@ internal fun UnsupportedStep(text: String, action: Pair<String, () -> Unit>?) {
 
 /** A progress indicator, after a short wait, so a fast answer shows no flash. */
 @Composable
-private fun Loading() {
+private fun Loading(fills: Boolean) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(400)
         shown = true
     }
-    if (shown) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    if (shown) {
+        Box(if (fills) Modifier.fillMaxSize() else Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+    }
 }

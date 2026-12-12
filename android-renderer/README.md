@@ -86,7 +86,7 @@ Each registered composable gets its decoded props and a `RenderScope`:
 | `valueAt(path)`, `formatted(path, format, currency)` | A context value, raw or formatted for the step's language |
 | `headingModifier` | For the step's heading: marks it as one, and takes focus when a new step appears, so TalkBack announces it |
 
-A node whose component or major version the registry has no composable for, or whose props do not decode, makes the whole step show the fallback: it says the step needs a newer app, and offers to continue in the browser when `webBase` is set. The step's actions are left out.
+The engine sends a [fallback step](../engines/README.md#fallback-steps) when the app lacks a component the step needs, even after stepping down to older versions. The renderer then says the step needs a newer version of the app, and offers **Update the app**, at the app's Google Play page, and **Continue in the browser**, at the same instance on the web when `webBase` is set. The step has no actions, and the change stream moves the app on if the step is finished in the browser. The Google Play page comes from the app's package name, and is offered only when Google Play installed the app; a debug build or one from elsewhere has none, and the button is left out. The app makes the same check itself, as a safety net: a node whose component or major version the registry has no composable for, or whose props do not decode, shows the same fallback.
 
 ## How it works
 

@@ -52,7 +52,7 @@
 
   "machine": {
     "initial": "choose-device",
-    "anyState": { "timeout": { "after": "PT10M", "target": "abandoned" } },
+    "anyState": { "timeout": { "after": "PT10M", "target": "abandoned", "pausesOnFallback": false } },
     "guards": {
       "bankidComplete": "The BankID order is complete: the user approved it in the app",
       "bankidFailed": "The BankID order failed: cancelled in the app, expired, or refused"

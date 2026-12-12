@@ -15,6 +15,7 @@ export interface Config {
   analyticsLog: string;
   timerPollMs: number;
   invokeTimeoutMs: number;
+  fallbackPauseMaxMs: number;
   defaultLocale: string;
   coverageFiles: string[];
   inspector: boolean;
@@ -36,6 +37,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     analyticsLog: env.ANALYTICS_LOG === '-' ? '-' : fromRoot(env.ANALYTICS_LOG ?? 'hosts/node/data/analytics.ndjson'),
     timerPollMs: Number(env.TIMER_POLL_MS ?? 1000),
     invokeTimeoutMs: Number(env.INVOKE_TIMEOUT_MS ?? 10_000),
+    fallbackPauseMaxMs: Number(env.FALLBACK_PAUSE_MAX_MS ?? 30 * 24 * 3600 * 1000),
     defaultLocale: env.DEFAULT_LOCALE ?? 'en',
     coverageFiles: list(env.COVERAGE_FILES ?? 'conformance/coverage.ndjson'),
     inspector: env.INSPECTOR === 'true',

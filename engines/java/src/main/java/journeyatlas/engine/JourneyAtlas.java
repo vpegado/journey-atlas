@@ -96,6 +96,7 @@ public final class JourneyAtlas implements AutoCloseable {
         private Consumer<Map<String, Object>> analytics = event -> {};
         private Supplier<? extends Iterable<?>> coverage = List::of;
         private Duration invokeTimeout = Duration.ofSeconds(10);
+        private Duration fallbackPauseMax = Duration.ofDays(30);
         private boolean sweepTimers = true;
         private boolean inspector = false;
         private Duration timerPoll = Duration.ofSeconds(1);
@@ -189,6 +190,12 @@ public final class JourneyAtlas implements AutoCloseable {
             return this;
         }
 
+        /** The longest a fallback step pauses an instance's timer. Default 30 days. */
+        public Builder fallbackPauseMax(Duration max) {
+            fallbackPauseMax = max;
+            return this;
+        }
+
         /**
          * Whether to serve GET /journeys/{id}/definition and POST /journeys/{id}/states/{state}/preview,
          * which show how journeys work inside. Default false.
@@ -263,7 +270,7 @@ public final class JourneyAtlas implements AutoCloseable {
                 }
             }
             Engine engine = new Engine(c.journeys(), store, c.schemas(), c.copy(), c.registry(),
-                    new Engine.Options(invokeTimeout.toMillis(), basePath, defaultLocale, analytics, coverage, inspector));
+                    new Engine.Options(invokeTimeout.toMillis(), basePath, defaultLocale, analytics, coverage, inspector, fallbackPauseMax.toMillis()));
             Changes changes = new Changes(store);
             ScheduledExecutorService sweeper = null;
             if (sweepTimers) {

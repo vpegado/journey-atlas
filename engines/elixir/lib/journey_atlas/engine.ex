@@ -53,6 +53,7 @@ defmodule JourneyAtlas.Engine do
     options = %{
       default_locale: Keyword.get(opts, :default_locale, "en"),
       invoke_timeout_ms: Keyword.get(opts, :invoke_timeout_ms, 10_000),
+      fallback_pause_max_ms: Keyword.get(opts, :fallback_pause_max_ms, 30 * 24 * 3600 * 1000),
       base_path: opts |> Keyword.get(:base_path, "") |> String.trim_trailing("/"),
       inspector: Keyword.get(opts, :inspector, false),
       coverage: Keyword.get(opts, :coverage, fn -> [] end)
@@ -430,10 +431,10 @@ defmodule JourneyAtlas.Engine do
 
   defp timer_for(journey, state_name, now) do
     if journey.states[state_name].final or journey.timers == [] do
-      %{timer_event: nil, timer_due: nil}
+      %{timer_event: nil, timer_due: nil, timer_left: nil}
     else
       next = Enum.min_by(journey.timers, & &1.after)
-      %{timer_event: next.event, timer_due: now + next.after}
+      %{timer_event: next.event, timer_due: now + next.after, timer_left: nil}
     end
   end
 
@@ -462,11 +463,53 @@ defmodule JourneyAtlas.Engine do
 
   def etag(instance), do: "\"v#{instance.etag}\""
 
-  # A view fitted to the app's component versions, when it said which it has, with its copy resolved.
-  defp draw(view, rt, opts, nil), do: Copy.resolve_view(view, rt.catalog, rt.schemas, opts)
+  # A step's view fitted to the app's component versions, when it said which it has, with its copy
+  # resolved; or, when the app still lacks a component after fitting, a fallback in its place.
+  defp draw_step(nil, _rt, _opts, _components), do: %{"view" => nil}
+  defp draw_step(view, rt, opts, nil), do: %{"view" => Copy.resolve_view(view, rt.catalog, rt.schemas, opts)}
 
-  defp draw(view, rt, opts, components),
-    do: view |> Schemas.fit(rt.schemas, components) |> Copy.resolve_view(rt.catalog, rt.schemas, opts)
+  defp draw_step(view, rt, opts, components) do
+    fitted = Schemas.fit(view, rt.schemas, components)
+
+    case Schemas.missing(fitted, rt.schemas, components) do
+      [] -> %{"view" => Copy.resolve_view(fitted, rt.catalog, rt.schemas, opts)}
+      lacking -> %{"view" => nil, "fallback" => %{"reason" => "update", "components" => lacking}}
+    end
+  end
+
+  @doc """
+  Pauses the instance's timer when it was just answered with a fallback step, and resumes it when
+  it was answered without one, so updating the app does not abandon the journey. Only the timer
+  changes, through the instance's process so its copy stays current. A pause lasts at most
+  `:fallback_pause_max_ms`: the paused deadline is that much later than the running one, so the
+  sweeper fires it then. A timer with pausesOnFallback false is left running.
+  """
+  def settle_timer(%{final: true}, _fallback?), do: :ok
+  def settle_timer(%{timer_event: nil}, _fallback?), do: :ok
+  def settle_timer(%{timer_due: nil}, _fallback?), do: :ok
+
+  def settle_timer(instance, fallback?) do
+    now = System.system_time(:millisecond)
+    left = Map.get(instance, :timer_left)
+
+    cond do
+      fallback? and left == nil ->
+        timer = Enum.find(definition_for(instance).timers, &(&1.event == instance.timer_event))
+
+        if timer && timer.pauses_on_fallback do
+          left = max(0, instance.timer_due - now)
+          Instance.call(instance.id, {:set_timer, instance.etag, now + runtime().fallback_pause_max_ms + left, left})
+        end
+
+      not fallback? and left != nil ->
+        Instance.call(instance.id, {:set_timer, instance.etag, min(instance.timer_due, now + left), nil})
+
+      true ->
+        :ok
+    end
+
+    :ok
+  end
 
   def representation(instance, locale, channel, components \\ nil) do
     rt = runtime()
@@ -499,7 +542,6 @@ defmodule JourneyAtlas.Engine do
       "version" => journey.version,
       "instance" => instance.id,
       "state" => instance.state,
-      "view" => state.view && draw(state.view, rt, opts, components),
       "context" => instance.context,
       "actions" => actions,
       "links" => %{
@@ -508,6 +550,9 @@ defmodule JourneyAtlas.Engine do
         "history" => %{"href" => "#{base}/history"}
       }
     }
+    |> Map.merge(draw_step(state.view, rt, opts, components))
+    # A step the app cannot draw offers no actions, so nothing is sent from a step nobody saw.
+    |> then(&if(Map.has_key?(&1, "fallback"), do: Map.put(&1, "actions", %{}), else: &1))
     |> then(&if(state.final, do: Map.put(&1, "outcome", state.outcome), else: &1))
   end
 
@@ -573,11 +618,11 @@ defmodule JourneyAtlas.Engine do
       "journey" => journey.id,
       "version" => journey.version,
       "state" => state.name,
-      "view" => state.view && draw(state.view, rt, opts, components),
       "context" => context,
       "actions" => actions,
       "links" => %{"journey" => %{"href" => href}, "definition" => %{"href" => "#{href}/definition"}}
     }
+    |> Map.merge(draw_step(state.view, rt, opts, components))
     |> then(&if(state.final, do: Map.put(&1, "outcome", state.outcome), else: &1))
     |> then(fn p ->
       if state.always,

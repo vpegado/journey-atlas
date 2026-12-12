@@ -30,6 +30,7 @@ The three hosts in [`hosts/`](../hosts/) read the same environment variables. Pa
 | `ANALYTICS_LOG` | `hosts/<engine>/data/analytics.ndjson` | Analytics events, one JSON object per line; `-` for stdout |
 | `TIMER_POLL_MS` | `1000` | How often the timer sweeper looks for due deadlines |
 | `INVOKE_TIMEOUT_MS` | `10000` | How long a side effect or a provider may run. One that has not answered by then has failed |
+| `FALLBACK_PAUSE_MAX_MS` | `2592000000` (30 days) | The longest a [fallback step](#fallback-steps) pauses an instance's timer |
 | `DEFAULT_LOCALE` | `en` | Product default locale, used when no requested language is supported |
 | `COVERAGE_FILES` | `conformance/coverage.ndjson` | Colon-separated analytics logs from test runs, for the health dashboard's coverage. Missing files are skipped |
 | `INSPECTOR` | `false` | `true` serves the [inspector](#inspector)'s endpoints |
@@ -52,7 +53,7 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - A copy key is missing from the catalog, or, for `golden` and `core` journeys, is missing in any of the journey's locales.
 - `examples`, of the journey or of a state, when present, is not an object of named contexts, or an example is not an object or has a top-level key the journey's `context` does not declare.
 - A state's example has the same name as one of the journey's.
-- An `anyState` timer's `after` is not an ISO 8601 duration made of weeks, days, hours, minutes and seconds.
+- An `anyState` timer's `after` is not an ISO 8601 duration made of weeks, days, hours, minutes and seconds, or its `pausesOnFallback` is not `true` or `false`.
 - A `health` block, when present, names a dimension other than the five below, a metric that is not in the catalogue or that measures another dimension, has thresholds that are not numbers or are in the wrong order for the metric's direction, or leaves out a dimension.
 
 **Component versions.** The engine keeps every major version of a component it is given: the design system's current schema, such as `Form.json` at 4.0.0, and each previous major version kept beside it, such as `Form@3.json` at 3.2.0, for apps that lag behind. A view's `Form@3` is checked against version 3, and its copy resolved by version 3's props; `Form`, with no version, means the latest kept. Two schemas of a component with the same major version stop the engine. File names do not matter to the engine, only each schema's `component` and `version`.
@@ -90,7 +91,7 @@ Like an initial context, an example may only use top-level keys the journey's `c
 
 ### Transitions
 
-A transition is written as a target name, or as an object with `target`, and optionally `guard`, `invoke`, `onError` and `checkRequired`. `anyState` entries with `after` are timers; entries without it are events allowed in every non-final state.
+A transition is written as a target name, or as an object with `target`, and optionally `guard`, `invoke`, `onError` and `checkRequired`. `anyState` entries with `after` are timers; entries without it are events allowed in every non-final state. A timer may set `"pausesOnFallback": false`, for a deadline outside the journey that a [fallback step](#fallback-steps) must not pause.
 
 `"checkRequired": false` marks a way out of a step that does not need its fields filled in, such as Back or Cancel on a form:
 
@@ -142,11 +143,12 @@ The response is the new state's representation.
 | `state` | Current state |
 | `outcome` | Only in a final state: its outcome |
 | `view` | The state's view with every copy key resolved, or `null` |
+| `fallback` | Only when the app cannot draw the step: `{ "reason": "update", "components": ["Form@4"] }`, with `view` `null`. See [Fallback steps](#fallback-steps) |
 | `context` | The instance's context |
 | `actions` | Available transitions, each `{ "method": "POST", "href": … }` |
 | `links` | `self`, `journey` and `history` |
 
-An action is listed when its guard passes on the current context. If the current view has input fields, a guarded action is listed anyway, because the submitted values decide the guard, and it is checked again when the event arrives. Final states have no actions.
+An action is listed when its guard passes on the current context. If the current view has input fields, a guarded action is listed anyway, because the submitted values decide the guard, and it is checked again when the event arrives. Final states and fallback steps have no actions.
 
 Headers: `ETag: "v<n>"` where `n` starts at 1 and grows by one per transition, `Content-Language`, and `Vary: Accept-Language, Journey-Components`.
 
@@ -154,11 +156,25 @@ Headers: `ETag: "v<n>"` where `n` starts at 1 and grows by one per transition, `
 
 A client may send the component versions it can draw in `Journey-Components`, such as `Button@1, Form@3, TextField@2`; the iOS and Android renderers do. The engine then fits the view to it before resolving copy, from the innermost nodes out:
 
-1. A node at a version the app has, or of a component the app does not list at all, stays as it is.
+1. A node at a version the app has stays as it is.
 2. A node at a version the app lacks steps down one major at a time with each version's `downgrade`, until it reaches a version the app has. It then names that version, such as `Form@3`, and its copy is resolved by that version's props.
-3. The result is checked against the older version's schema, as a view is when its journey loads. A node with no way down, or whose result does not pass, stays as it is, and the app shows what it does with a version it lacks.
+3. The result is checked against the older version's schema, as a view is when its journey loads. A node with no way down, or whose result does not pass, stays as it is.
+4. If any node is still at a version the app lacks, or is of a component the app does not list at all, the step is a [fallback](#fallback-steps).
 
 Without the header the view is drawn as written, which is what the web renderer gets. The same applies to previews. The `ETag` is the instance's version either way, so apps that see a step in different versions send events against the same state.
+
+#### Fallback steps
+
+A step the app cannot draw is sent with `view` `null`, no actions, and `fallback`: `reason` is `update`, and `components` lists what the app lacks, such as `["Form@4"]`. Nothing can be sent from a step nobody saw, and nothing about the instance changes: its version, `ETag`, context and history stay as they were. The app says the step needs a newer version of the app, and offers its store page and the same instance on the web. The change stream still runs, so a step finished in the browser moves the app on.
+
+While a step is a fallback, the instance's timer is paused, so updating the app does not abandon the journey:
+
+- **Pause.** An answer with a fallback stops the timer and keeps the time it had left. Only the timer is written; another answer with a fallback while it is paused changes nothing.
+- **Resume.** An answer without a fallback, in any channel, such as the browser or the updated app, starts the timer again with the time it had left. An event resets the timer as it always does.
+- **Limit.** A pause lasts at most `FALLBACK_PAUSE_MAX_MS`, after which the timer runs again with the time it had left, so an instance whose person never updates still ends.
+- **Opting out.** A timer with `"pausesOnFallback": false` runs on. It is for a deadline outside the journey, such as J-015's BankID order, which expires on its own.
+
+A preview shows a fallback the same way, with its actions, since it has no instance or timer.
 
 ### Copy
 

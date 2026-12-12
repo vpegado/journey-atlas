@@ -92,6 +92,26 @@ export class Schemas {
   }
 
   /**
+   * The components of a view, as `Name@major`, that the app does not have: after fitting, a step
+   * with any of them cannot be drawn there, and is sent as a fallback.
+   */
+  missing(node: ViewNode, app: AppComponents): string[] {
+    const out = new Set<string>();
+    const walk = (n: ViewNode) => {
+      const schema = this.get(n.component);
+      if (!schema) return;
+      const { name } = parseComponentRef(n.component);
+      if (!app.get(name)?.has(schema.major)) out.add(`${name}@${schema.major}`);
+      for (const [prop, value] of Object.entries(n.props ?? {})) {
+        if (schema.props?.[prop]?.component && isPlainObject(value) && typeof value.component === 'string') walk(value as unknown as ViewNode);
+      }
+      for (const child of n.children ?? []) walk(child);
+    };
+    walk(node);
+    return [...out].sort();
+  }
+
+  /**
    * The view as an app with only `app`'s versions can draw it. Nested components and children come
    * first; then each node at a major the app lacks steps down one major at a time with its schema's
    * downgrade, until it reaches one the app has, and the result is checked against that version's

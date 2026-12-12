@@ -79,10 +79,12 @@ export type JourneyHandler = (req: IncomingMessage, res: ServerResponse, next?: 
 
 export function createHandler(engine: Engine, { defaultLocale, coverage = () => [], changes, inspector = false }: HandlerOptions): JourneyHandler {
   const basePath = engine.basePath;
-  const instanceResponse = (req: IncomingMessage, res: ServerResponse, instance: Instance, status: number, extra: Record<string, string> = {}) => {
+  const instanceResponse = async (req: IncomingMessage, res: ServerResponse, instance: Instance, status: number, extra: Record<string, string> = {}) => {
     const journey = engine.definitionFor(instance);
     const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
-    send(res, status, engine.representation(instance, { locale, channel: channelOf(req), components: componentsOf(req) }), {
+    const representation = engine.representation(instance, { locale, channel: channelOf(req), components: componentsOf(req) });
+    await engine.settleTimer(instance, representation.fallback !== undefined);
+    send(res, status, representation, {
       ETag: etagOf(instance),
       'Content-Language': locale,
       Vary: VARY,
@@ -128,7 +130,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     engine.journey(id);
     const body = await readJson(req);
     const instance = await engine.start(id, body, channelOf(req));
-    instanceResponse(req, res, instance, 201, { Location: `${basePath}/journeys/${id}/instances/${instance.id}` });
+    await instanceResponse(req, res, instance, 201, { Location: `${basePath}/journeys/${id}/instances/${instance.id}` });
   };
 
   const getInstance: Handler = async (req, res, [id = '', iid = '']) => instanceResponse(req, res, await engine.get(id, iid), 200);
@@ -140,9 +142,9 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     try {
       const ifMatch = req.headers['if-match'];
       const instance = await engine.fire(id, iid, event, body, { ...(ifMatch ? { ifMatch } : {}), channel: channelOf(req) });
-      instanceResponse(req, res, instance, 200);
+      await instanceResponse(req, res, instance, 200);
     } catch (e) {
-      if (e instanceof PreconditionFailed) instanceResponse(req, res, e.instance, 412);
+      if (e instanceof PreconditionFailed) await instanceResponse(req, res, e.instance, 412);
       else throw e;
     }
   };

@@ -21,6 +21,7 @@ defmodule JourneyAtlasHost.Config do
         end,
       timer_poll_ms: env_int("TIMER_POLL_MS", 1000),
       invoke_timeout_ms: env_int("INVOKE_TIMEOUT_MS", 10_000),
+      fallback_pause_max_ms: env_int("FALLBACK_PAUSE_MAX_MS", 30 * 24 * 3600 * 1000),
       default_locale: System.get_env("DEFAULT_LOCALE", "en"),
       coverage_files: env_list("COVERAGE_FILES", "conformance/coverage.ndjson"),
       inspector: System.get_env("INSPECTOR") == "true"

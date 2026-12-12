@@ -18,6 +18,7 @@ defmodule JourneyAtlas.Store do
       timer_event text, timer_due bigint,
       created_at text NOT NULL, updated_at text NOT NULL)
     """,
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS timer_left bigint",
     "CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL",
     """
     CREATE TABLE IF NOT EXISTS history (
@@ -105,14 +106,14 @@ defmodule JourneyAtlas.Store do
   def get(id) do
     rows =
       query(
-        "SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due FROM instances WHERE id = $1",
+        "SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left FROM instances WHERE id = $1",
         [id]
       )
 
     case rows do
-      [[journey, version, state, context, etag, final, outcome, timer_event, timer_due]] ->
+      [[journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left]] ->
         %{id: id, journey: journey, version: version, state: state, context: JSON.decode!(context), etag: etag,
-          final: final, outcome: outcome, timer_event: timer_event, timer_due: timer_due}
+          final: final, outcome: outcome, timer_event: timer_event, timer_due: timer_due, timer_left: timer_left}
 
       [] ->
         nil
@@ -126,7 +127,7 @@ defmodule JourneyAtlas.Store do
         """
         WITH u AS (
           UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7,
-            timer_event = $8, timer_due = $9, updated_at = $14
+            timer_event = $8, timer_due = $9, timer_left = NULL, updated_at = $14
           WHERE id = $1 AND etag = $2 RETURNING id)
         INSERT INTO history (instance, seq, event, from_state, to_state, channel, at)
         SELECT id, $5, $10, $11, $12, $13, $14 FROM u
@@ -134,6 +135,17 @@ defmodule JourneyAtlas.Store do
         [i.id, expected, i.state, JSON.encode!(i.context), i.etag, i.final, i.outcome, i.timer_event, i.timer_due,
          e.event, e.from, e.to, e.channel, e.at]
       )
+
+    n == 1
+  end
+
+  @doc """
+  Pauses or resumes the instance's timer for a fallback step: only the timer columns change, and
+  only while the instance is still at `etag`, since a transition sets its own timer.
+  """
+  def set_timer(id, etag, due, left) do
+    %{num_rows: n} =
+      execute("UPDATE instances SET timer_due = $3, timer_left = $4 WHERE id = $1 AND etag = $2", [id, etag, due, left])
 
     n == 1
   end

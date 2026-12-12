@@ -14,6 +14,8 @@
     public let messages: Messages
     /// The last step of each instance this renderer showed, so opening one again shows it at once.
     public let cache = StepCache()
+    /// The app's App Store page, for **Update the app** on a step the app cannot draw.
+    public let appStore: AppStore
 
     public init(
       engine: URL,
@@ -28,6 +30,7 @@
       let configuration = EngineConfiguration(
         engine: engine, channel: channel, languages: languages, components: registry.components, headers: headers)
       self.client = EngineClient(configuration: configuration, transport: transport)
+      self.appStore = AppStore(transport: transport)
       self.registry = registry
       self.webBase = webBase
       self.messages = messages
@@ -56,6 +59,7 @@
     private let source: Source
     @State private var model: JourneyModel
     @State private var loadingShown = false
+    @State private var appPage: URL?
     private var scrollsContent = true
     private var instanceChanged: ((String) -> Void)?
     private var finished: ((String) -> Void)?
@@ -170,13 +174,19 @@
     }
 
     @ViewBuilder private func stepContent(_ step: Step) -> some View {
-      if let view = step.view {
-        if renderer.registry.unsupported(in: view).isEmpty {
-          RenderContext(node: view, model: model, registry: renderer.registry).render(view)
-        } else {
-          UnsupportedStepView(text: model.text(.unsupported), action: browserLink(step))
-        }
+      // The engine sends a fallback when the app lacks a component the step needs; the app's own
+      // check stays, for a step drawn for components that did not match, such as from a cache.
+      if step.fallback != nil || step.view.map({ !renderer.registry.unsupported(in: $0).isEmpty }) == true {
+        UnsupportedStepView(text: model.text(.unsupported), update: storeLink, browser: browserLink(step))
+          .task { appPage = await renderer.appStore.appPage() }
+      } else if let view = step.view {
+        RenderContext(node: view, model: model, registry: renderer.registry).render(view)
       }
+    }
+
+    private var storeLink: (String, () -> Void)? {
+      guard let appPage else { return nil }
+      return (model.text(.updateApp), { openURL(appPage) })
     }
 
     private func browserLink(_ step: Step) -> (String, () -> Void)? {
@@ -220,16 +230,25 @@
     }
   }
 
-  /// In place of a step with a component the app cannot draw: it says so, and offers the web.
-  /// Its actions are left out, so no one sends an event from a step they cannot see.
+  /// In place of a step with a component the app cannot draw: it says so, and offers the app's
+  /// store page and the web. Its actions are left out, so no one sends an event from a step they
+  /// cannot see.
   struct UnsupportedStepView: View {
     let text: String
-    let action: (String, () -> Void)?
+    let update: (String, () -> Void)?
+    let browser: (String, () -> Void)?
 
     var body: some View {
       VStack(alignment: .leading, spacing: 12) {
         Text(text).font(.headline).accessibilityAddTraits(.isHeader)
-        if let action { Button(action.0, action: action.1).buttonStyle(.borderedProminent) }
+        if let update { Button(update.0, action: update.1).buttonStyle(.borderedProminent) }
+        if let browser {
+          if update == nil {
+            Button(browser.0, action: browser.1).buttonStyle(.borderedProminent)
+          } else {
+            Button(browser.0, action: browser.1).buttonStyle(.bordered)
+          }
+        }
       }
     }
   }

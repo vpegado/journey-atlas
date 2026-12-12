@@ -90,6 +90,36 @@ defmodule JourneyAtlas.Schemas do
   end
 
   @doc """
+  The components of a view, as `Name@major`, that the app does not have: after fitting, a step
+  with any of them cannot be drawn there, and is sent as a fallback.
+  """
+  def missing(node, schemas, app) do
+    node |> collect_missing(schemas, app, MapSet.new()) |> Enum.sort()
+  end
+
+  defp collect_missing(node, schemas, app, acc) do
+    case is_map(node) && get(schemas, node["component"]) do
+      schema when is_map(schema) ->
+        {name, _} = parse_ref(node["component"])
+        has = Map.get(app, name, MapSet.new())
+        acc = if MapSet.member?(has, schema["major"]), do: acc, else: MapSet.put(acc, "#{name}@#{schema["major"]}")
+        specs = Map.get(schema, "props") || %{}
+
+        acc =
+          Enum.reduce(node["props"] || %{}, acc, fn {prop, value}, acc ->
+            if specs[prop]["component"] && is_map(value) && is_binary(value["component"]),
+              do: collect_missing(value, schemas, app, acc),
+              else: acc
+          end)
+
+        Enum.reduce(List.wrap(node["children"]), acc, &collect_missing(&1, schemas, app, &2))
+
+      _ ->
+        acc
+    end
+  end
+
+  @doc """
   The view as an app with only `app`'s versions can draw it. Nested components and children come
   first; then each node at a major the app lacks steps down one major at a time with its schema's
   downgrade, until it reaches one the app has, and the result is checked against that version's

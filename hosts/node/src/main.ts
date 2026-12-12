@@ -49,6 +49,7 @@ function engineOptions(config: Config, defs: Definitions) {
     databaseUrl: config.databaseUrl,
     defaultLocale: config.defaultLocale,
     invokeTimeoutMs: config.invokeTimeoutMs,
+    fallbackPauseMaxMs: config.fallbackPauseMaxMs,
     timerPollMs: config.timerPollMs,
     inspector: config.inspector,
     coverage: () => readNdjson(config.coverageFiles),

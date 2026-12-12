@@ -28,10 +28,46 @@ import Testing
     #expect(step.language == "sv")
   }
 
+  @Test func aFallbackStepHasNoViewAndNoActions() throws {
+    let body = Data("""
+      {"journey": "J-014", "version": 1, "instance": "fixture", "state": "create-invoice", "view": null,
+       "fallback": {"reason": "update", "components": ["Form@4"]}, "context": {}, "actions": {},
+       "links": {"self": {"href": "/journeys/J-014/instances/fixture"}}}
+      """.utf8)
+    let step = try Step(representation: body, etag: "\"v2\"", language: "sv")
+    #expect(step.view == nil)
+    #expect(step.fallback == Fallback(reason: "update", components: ["Form@4"]))
+    #expect(step.actions.isEmpty)
+    #expect(step.revision == 2)
+    #expect(try Fixtures.step("J-014/add-client/empty.en").fallback == nil)
+  }
+
   @Test func revisions() {
     #expect(Step.revision(of: "\"v12\"") == 12)
     #expect(Step.revision(of: "W/\"v3\"") == 3)
     #expect(Step.revision(of: nil) == 0)
+  }
+}
+
+@Suite struct AppStorePages {
+  @Test func looksUpTheBundleOnceAndKeepsTheAnswer() async throws {
+    let lookup = FakeEngine { _ in
+      HTTPResponse(status: 200, body: Data(#"{"resultCount": 1, "results": [{"trackViewUrl": "https://apps.apple.com/app/id123"}]}"#.utf8))
+    }
+    let store = AppStore(bundleID: "com.example.atlas", transport: lookup)
+    #expect(await store.appPage()?.absoluteString == "https://apps.apple.com/app/id123")
+    #expect(await store.appPage()?.absoluteString == "https://apps.apple.com/app/id123")
+    #expect(lookup.requests.count == 1)
+    let r = try #require(lookup.requests.first)
+    #expect(r.url.absoluteString == "https://itunes.apple.com/lookup?bundleId=com.example.atlas")
+  }
+
+  @Test func noPageWhenTheAppIsNotInTheStore() async {
+    let none = FakeEngine { _ in HTTPResponse(status: 200, body: Data(#"{"resultCount": 0, "results": []}"#.utf8)) }
+    #expect(await AppStore(bundleID: "com.example.dev", transport: none).appPage() == nil)
+    #expect(await AppStore(bundleID: nil, transport: none).appPage() == nil)
+    let offline = FakeEngine { _ in throw Offline() }
+    #expect(await AppStore(bundleID: "com.example.atlas", transport: offline).appPage() == nil)
   }
 }
 

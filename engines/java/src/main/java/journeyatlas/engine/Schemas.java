@@ -84,6 +84,30 @@ final class Schemas {
     }
 
     /**
+     * The components of a view, as {@code Name@major}, that the app does not have: after fitting, a
+     * step with any of them cannot be drawn there, and is sent as a fallback.
+     */
+    List<String> missing(Map<String, Object> node, Map<String, Set<Integer>> app) {
+        java.util.TreeSet<String> out = new java.util.TreeSet<>();
+        collectMissing(node, app, out);
+        return List.copyOf(out);
+    }
+
+    private void collectMissing(Object value, Map<String, Set<Integer>> app, java.util.TreeSet<String> out) {
+        if (!(value instanceof Map<?, ?> raw) || !(raw.get("component") instanceof String ref)) return;
+        Map<String, Object> schema = get(ref);
+        if (schema == null) return;
+        String name = nameOf(ref);
+        int major = (Integer) schema.get("major");
+        if (!app.getOrDefault(name, Set.of()).contains(major)) out.add(name + "@" + major);
+        Map<String, Object> specs = Json.objOrEmpty(schema.get("props"));
+        Json.objOrEmpty(raw.get("props")).forEach((prop, v) -> {
+            if (specs.get(prop) instanceof Map<?, ?> spec && spec.get("component") != null) collectMissing(v, app, out);
+        });
+        if (raw.get("children") instanceof List<?> children) for (Object child : children) collectMissing(child, app, out);
+    }
+
+    /**
      * The view as an app with only {@code app}'s versions can draw it. Nested components and children
      * come first; then each node at a major the app lacks steps down one major at a time with its
      * schema's downgrade, until it reaches one the app has, and the result is checked against that

@@ -55,7 +55,9 @@ final class JourneyCompiler {
                 Long ms = Durations.parse(m.get("after"));
                 if (ms == null) err.add(at + ".after: \"" + m.get("after") + "\" is not a supported ISO 8601 duration");
                 if (!stateNames.contains(m.get("target"))) err.add(at + ": target \"" + m.get("target") + "\" is not a state");
-                timers.add(new Journey.Timer(event, ms == null ? 0 : ms, String.valueOf(m.get("target"))));
+                Object pauses = m.get("pausesOnFallback");
+                if (pauses != null && !(pauses instanceof Boolean)) err.add(at + ".pausesOnFallback: must be true or false");
+                timers.add(new Journey.Timer(event, ms == null ? 0 : ms, String.valueOf(m.get("target")), !Boolean.FALSE.equals(pauses)));
             } else {
                 Journey.Transition tr = transition(t, at, stateNames, declaredGuards, err);
                 if (tr != null) anyEvents.put(event, tr);

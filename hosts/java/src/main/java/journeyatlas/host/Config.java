@@ -18,6 +18,7 @@ record Config(
         String analyticsLog,
         long timerPollMs,
         long invokeTimeoutMs,
+        long fallbackPauseMaxMs,
         String defaultLocale,
         List<Path> coverageFiles,
         boolean inspector) {
@@ -36,6 +37,7 @@ record Config(
                 analytics.equals("-") ? "-" : root.resolve(analytics).toString(),
                 Long.parseLong(env.getOrDefault("TIMER_POLL_MS", "1000")),
                 Long.parseLong(env.getOrDefault("INVOKE_TIMEOUT_MS", "10000")),
+                Long.parseLong(env.getOrDefault("FALLBACK_PAUSE_MAX_MS", String.valueOf(30L * 24 * 3600 * 1000))),
                 env.getOrDefault("DEFAULT_LOCALE", "en"),
                 list(root, env.getOrDefault("COVERAGE_FILES", "conformance/coverage.ndjson")),
                 "true".equals(env.get("INSPECTOR")));

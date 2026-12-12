@@ -85,7 +85,13 @@ defmodule JourneyAtlas.Journeys do
               do: errors,
               else: ["#{id}: #{at}: target \"#{t["target"]}\" is not a state" | errors]
 
-          {events, timers ++ [%{event: event, after: ms, target: t["target"]}], errors}
+          errors =
+            if Map.get(t, "pausesOnFallback", true) in [true, false],
+              do: errors,
+              else: ["#{id}: #{at}.pausesOnFallback: must be true or false" | errors]
+
+          timer = %{event: event, after: ms, target: t["target"], pauses_on_fallback: t["pausesOnFallback"] != false}
+          {events, timers ++ [timer], errors}
         else
           case check.(t, at, errors) do
             {nil, errors} -> {events, timers, errors}

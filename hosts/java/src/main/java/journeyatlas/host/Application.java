@@ -36,6 +36,7 @@ public class Application {
                 .analytics(JourneyFiles.ndjsonSink(CONFIG.analyticsLog()))
                 .coverage(() -> JourneyFiles.readNdjson(CONFIG.coverageFiles()))
                 .invokeTimeout(java.time.Duration.ofMillis(CONFIG.invokeTimeoutMs()))
+                .fallbackPauseMax(java.time.Duration.ofMillis(CONFIG.fallbackPauseMaxMs()))
                 .timerPoll(java.time.Duration.ofMillis(CONFIG.timerPollMs()))
                 .inspector(CONFIG.inspector())
                 .build();

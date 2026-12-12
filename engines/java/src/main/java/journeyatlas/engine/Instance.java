@@ -13,4 +13,6 @@ record Instance(
         boolean fin,
         String outcome,
         String timerEvent,
-        Long timerDue) {}
+        Long timerDue,
+        /** While the timer is paused for a fallback step: the time it had left, in ms. Otherwise null. */
+        Long timerLeft) {}

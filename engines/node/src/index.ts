@@ -14,7 +14,7 @@ import type { AnalyticsEvent, Guard, Journey, Json, Provider, Registry, Service 
 import { isPlainObject } from './util.ts';
 
 export { Engine, PreconditionFailed, Problem, etagOf } from './engine.ts';
-export type { DrawOptions, Representation } from './engine.ts';
+export type { DrawOptions, Fallback, Representation } from './engine.ts';
 export type { AppComponents, Downgrade } from './schemas.ts';
 export { parseAppComponents } from './schemas.ts';
 export { createHandler, MEDIA_TYPE } from './http.ts';
@@ -113,6 +113,8 @@ export interface EngineOptions extends Definitions {
   coverage?: () => Iterable<unknown> | Promise<Iterable<unknown>>;
   /** How long a side effect or a provider may run. Default 10 000 ms. */
   invokeTimeoutMs?: number;
+  /** The longest a fallback step pauses an instance's timer. Default 30 days. */
+  fallbackPauseMaxMs?: number;
   /**
    * Whether to serve GET /journeys/{id}/definition and POST /journeys/{id}/states/{state}/preview,
    * which show how journeys work inside. Default false.
@@ -178,6 +180,7 @@ export async function createEngine(options: EngineOptions): Promise<AtlasEngine>
     analytics: options.analytics ?? (() => {}),
     ...(options.clock ? { clock: options.clock } : {}),
     invokeTimeoutMs: options.invokeTimeoutMs ?? 10_000,
+    ...(options.fallbackPauseMaxMs !== undefined ? { fallbackPauseMaxMs: options.fallbackPauseMaxMs } : {}),
     basePath: options.basePath ?? '',
     onError: (error, what) => logger.error(what, error),
   });

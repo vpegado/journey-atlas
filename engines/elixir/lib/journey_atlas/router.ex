@@ -342,6 +342,13 @@ defmodule JourneyAtlas.Router do
     end
   end
 
+  # The representation, with the instance's timer paused while it is a fallback step.
+  defp represent(instance, locale, channel, components) do
+    representation = Engine.representation(instance, locale, channel, components)
+    Engine.settle_timer(instance, Map.has_key?(representation, "fallback"))
+    representation
+  end
+
   # The component versions the app says it has, from Journey-Components, or nil.
   defp components(conn) do
     conn |> get_req_header("journey-components") |> Enum.join(",") |> then(&if(&1 == "", do: nil, else: &1)) |> Schemas.parse_app_components()
@@ -363,7 +370,7 @@ defmodule JourneyAtlas.Router do
     |> put_resp_header("etag", Engine.etag(instance))
     |> put_resp_header("content-language", locale)
     |> put_resp_header("vary", @vary)
-    |> send_json(status, Engine.representation(instance, locale, channel(conn), components(conn)))
+    |> send_json(status, represent(instance, locale, channel(conn), components(conn)))
   end
 
   defp send_json(conn, status, body) do

@@ -1,0 +1,83 @@
+{
+  "id": "J-905",
+  "name": "Conformance: a timer a fallback step does not pause",
+  "version": 1,
+  "tier": "supporting",
+  "lifecycle": "operate",
+  "channels": [
+    "web"
+  ],
+  "locales": [
+    "en",
+    "sv"
+  ],
+  "context": {
+    "count": {
+      "type": "number"
+    },
+    "who": {
+      "type": "string"
+    }
+  },
+  "machine": {
+    "initial": "waiting",
+    "anyState": {
+      "timeout": {
+        "after": "PT2S",
+        "target": "expired",
+        "pausesOnFallback": false
+      }
+    },
+    "guards": {},
+    "states": {
+      "waiting": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.count",
+              "args": {
+                "count": "count",
+                "who": "who"
+              }
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "finish"
+              }
+            }
+          }
+        },
+        "on": {
+          "finish": {
+            "target": "done"
+          },
+          "ping": {
+            "target": "waiting"
+          }
+        }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success",
+        "view": {
+          "component": "Confirmation@1",
+          "props": {
+            "message": {
+              "key": "j900.done"
+            }
+          }
+        }
+      },
+      "expired": {
+        "type": "final",
+        "outcome": "abandoned"
+      }
+    }
+  }
+}

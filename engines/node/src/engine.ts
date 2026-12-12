@@ -59,6 +59,12 @@ interface Saved {
   entry: HistoryEntry;
 }
 
+/** A step the app cannot draw: the components it lacks, as `Name@major`. */
+export interface Fallback {
+  reason: 'update';
+  components: string[];
+}
+
 export interface Representation {
   journey: string;
   version: number;
@@ -66,6 +72,8 @@ export interface Representation {
   state: string;
   outcome?: string | null;
   view: ViewNode | null;
+  /** Instead of a view, when the app lacks a component the step needs. */
+  fallback?: Fallback;
   context: JsonObject;
   actions: Record<string, { method: 'POST'; href: string }>;
   links: Record<'self' | 'journey' | 'history', { href: string }>;
@@ -103,6 +111,8 @@ export interface EngineDeps {
   clock?: () => number;
   /** How long a side effect or a provider may run before it counts as failed. */
   invokeTimeoutMs?: number;
+  /** The longest a fallback step pauses an instance's timer. */
+  fallbackPauseMaxMs?: number;
   /** The path the journey API is served under, such as "/atlas"; links in representations start with it. */
   basePath?: string;
   /** Where errors the engine handles on its own, such as a timer that could not fire, are reported. */
@@ -139,6 +149,7 @@ export class Engine {
   private readonly analytics: (event: AnalyticsEvent) => void;
   private readonly clock: () => number;
   private readonly invokeTimeoutMs: number;
+  private readonly fallbackPauseMaxMs: number;
   readonly basePath: string;
   private readonly onError: (error: unknown, what: string) => void;
   private readonly pinned = new Map<string, Journey>(); // "id@version" -> journey, for instances on older versions
@@ -153,6 +164,7 @@ export class Engine {
     analytics,
     clock = () => Date.now(),
     invokeTimeoutMs = 10_000,
+    fallbackPauseMaxMs = 30 * 24 * 3600 * 1000,
     basePath = '',
     onError = (error, what) => console.error(`journey-atlas: ${what}`, error),
   }: EngineDeps) {
@@ -164,6 +176,7 @@ export class Engine {
     this.analytics = analytics;
     this.clock = clock;
     this.invokeTimeoutMs = invokeTimeoutMs;
+    this.fallbackPauseMaxMs = fallbackPauseMaxMs;
     this.basePath = basePath.replace(/\/+$/, '');
     this.onError = onError;
   }
@@ -219,10 +232,10 @@ export class Engine {
     }
   }
 
-  private timerFor(journey: Journey, stateName: string, now: number): Pick<Instance, 'timerEvent' | 'timerDue'> {
-    if (journey.states[stateName]!.final || journey.timers.length === 0) return { timerEvent: null, timerDue: null };
+  private timerFor(journey: Journey, stateName: string, now: number): Pick<Instance, 'timerEvent' | 'timerDue' | 'timerLeft'> {
+    if (journey.states[stateName]!.final || journey.timers.length === 0) return { timerEvent: null, timerDue: null, timerLeft: null };
     const next = journey.timers.reduce((a, b) => (b.after < a.after ? b : a));
-    return { timerEvent: next.event, timerDue: now + next.after };
+    return { timerEvent: next.event, timerDue: now + next.after, timerLeft: null };
   }
 
   async start(journeyId: string, initialContext: Json | undefined, channel: string): Promise<Instance> {
@@ -455,13 +468,16 @@ export class Engine {
         }
       }
     }
+    const step = this.drawStep(state.view, { locale, channel, components }, instance.context);
+    // A step the app cannot draw offers no actions, so nothing is sent from a step nobody saw.
+    if (step.fallback) for (const event of Object.keys(actions)) delete actions[event];
     return {
       journey: journey.id,
       version: journey.version,
       instance: instance.id,
       state: instance.state,
       ...(state.final ? { outcome: state.outcome } : {}),
-      view: state.view ? this.draw(state.view, { locale, channel, components }, instance.context) : null,
+      ...step,
       context: instance.context,
       actions,
       links: {
@@ -493,7 +509,7 @@ export class Engine {
       version: journey.version,
       state: state.name,
       ...(state.final ? { outcome: state.outcome } : {}),
-      view: state.view ? this.draw(state.view, { locale, channel, components }, ctx) : null,
+      ...this.drawStep(state.view, { locale, channel, components }, ctx),
       context: ctx,
       actions,
       ...(state.always ? { always: state.always.map(passes), next: this.decide(journey, state.name, ctx, true) } : {}),
@@ -501,10 +517,34 @@ export class Engine {
     };
   }
 
-  // A view fitted to the app's component versions, when it said which it has, with its copy resolved.
-  private draw(view: ViewNode, { locale, channel, components }: DrawOptions, context: JsonObject): ViewNode {
+  // A step's view fitted to the app's component versions, when it said which it has, with its copy
+  // resolved; or, when the app still lacks a component after fitting, a fallback in its place.
+  private drawStep(view: ViewNode | null, { locale, channel, components }: DrawOptions, context: JsonObject): { view: ViewNode | null; fallback?: Fallback } {
+    if (!view) return { view: null };
     const fitted = components ? this.schemas.fit(view, components) : view;
-    return this.copy.resolveView(fitted, this.schemas, { locale, channel, context });
+    const lacking = components ? this.schemas.missing(fitted, components) : [];
+    if (lacking.length > 0) return { view: null, fallback: { reason: 'update', components: lacking } };
+    return { view: this.copy.resolveView(fitted, this.schemas, { locale, channel, context }) };
+  }
+
+  /**
+   * Pauses the instance's timer when it was just answered with a fallback step, and resumes it when
+   * it was answered without one, so updating the app does not abandon the journey. Only the timer
+   * changes: not the version, context or history. A pause lasts at most fallbackPauseMaxMs: the
+   * paused deadline is that much later than the running one, so the sweeper fires it then. A timer
+   * with pausesOnFallback false is left running.
+   */
+  async settleTimer(instance: Instance, fallback: boolean): Promise<void> {
+    if (instance.final || instance.timerEvent === null || instance.timerDue === null) return;
+    const now = this.clock();
+    if (fallback && instance.timerLeft === null) {
+      const timer = this.definitionFor(instance).timers.find((t) => t.event === instance.timerEvent);
+      if (!timer?.pausesOnFallback) return;
+      const left = Math.max(0, instance.timerDue - now);
+      await this.store.setTimer(instance.id, instance.etag, now + this.fallbackPauseMaxMs + left, left);
+    } else if (!fallback && instance.timerLeft !== null) {
+      await this.store.setTimer(instance.id, instance.etag, Math.min(instance.timerDue, now + instance.timerLeft), null);
+    }
   }
 
   // A guard that fails with an error does not hold. Only previews ask, on a context someone wrote.

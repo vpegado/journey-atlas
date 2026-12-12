@@ -1,5 +1,18 @@
 import Foundation
 
+/// A step the app cannot draw: the engine sends this in place of its view, with the components the
+/// app lacks, such as `Form@4`, and offers no actions.
+public struct Fallback: Sendable, Equatable, Decodable {
+  /// Why: `update`, a newer version of the app can draw it.
+  public let reason: String
+  public let components: [String]
+
+  public init(reason: String = "update", components: [String]) {
+    self.reason = reason
+    self.components = components
+  }
+}
+
 /// An instance's current step: the engine's representation, with its `ETag` and language.
 public struct Step: Sendable, Equatable {
   public let journey: String
@@ -11,6 +24,8 @@ public struct Step: Sendable, Equatable {
   public let outcome: String?
   /// The state's view, with its copy already in `language`, or nil when the state has none.
   public let view: ViewNode?
+  /// In place of the view, when the app lacks a component the step needs.
+  public let fallback: Fallback?
   public let context: JSONValue
   /// The actions the engine offers now, by name, each with the URL its event is posted to.
   public let actions: [String: String]
@@ -23,7 +38,7 @@ public struct Step: Sendable, Equatable {
 
   public init(
     journey: String, version: Int, instance: String, state: String, outcome: String? = nil, view: ViewNode?,
-    context: JSONValue = [:], actions: [String: String] = [:], links: [String: String] = [:], etag: String? = nil,
+    fallback: Fallback? = nil, context: JSONValue = [:], actions: [String: String] = [:], links: [String: String] = [:], etag: String? = nil,
     language: String = "en"
   ) {
     self.journey = journey
@@ -32,6 +47,7 @@ public struct Step: Sendable, Equatable {
     self.state = state
     self.outcome = outcome
     self.view = view
+    self.fallback = fallback
     self.context = context
     self.actions = actions
     self.links = links
@@ -49,6 +65,7 @@ public struct Step: Sendable, Equatable {
       let state: String
       let outcome: String?
       let view: ViewNode?
+      let fallback: Fallback?
       let context: JSONValue?
       let actions: [String: Href]?
       let links: [String: Href]?
@@ -56,7 +73,7 @@ public struct Step: Sendable, Equatable {
     let r = try JSONDecoder().decode(Representation.self, from: data)
     self.init(
       journey: r.journey, version: r.version, instance: r.instance, state: r.state, outcome: r.outcome, view: r.view,
-      context: r.context ?? [:], actions: (r.actions ?? [:]).mapValues(\.href), links: (r.links ?? [:]).mapValues(\.href),
+      fallback: r.fallback, context: r.context ?? [:], actions: (r.actions ?? [:]).mapValues(\.href), links: (r.links ?? [:]).mapValues(\.href),
       etag: etag, language: language ?? "en"
     )
   }

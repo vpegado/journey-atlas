@@ -5,7 +5,7 @@ import Foundation
 public struct Messages: Sendable {
   public enum Key: String, Sendable, CaseIterable {
     case conflict, invalidInput, guardFailed, notAllowed, finished, notFound, unavailable, offline, unsupported,
-      continueInBrowser, fieldRequired = "field.required", fieldNumber = "field.number", fieldDate = "field.date",
+      continueInBrowser, updateApp, fieldRequired = "field.required", fieldNumber = "field.number", fieldDate = "field.date",
       fieldInvalid = "field.invalid"
   }
 
@@ -21,6 +21,7 @@ public struct Messages: Sendable {
       .offline: "We couldn't reach the service. Check your connection and try again.",
       .unsupported: "This step needs a newer version of the app.",
       .continueInBrowser: "Continue in the browser",
+      .updateApp: "Update the app",
       .fieldRequired: "Fill in this field.",
       .fieldNumber: "Enter a number.",
       .fieldDate: "Enter a date.",
@@ -37,6 +38,7 @@ public struct Messages: Sendable {
       .offline: "Det gick inte att nå tjänsten. Kontrollera anslutningen och försök igen.",
       .unsupported: "Det här steget behöver en nyare version av appen.",
       .continueInBrowser: "Fortsätt i webbläsaren",
+      .updateApp: "Uppdatera appen",
       .fieldRequired: "Fyll i fältet.",
       .fieldNumber: "Ange ett tal.",
       .fieldDate: "Ange ett datum.",

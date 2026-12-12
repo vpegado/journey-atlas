@@ -866,8 +866,9 @@ test('a step is drawn in the component versions the app has, stepping down with 
     const res = await preview('J-904', state, {}, { 'Accept-Language': 'en', ...(components ? { 'Journey-Components': components } : {}) });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.match(res.headers.get('vary') ?? '', /Journey-Components/);
-    return res.body.view;
+    return res.body.fallback ? { fallback: res.body.fallback, view: res.body.view } : res.body.view;
   };
+  const fallback = (...components) => ({ fallback: { reason: 'update', components }, view: null });
   // Stamp@3 steps down to 2, renaming heading to label, with the heading's copy, and mapping loud
   // to bold, and on to 1, dropping tone.
   const third = { component: 'Stamp@3', props: { heading: 'Stamped with a heading', tone: 'loud', action: 'next' } };
@@ -876,12 +877,12 @@ test('a step is drawn in the component versions the app has, stepping down with 
   // The highest version the app has is used, and the latest is named so.
   assert.deepEqual(await draw('third', 'Stamp@1, Stamp@3'), third);
   assert.deepEqual(await draw('latest', 'Stamp@2'), { component: 'Stamp@2', props: { label: 'Stamped with a heading', action: 'next' } });
-  // Without the header, or for an app without the component at all, the step is as written.
+  // Without the header the step is as written. An app without the component at all gets a fallback.
   assert.deepEqual(await draw('third'), third);
-  assert.deepEqual(await draw('third', 'Button@1'), third);
+  assert.deepEqual(await draw('third', 'Button@1'), fallback('Stamp@3'));
   // Version 2 has no badge, and the downgrade does not drop it: the result would not be a valid
-  // Stamp@2, so the step stays at version 3, and the app shows what it does with a version it lacks.
-  assert.deepEqual(await draw('badged', 'Stamp@2'), { component: 'Stamp@3', props: { heading: 'Stamped with a heading', badge: 'new', action: 'next' } });
+  // Stamp@2, so the step cannot reach the app, which gets a fallback.
+  assert.deepEqual(await draw('badged', 'Stamp@2'), fallback('Stamp@3'));
 
   // An instance is drawn the same way, with the same version and ETag for every app.
   let rep = (await start('J-904')).body;
@@ -894,6 +895,66 @@ test('a step is drawn in the component versions the app has, stepping down with 
   assert.match(old.headers.get('vary'), /Journey-Components/);
   assert.equal(old.body.view.component, 'Stamp@1');
   assert.equal(plain.body.view.component, 'Stamp@3');
+});
+
+test('a step the app cannot draw is a fallback, with no actions, and changes nothing', async () => {
+  const { body: rep } = await start('J-900', { count: 1, who: 'me' });
+  const plain = await call('GET', rep.links.self.href);
+  // J-900's step is a Notice holding a Button: an app with only the Notice lacks the Button.
+  const old = await call('GET', rep.links.self.href, { headers: { 'Journey-Components': 'Notice@1' } });
+  expectState(old, 200, 'waiting');
+  assert.equal(old.body.view, null);
+  assert.equal(old.body.fallback.reason, 'update');
+  assert.equal(old.body.fallback.components.length, 1);
+  assert.match(old.body.fallback.components[0], /^Button@\d+$/);
+  assert.deepEqual(old.body.actions, {});
+  assert.deepEqual(old.body.links, plain.body.links);
+  assert.equal(old.headers.get('etag'), plain.headers.get('etag'));
+  assert.equal(plain.body.fallback, undefined);
+  assert.ok(plain.body.actions.finish);
+  // Nothing was saved: the history is still the start, and the browser can go on.
+  assert.equal((await call('GET', rep.links.history.href)).body.entries.length, 1);
+  expectState(await fire(rep, 'finish'), 200, 'done');
+});
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const OLD_APP = { headers: { 'Journey-Components': 'Notice@1' } };
+
+test('a fallback step pauses the timer for at most FALLBACK_PAUSE_MAX_MS', async () => {
+  // J-900 expires after 2 s. Paused at once, it would expire 4 s (the suite's limit) plus 2 s later.
+  const t0 = Date.now();
+  const { body: rep } = await start('J-900', { count: 1 });
+  expectState(await call('GET', rep.links.self.href, OLD_APP), 200, 'waiting');
+  await sleep(2700);
+  expectState(await call('GET', rep.links.self.href, OLD_APP), 200, 'waiting');
+  let current;
+  for (let i = 0; i < 40; i++) {
+    await sleep(200);
+    current = await call('GET', rep.links.history.href);
+    if (current.body.entries.at(-1).event === 'timeout') break;
+  }
+  const elapsed = Date.now() - t0;
+  assert.equal(current.body.entries.at(-1).event, 'timeout');
+  assert.ok(elapsed >= 5500 && elapsed <= 8000, `expired after ${elapsed} ms`);
+});
+
+test('a step drawn without a fallback resumes the paused timer with the time it had left', async () => {
+  // Paused at 0 with 2 s left and resumed at 1.5 s, J-900 expires at about 3.5 s, not 2 s or 6 s.
+  const { body: rep } = await start('J-900', { count: 1 });
+  await call('GET', rep.links.self.href, OLD_APP);
+  await sleep(1500);
+  expectState(await call('GET', rep.links.self.href), 200, 'waiting');
+  await sleep(1200);
+  expectState(await call('GET', rep.links.self.href), 200, 'waiting');
+  await sleep(1900);
+  expectState(await call('GET', rep.links.self.href), 200, 'expired');
+});
+
+test('a timer with pausesOnFallback false runs on through a fallback step', async () => {
+  const { body: rep } = await start('J-905', { count: 1 });
+  expectState(await call('GET', rep.links.self.href, OLD_APP), 200, 'waiting');
+  await sleep(2800);
+  expectState(await call('GET', rep.links.self.href, OLD_APP), 200, 'expired');
 });
 
 test('a preview of a final step has its outcome and no actions', async () => {

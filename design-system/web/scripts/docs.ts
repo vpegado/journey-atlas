@@ -57,10 +57,13 @@ function web(m: PropMapping | undefined): string {
   return `Renderer: ${m.renderer}`;
 }
 
-/** Every component schema in schemas/components, by component name. */
+/**
+ * The current version of every component in schemas/components, by component name. Previous major
+ * versions kept for apps that lag behind, such as `Form@3.json`, are left out.
+ */
 export function loadSchemas(): Schema[] {
   return readdirSync(SCHEMAS)
-    .filter((f) => f.endsWith('.json'))
+    .filter((f) => f.endsWith('.json') && !f.includes('@'))
     .map((f) => JSON.parse(readFileSync(`${SCHEMAS}${f}`, 'utf8')) as Schema)
     .sort((a, b) => a.component.localeCompare(b.component));
 }

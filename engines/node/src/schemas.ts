@@ -31,7 +31,8 @@ export function parseComponentRef(ref: string): { name: string; major: number | 
 }
 
 export class Schemas {
-  readonly byName = new Map<string, ComponentSchema>();
+  /** Every kept major version of each component, by name and then major. */
+  readonly byName = new Map<string, Map<number, ComponentSchema>>();
   /** Component schemas that could not be used, such as one without a name or version. */
   readonly errors: string[] = [];
 
@@ -50,17 +51,22 @@ export class Schemas {
         this.errors.push(`${at}: "version" must be a semantic version, such as "1.2.0"`);
         continue;
       }
-      if (this.byName.has(raw.component)) {
-        this.errors.push(`${at}: defined twice`);
+      const majors = this.byName.get(raw.component) ?? new Map<number, ComponentSchema>();
+      if (majors.has(major)) {
+        this.errors.push(`${at}: version ${major} is defined twice`);
         continue;
       }
-      this.byName.set(raw.component, { ...(structuredClone(raw) as unknown as ComponentSchema), major });
+      majors.set(major, { ...(structuredClone(raw) as unknown as ComponentSchema), major });
+      this.byName.set(raw.component, majors);
     }
   }
 
-  // Looks up by reference, such as "Form@3" or "Button".
+  // Looks up by reference: "Form@3" is that major version, and "Button" the latest one kept.
   get(ref: string): ComponentSchema | undefined {
-    return this.byName.get(parseComponentRef(ref).name);
+    const { name, major } = parseComponentRef(ref);
+    const majors = this.byName.get(name);
+    if (!majors) return undefined;
+    return majors.get(major ?? Math.max(...majors.keys()));
   }
 
   // Validates a view tree. Collects copy keys, button actions and input fields into `found`.
@@ -73,13 +79,16 @@ export class Schemas {
       if (!['component', 'props', 'children'].includes(key)) errors.push(`${path}: unknown key "${key}"`);
     }
     const { name, major } = parseComponentRef(node.component);
-    const schema = this.byName.get(name);
-    if (!schema) {
+    const majors = this.byName.get(name);
+    if (!majors) {
       errors.push(`${path}: unknown component "${name}"`);
       return;
     }
-    if (major !== null && major !== schema.major) {
-      errors.push(`${path}: ${name}@${major} is not available; the schema is version ${schema.version}`);
+    const schema = this.get(node.component);
+    if (!schema) {
+      const kept = [...majors.values()].sort((a, b) => b.major - a.major).map((s) => s.version).join(', ');
+      errors.push(`${path}: ${name}@${major} is not available; the versions kept are ${kept}`);
+      return;
     }
     const props = node.props ?? {};
     if (!isPlainObject(props)) {

@@ -1,0 +1,10 @@
+{
+  "component": "Stamp",
+  "version": "3.0.0",
+  "description": "A test component for the conformance suite, with three kept major versions. Version 3 renamed label to heading and added the loud tone.",
+  "props": {
+    "heading": { "type": "text", "required": true },
+    "tone": { "type": "string", "enum": ["plain", "bold", "loud"], "fallback": "plain" },
+    "action": { "type": "action" }
+  }
+}

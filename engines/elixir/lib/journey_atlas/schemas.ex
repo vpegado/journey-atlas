@@ -2,8 +2,9 @@ defmodule JourneyAtlas.Schemas do
   @moduledoc "Component schemas and validation of view trees against them."
 
   @doc """
-  Takes the host design system's component schemas, as their JSON files hold them. Returns
-  {schemas, errors}, where errors lists the schemas that could not be used.
+  Takes the host design system's component schemas, as their JSON files hold them, with every
+  major version of a component that is kept. Returns {schemas, errors}, where schemas maps each
+  name to its versions by major, and errors lists the schemas that could not be used.
   """
   def new(list) do
     list
@@ -19,11 +20,12 @@ defmodule JourneyAtlas.Schemas do
         major(raw["version"]) == nil ->
           {schemas, ["#{at}: \"version\" must be a semantic version, such as \"1.2.0\"" | errors]}
 
-        Map.has_key?(schemas, name) ->
-          {schemas, ["#{at}: defined twice" | errors]}
+        Map.has_key?(Map.get(schemas, name, %{}), major(raw["version"])) ->
+          {schemas, ["#{at}: version #{major(raw["version"])} is defined twice" | errors]}
 
         true ->
-          {Map.put(schemas, name, Map.put(raw, "major", major(raw["version"]))), errors}
+          m = major(raw["version"])
+          {Map.update(schemas, name, %{m => Map.put(raw, "major", m)}, &Map.put(&1, m, Map.put(raw, "major", m))), errors}
       end
     end)
     |> then(fn {schemas, errors} -> {schemas, Enum.reverse(errors)} end)
@@ -45,7 +47,15 @@ defmodule JourneyAtlas.Schemas do
     end
   end
 
-  def get(schemas, ref), do: Map.get(schemas, ref |> parse_ref() |> elem(0))
+  @doc ~s(Looks up by reference: "Form@3" is that major version, and "Button" the latest one kept.)
+  def get(schemas, ref) do
+    {name, major} = parse_ref(ref)
+
+    case Map.get(schemas, name) do
+      nil -> nil
+      majors -> Map.get(majors, major || Enum.max(Map.keys(majors)))
+    end
+  end
 
   def empty_found, do: %{errors: [], copy_keys: [], actions: [], inputs: []}
 
@@ -59,21 +69,23 @@ defmodule JourneyAtlas.Schemas do
 
       {name, major} = parse_ref(node["component"])
 
-      case Map.get(schemas, name) do
-        nil -> err(acc, "#{path}: unknown component \"#{name}\"")
-        schema -> validate_known(node, name, major, schema, path, schemas, acc)
+      case {Map.get(schemas, name), get(schemas, node["component"])} do
+        {nil, _} ->
+          err(acc, "#{path}: unknown component \"#{name}\"")
+
+        {majors, nil} ->
+          kept = majors |> Map.values() |> Enum.sort_by(& &1["major"], :desc) |> Enum.map_join(", ", & &1["version"])
+          err(acc, "#{path}: #{name}@#{major} is not available; the versions kept are #{kept}")
+
+        {_, schema} ->
+          validate_known(node, name, schema, path, schemas, acc)
       end
     else
       err(acc, "#{path}: must be a component with a \"component\" name")
     end
   end
 
-  defp validate_known(node, name, major, schema, path, schemas, acc) do
-    acc =
-      if major != nil and major != schema["major"],
-        do: err(acc, "#{path}: #{name}@#{major} is not available; the schema is version #{schema["version"]}"),
-        else: acc
-
+  defp validate_known(node, name, schema, path, schemas, acc) do
     props = Map.get(node, "props", %{})
     specs = Map.get(schema, "props", %{})
 

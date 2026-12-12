@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /** Component schemas and validation of view trees against them. */
 final class Schemas {
@@ -20,7 +21,8 @@ final class Schemas {
         final List<Input> inputs = new ArrayList<>();
     }
 
-    private final Map<String, Map<String, Object>> byName = new HashMap<>();
+    /** Every kept major version of each component, by name and then major. */
+    private final Map<String, TreeMap<Integer, Map<String, Object>>> byName = new HashMap<>();
     /** Component schemas that could not be used, such as one without a name or version. */
     final List<String> errors = new ArrayList<>();
 
@@ -47,12 +49,13 @@ final class Schemas {
                 errors.add(at + ": \"version\" must be a semantic version, such as \"1.2.0\"");
                 continue;
             }
-            if (byName.containsKey(name)) {
-                errors.add(at + ": defined twice");
+            TreeMap<Integer, Map<String, Object>> majors = byName.computeIfAbsent(name, n -> new TreeMap<>());
+            if (majors.containsKey(major)) {
+                errors.add(at + ": version " + major + " is defined twice");
                 continue;
             }
             schema.put("major", major);
-            byName.put(name, schema);
+            majors.put(major, schema);
         }
     }
 
@@ -65,8 +68,12 @@ final class Schemas {
         return parts.length == 2 ? Integer.valueOf(parts[1]) : null;
     }
 
+    /** Looks up by reference: "Form@3" is that major version, and "Button" the latest one kept. */
     Map<String, Object> get(String ref) {
-        return byName.get(nameOf(ref));
+        TreeMap<Integer, Map<String, Object>> majors = byName.get(nameOf(ref));
+        if (majors == null || majors.isEmpty()) return null;
+        Integer major = majorOf(ref);
+        return major == null ? majors.lastEntry().getValue() : majors.get(major);
     }
 
     void validate(Object value, String path, Found found) {
@@ -79,14 +86,16 @@ final class Schemas {
             if (!Set.of("component", "props", "children").contains(key)) found.errors.add(path + ": unknown key \"" + key + "\"");
         }
         String name = nameOf(ref);
-        Map<String, Object> schema = byName.get(name);
-        if (schema == null) {
+        TreeMap<Integer, Map<String, Object>> majors = byName.get(name);
+        if (majors == null) {
             found.errors.add(path + ": unknown component \"" + name + "\"");
             return;
         }
-        Integer major = majorOf(ref);
-        if (major != null && !major.equals(schema.get("major"))) {
-            found.errors.add(path + ": " + name + "@" + major + " is not available; the schema is version " + schema.get("version"));
+        Map<String, Object> schema = get(ref);
+        if (schema == null) {
+            String kept = String.join(", ", majors.descendingMap().values().stream().map(s -> (String) s.get("version")).toList());
+            found.errors.add(path + ": " + ref + " is not available; the versions kept are " + kept);
+            return;
         }
         Object propsValue = node.getOrDefault("props", Map.of());
         if (!(propsValue instanceof Map)) {

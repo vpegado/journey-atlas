@@ -33,6 +33,10 @@ esac
 if [ "$engine" = java ]; then (cd "$root/engines/java" && mvn -q -DskipTests install) && (cd "$dir" && mvn -q -DskipTests package); fi
 if [ "$engine" = elixir ]; then (cd "$dir" && mix deps.get >/dev/null && mix compile >/dev/null); fi
 
+# The component schemas: this repository's, and the suite's own test components in conformance/schemas.
+mkdir -p "$work/schemas" && cp "$root"/schemas/components/*.json "$root"/conformance/schemas/*.json "$work/schemas/"
+export SCHEMA_DIR="$work/schemas"
+
 # Validation: the real journeys pass, and every fixture in conformance/invalid fails with its expected message.
 export COPY_FILES="copy/catalog.json:conformance/copy.json"
 failures=0

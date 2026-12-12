@@ -1,0 +1,9 @@
+{
+  "component": "Stamp",
+  "version": "1.0.0",
+  "description": "A test component for the conformance suite: version 1, kept beside versions 2 and 3.",
+  "props": {
+    "label": { "type": "text", "required": true },
+    "action": { "type": "action" }
+  }
+}

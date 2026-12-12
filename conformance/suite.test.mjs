@@ -839,6 +839,28 @@ test('a preview lists every action, with whether its guard holds', async () => {
   assert.equal(voice.body.view.props.primaryAction.props.label, 'Say send to send the invoice');
 });
 
+test('views may use any kept major version of a component, each with its own props', async () => {
+  // Stamp@1 and Stamp@2 have a text label, Stamp@3 a text heading; Stamp alone is the latest.
+  const drawn = {};
+  for (const state of ['first', 'second', 'third', 'latest']) {
+    const res = await preview('J-904', state, {}, { 'Accept-Language': 'sv' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    drawn[state] = res.body.view;
+  }
+  assert.deepEqual(drawn.first, { component: 'Stamp@1', props: { label: 'Stämplad med en etikett', action: 'next' } });
+  assert.deepEqual(drawn.second, { component: 'Stamp@2', props: { label: 'Stämplad med en etikett', tone: 'bold', action: 'next' } });
+  assert.deepEqual(drawn.third, { component: 'Stamp@3', props: { heading: 'Stämplad med en rubrik', tone: 'loud', action: 'next' } });
+  assert.deepEqual(drawn.latest, { component: 'Stamp', props: { heading: 'Stämplad med en rubrik', action: 'next' } });
+
+  // An instance goes through every version the same way.
+  let { body: rep } = await start('J-904');
+  for (const state of ['first', 'second', 'third', 'latest']) {
+    assert.equal(rep.state, state);
+    rep = (await fire(rep, 'next')).body;
+  }
+  assert.equal(rep.state, 'done');
+});
+
 test('a preview of a final step has its outcome and no actions', async () => {
   const { examples } = (await call('GET', '/journeys/J-014/definition')).body;
   const sent = await preview('J-014', 'invoice-sent', examples['filled-in']);

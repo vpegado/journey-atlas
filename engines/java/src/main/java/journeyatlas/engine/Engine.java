@@ -39,7 +39,9 @@ final class Engine {
             Consumer<Map<String, Object>> analytics,
             Supplier<? extends Iterable<?>> coverage,
             /** Whether the definition and preview endpoints are served. */
-            boolean inspector) {}
+            boolean inspector,
+            /** The longest a fallback step pauses an instance's timer. */
+            long fallbackPauseMaxMs) {}
 
     final Map<String, Journey> journeys;
     final Options options;
@@ -103,7 +105,7 @@ final class Engine {
         RANDOM.nextBytes(bytes);
         Instance instance = new Instance(HexFormat.of().formatHex(bytes), journey.id(), journey.version(), arrived.state(),
                 arrived.context(), 1, initial.fin(), initial.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after());
+                timer == null ? null : now + timer.after(), null);
         Store.Entry entry = new Store.Entry("start", null, instance.state(), channel, at);
         store.insert(instance, entry);
         emit(journey, instance, entry);
@@ -288,7 +290,7 @@ final class Engine {
         Journey.Timer timer = timerFor(journey, target);
         Instance updated = new Instance(instance.id(), instance.journey(), instance.version(), target, context,
                 instance.etag() + 1, targetState.fin(), targetState.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after());
+                timer == null ? null : now + timer.after(), null);
         Store.Entry entry = new Store.Entry(event, instance.state(), target, channel, at);
         if (!store.update(updated, instance.etag(), entry)) throw new Problem.PreconditionFailed(store.get(instance.id()));
         emit(journey, updated, entry);
@@ -367,10 +369,10 @@ final class Engine {
         rep.put("instance", instance.id());
         rep.put("state", instance.state());
         if (state.fin()) rep.put("outcome", state.outcome());
-        rep.put("view", state.view() == null ? null
-                : draw(state.view(), new Copy.Opts(locale, channel, instance.context()), components));
+        rep.putAll(drawStep(state.view(), new Copy.Opts(locale, channel, instance.context()), components));
         rep.put("context", instance.context());
-        rep.put("actions", actions);
+        // A step the app cannot draw offers no actions, so nothing is sent from a step nobody saw.
+        rep.put("actions", rep.containsKey("fallback") ? Map.of() : actions);
         Map<String, Object> links = new LinkedHashMap<>();
         links.put("self", Map.of("href", base));
         links.put("journey", Map.of("href", options.basePath() + "/journeys/" + journey.id()));
@@ -425,8 +427,42 @@ final class Engine {
     }
 
     // A view fitted to the app's component versions, when it said which it has, with its copy resolved.
-    private Map<String, Object> draw(Map<String, Object> view, Copy.Opts opts, Map<String, Set<Integer>> components) {
-        return copy.resolveView(components == null ? view : schemas.fit(view, components), schemas, opts);
+    private Map<String, Object> drawStep(Map<String, Object> view, Copy.Opts opts, Map<String, Set<Integer>> components) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (view == null) {
+            out.put("view", null);
+            return out;
+        }
+        Map<String, Object> fitted = components == null ? view : schemas.fit(view, components);
+        List<String> lacking = components == null ? List.of() : schemas.missing(fitted, components);
+        if (lacking.isEmpty()) {
+            out.put("view", copy.resolveView(fitted, schemas, opts));
+        } else {
+            out.put("view", null);
+            out.put("fallback", Map.of("reason", "update", "components", lacking));
+        }
+        return out;
+    }
+
+    /**
+     * Pauses the instance's timer when it was just answered with a fallback step, and resumes it when
+     * it was answered without one, so updating the app does not abandon the journey. Only the timer
+     * changes: not the version, context or history. A pause lasts at most fallbackPauseMaxMs: the
+     * paused deadline is that much later than the running one, so the sweeper fires it then. A timer
+     * with pausesOnFallback false is left running.
+     */
+    void settleTimer(Instance instance, boolean fallback) throws SQLException {
+        if (instance.fin() || instance.timerEvent() == null || instance.timerDue() == null) return;
+        long now = System.currentTimeMillis();
+        if (fallback && instance.timerLeft() == null) {
+            boolean pauses = definitionFor(instance).timers().stream()
+                    .anyMatch(t -> t.event().equals(instance.timerEvent()) && t.pausesOnFallback());
+            if (!pauses) return;
+            long left = Math.max(0, instance.timerDue() - now);
+            store.setTimer(instance.id(), instance.etag(), now + options.fallbackPauseMaxMs() + left, left);
+        } else if (!fallback && instance.timerLeft() != null) {
+            store.setTimer(instance.id(), instance.etag(), Math.min(instance.timerDue(), now + instance.timerLeft()), null);
+        }
     }
 
     Map<String, Object> preview(String journeyId, String stateName, Object body, String locale, String channel, Map<String, Set<Integer>> components) {
@@ -446,7 +482,7 @@ final class Engine {
         p.put("version", journey.version());
         p.put("state", state.name());
         if (state.fin()) p.put("outcome", state.outcome());
-        p.put("view", state.view() == null ? null : draw(state.view(), new Copy.Opts(locale, channel, context), components));
+        p.putAll(drawStep(state.view(), new Copy.Opts(locale, channel, context), components));
         p.put("context", context);
         p.put("actions", actions);
         if (state.always() != null) {

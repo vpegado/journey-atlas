@@ -31,6 +31,8 @@ export interface Timer {
   event: string;
   after: number;
   target: string;
+  /** Whether a fallback step pauses it. False for a deadline outside the journey. */
+  pausesOnFallback: boolean;
 }
 
 export interface Input {
@@ -83,6 +85,8 @@ export interface Instance {
   outcome: string | null;
   timerEvent: string | null;
   timerDue: number | null;
+  /** While the timer is paused for a fallback step: the time it had left, in ms. Otherwise null. */
+  timerLeft: number | null;
 }
 
 export interface HistoryEntry {

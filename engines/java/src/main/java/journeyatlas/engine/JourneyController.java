@@ -278,7 +278,14 @@ class JourneyController {
         res.setHeader("ETag", Engine.etag(instance));
         res.setHeader("Content-Language", locale);
         res.setHeader("Vary", VARY);
-        sendJson(res, status, engine.representation(instance, locale, channel(req), components(req)));
+        Map<String, Object> representation = engine.representation(instance, locale, channel(req), components(req));
+        // The instance's timer is paused while it is a fallback step.
+        try {
+            engine.settleTimer(instance, representation.containsKey("fallback"));
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
+        sendJson(res, status, representation);
     }
 
     private static void sendJson(HttpServletResponse res, int status, Object body) throws IOException {

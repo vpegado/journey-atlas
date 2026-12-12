@@ -28,7 +28,7 @@ RENDERER_FIXTURES=write conformance/run.sh node
 
 ## Conformance journeys
 
-[`journeys/J-900.json`](journeys/J-900.json) exists only for these tests: it has a two-second timeout and messages that use ICU `plural` and `select`. Its copy is in [`copy.json`](copy.json).
+[`journeys/J-900.json`](journeys/J-900.json) exists only for these tests: it has a two-second timeout and messages that use ICU `plural` and `select`. Its copy is in [`copy.json`](copy.json). The suite also uses it for [fallback steps](../engines/README.md#fallback-steps): an app that sends only `Notice@1` lacks the `Button` inside it, and the runner sets `FALLBACK_PAUSE_MAX_MS` to 4 seconds, so the tests can see a paused timer resume and a pause end. [`journeys/J-905.json`](journeys/J-905.json) is the same journey with `"pausesOnFallback": false`.
 
 To run the API tests against an engine you started yourself, load the conformance journeys and copy:
 

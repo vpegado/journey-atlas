@@ -1,7 +1,9 @@
 package journeyatlas.renderer.ui
 
+import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Build
 import android.os.LocaleList
 import java.util.concurrent.atomic.AtomicBoolean
 import androidx.activity.compose.BackHandler
@@ -16,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -209,14 +212,35 @@ private class RenderScopeFactory(
 
 @Composable
 private fun StepContent(renderer: JourneyRenderer, model: JourneyModel, step: Step, scopes: RenderScopeFactory) {
-    val view = step.view ?: return
-    if (renderer.registry.unsupported(view).isEmpty()) {
+    // The engine sends a fallback when the app lacks a component the step needs; the app's own check
+    // stays, for a step drawn for components that did not match, such as from a cache.
+    val view = step.view
+    if (step.fallback == null && view != null && renderer.registry.unsupported(view).isEmpty()) {
         scopes.of(view).Render(view)
-    } else {
+    } else if (step.fallback != null || view != null) {
         val uri = LocalUriHandler.current
+        val context = LocalContext.current
+        val store = remember(context) { googlePlayPage(context) }
         val web = renderer.webBase?.let { runCatching { it.toHttpUrl().resolve(step.href)?.toString() }.getOrNull() }
-        UnsupportedStep(model.text(Messages.Key.Unsupported), web?.let { model.text(Messages.Key.ContinueInBrowser) to { uri.openUri(it) } })
+        UnsupportedStep(
+            model.text(Messages.Key.Unsupported),
+            update = store?.let { model.text(Messages.Key.UpdateApp) to { uri.openUri(it) } },
+            browser = web?.let { model.text(Messages.Key.ContinueInBrowser) to { uri.openUri(it) } },
+        )
     }
+}
+
+// The app's page in Google Play, when Google Play installed it.
+private fun googlePlayPage(context: Context): String? {
+    val installer = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getInstallerPackageName(context.packageName)
+        }
+    }.getOrNull()
+    return Step.googlePlayPage(context.packageName, installer)
 }
 
 /** The renderer's notice above a step, such as after a refused event. TalkBack reads it at once. */
@@ -239,14 +263,18 @@ internal fun NoticeBanner(notice: Notice) {
 }
 
 /**
- * In place of a step with a component the app cannot draw: it says so, and offers the web. Its
- * actions are left out, so no one sends an event from a step they cannot see.
+ * In place of a step with a component the app cannot draw: it says so, and offers the app's page in
+ * Google Play and the web. Its actions are left out, so no one sends an event from a step they
+ * cannot see.
  */
 @Composable
-internal fun UnsupportedStep(text: String, action: Pair<String, () -> Unit>?) {
+internal fun UnsupportedStep(text: String, update: Pair<String, () -> Unit>?, browser: Pair<String, () -> Unit>?) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-        action?.let { (label, open) -> Button(onClick = open) { Text(label) } }
+        update?.let { (label, open) -> Button(onClick = open) { Text(label) } }
+        browser?.let { (label, open) ->
+            if (update == null) Button(onClick = open) { Text(label) } else OutlinedButton(onClick = open) { Text(label) }
+        }
     }
 }
 

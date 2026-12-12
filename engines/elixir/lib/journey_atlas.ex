@@ -65,6 +65,7 @@ defmodule JourneyAtlas do
     * `:inspector` - whether to serve `GET /journeys/:id/definition` and
       `POST /journeys/:id/states/:state/preview`, which show how journeys work inside. Default false
     * `:invoke_timeout_ms` - how long a side effect or a provider may run. Default 10 000
+    * `:fallback_pause_max_ms` - the longest a fallback step pauses an instance's timer. Default 30 days
     * `:sweep_timers` - whether this node fires due timers. Default true
     * `:timer_poll_ms` - default 1000
     * `:install` - whether to create the tables and store every journey version. Default true

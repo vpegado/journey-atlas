@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS instances (
   final boolean NOT NULL DEFAULT false, outcome text,
   timer_event text, timer_due bigint,
   created_at text NOT NULL, updated_at text NOT NULL);
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS timer_left bigint;
 CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL;
 CREATE TABLE IF NOT EXISTS history (
   instance text NOT NULL, seq integer NOT NULL, event text NOT NULL,
@@ -39,13 +40,13 @@ INSERT INTO history (instance, seq, event, from_state, to_state, channel, at) VA
 
 const UPDATE = `
 WITH u AS (
-  UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7, timer_event = $8, timer_due = $9, updated_at = $14
+  UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7, timer_event = $8, timer_due = $9, timer_left = NULL, updated_at = $14
   WHERE id = $1 AND etag = $2 RETURNING id)
 INSERT INTO history (instance, seq, event, from_state, to_state, channel, at)
 SELECT id, $5, $10, $11, $12, $13, $14 FROM u`;
 
 // Only the columns an instance needs, which makes each read cheaper to decode.
-const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due FROM instances WHERE id = $1';
+const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left FROM instances WHERE id = $1';
 
 interface InstanceRow {
   journey: string;
@@ -57,6 +58,7 @@ interface InstanceRow {
   outcome: string | null;
   timer_event: string | null;
   timer_due: number | null;
+  timer_left: number | null;
 }
 
 export interface StoredEntry extends HistoryEntry {
@@ -143,6 +145,14 @@ export class Store {
     }
   }
 
+  /**
+   * Pauses or resumes the instance's timer for a fallback step: only the timer columns change, and
+   * only while the instance is still at `etag`, since a transition sets its own timer.
+   */
+  async setTimer(id: string, etag: number, due: number, left: number | null): Promise<void> {
+    await this.query(this.pool, 'UPDATE instances SET timer_due = $3, timer_left = $4 WHERE id = $1 AND etag = $2', [id, etag, due, left]);
+  }
+
   async history(id: string): Promise<StoredEntry[]> {
     const rows = await this.query<{ seq: number; event: string; from_state: string | null; to_state: string; channel: string; at: string }>(
       this.pool, 'SELECT seq, event, from_state, to_state, channel, at FROM history WHERE instance = $1 ORDER BY seq', [id]);
@@ -211,5 +221,6 @@ function fromRow(id: string, r: InstanceRow): Instance {
     outcome: r.outcome,
     timerEvent: r.timer_event,
     timerDue: r.timer_due,
+    timerLeft: r.timer_left,
   };
 }

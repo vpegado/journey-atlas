@@ -92,6 +92,12 @@ defmodule JourneyAtlas.Instance do
     end
   end
 
+  def handle_event({:call, from}, {:set_timer, etag, due, left}, _state, instance) do
+    if instance.etag == etag and Store.set_timer(instance.id, etag, due, left),
+      do: reply(%{instance | timer_due: due} |> Map.put(:timer_left, left), from, :ok),
+      else: reply(instance, from, :ok)
+  end
+
   def handle_event(:timeout, :idle, _state, _instance), do: {:stop, :normal}
 
   # A finished journey takes no more events, so its process replies and stops. A saved transition

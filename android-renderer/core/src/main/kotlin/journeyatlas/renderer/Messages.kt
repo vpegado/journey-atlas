@@ -8,7 +8,7 @@ package journeyatlas.renderer
 public class Messages(overrides: Map<String, Map<Key, String>> = emptyMap()) {
     public enum class Key {
         Conflict, InvalidInput, GuardFailed, NotAllowed, Finished, NotFound, Unavailable, Offline, Unsupported,
-        ContinueInBrowser, FieldRequired, FieldNumber, FieldDate, FieldInvalid,
+        ContinueInBrowser, UpdateApp, FieldRequired, FieldNumber, FieldDate, FieldInvalid,
     }
 
     private val table: Map<String, Map<Key, String>> =
@@ -43,6 +43,7 @@ public class Messages(overrides: Map<String, Map<Key, String>> = emptyMap()) {
                 Key.Offline to "We couldn't reach the service. Check your connection and try again.",
                 Key.Unsupported to "This step needs a newer version of the app.",
                 Key.ContinueInBrowser to "Continue in the browser",
+                Key.UpdateApp to "Update the app",
                 Key.FieldRequired to "Fill in this field.",
                 Key.FieldNumber to "Enter a number.",
                 Key.FieldDate to "Enter a date.",
@@ -59,6 +60,7 @@ public class Messages(overrides: Map<String, Map<Key, String>> = emptyMap()) {
                 Key.Offline to "Det gick inte att nå tjänsten. Kontrollera anslutningen och försök igen.",
                 Key.Unsupported to "Det här steget behöver en nyare version av appen.",
                 Key.ContinueInBrowser to "Fortsätt i webbläsaren",
+                Key.UpdateApp to "Uppdatera appen",
                 Key.FieldRequired to "Fyll i fältet.",
                 Key.FieldNumber to "Ange ett tal.",
                 Key.FieldDate to "Ange ett datum.",

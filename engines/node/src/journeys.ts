@@ -70,7 +70,8 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
       if (ms === null) err(`${at}.after: "${t.after}" is not a supported ISO 8601 duration`);
       const target = String(t.target);
       if (!stateNames.includes(target)) err(`${at}: target "${target}" is not a state`);
-      timers.push({ event, after: ms ?? 0, target });
+      if (t.pausesOnFallback !== undefined && typeof t.pausesOnFallback !== 'boolean') err(`${at}.pausesOnFallback: must be true or false`);
+      timers.push({ event, after: ms ?? 0, target, pausesOnFallback: t.pausesOnFallback !== false });
     } else {
       const tr = checkTransition(t, at);
       if (tr) anyEvents[event] = tr;

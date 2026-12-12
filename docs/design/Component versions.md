@@ -87,7 +87,7 @@ A journey's timeout, its `anyState` timer such as J-014's 30 days, runs from the
 
 - **Pause.** When the engine answers with a fallback step, it stops the instance's timer and keeps the time left. This is a write on a read, but only of the timer: the instance's version, `ETag`, context and history do not change, and a repeated fallback changes nothing more.
 - **Resume.** The timer runs again, with the time it had left, as soon as the instance is drawn without a fallback in any channel, such as in the browser or in the updated app, since the person can then go on. An event resets it as it does today.
-- **A limit.** A pause lasts at most `FALLBACK_PAUSE_MAX`, by default 30 days, after which the timer runs again with the time it had left. An instance whose person never updates still ends.
+- **A limit.** A pause lasts at most `FALLBACK_PAUSE_MAX_MS`, by default 30 days, after which the timer runs again with the time it had left. An instance whose person never updates still ends.
 - **Per timer.** A timer that stands for a deadline outside the journey sets `"pausesOnFallback": false`. J-015's 10 minutes follow the BankID order's own expiry, which no pause can extend, so J-015 sets it.
 - **In health,** paused time is left out of a step's duration, and an abandonment after a fallback is reported apart from the journey's own.
 
@@ -119,7 +119,7 @@ Each step is one pull request that passes on its own. Steps 1 and 4 matter most 
 | 1 | Enum `fallback` values in the component schemas, the generated iOS and Android decoders that use them, and the schema change check | `feat(design-system)` | `schemas/`, `design-system/`, `.github/` |
 | 2 | Previous majors kept as `<Name>@<major>.json` and loaded by every engine; views may name any kept major | `feat(engines)` | `engines/`, `conformance/`, `schemas/` |
 | 3 | `Journey-Components` read by every engine, downgrades declared in schemas and applied per node, `Vary: Journey-Components` | `feat(engines)` | `engines/`, `conformance/`, `schemas/component.schema.json` |
-| 4 | The fallback step: `fallback` in the representation, the paused timeout with `FALLBACK_PAUSE_MAX` and `pausesOnFallback`, and both native renderers drawing it with their store links; the web renderer ignores it, since it never sends the header | `feat(engines)`, `feat(ios)`, `feat(android)` | `engines/`, `conformance/`, `journeys/J-015.json`, `ios-renderer/`, `android-renderer/` |
+| 4 | The fallback step: `fallback` in the representation, the paused timeout with `FALLBACK_PAUSE_MAX_MS` and `pausesOnFallback`, and both native renderers drawing it with their store links; the web renderer ignores it, since it never sends the header | `feat(engines)`, `feat(ios)`, `feat(android)` | `engines/`, `conformance/`, `journeys/J-015.json`, `ios-renderer/`, `android-renderer/` |
 | 5 | `Journey-Client`, the `client` field, fallback events, and fallbacks in health | `feat(engines)` | `engines/`, `conformance/`, both native renderers |
 | 6 | `supported.json`, the second fixture set, the contract tests against it, and the release-order check in host validation | `test(conformance)`, `feat(hosts)` | `design-system/`, `conformance/`, `hosts/` |
 

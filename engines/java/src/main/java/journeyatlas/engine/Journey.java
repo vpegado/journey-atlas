@@ -23,7 +23,8 @@ record Journey(
     /** {@code checkRequired}: whether the event needs the step's required fields filled. False for ways out, such as Back. */
     record Transition(String target, String guard, String invoke, String onError, boolean checkRequired) {}
 
-    record Timer(String event, long after, String target) {}
+    /** pausesOnFallback: whether a fallback step pauses it; false for a deadline outside the journey. */
+    record Timer(String event, long after, String target, boolean pausesOnFallback) {}
 
     record State(
             String name,

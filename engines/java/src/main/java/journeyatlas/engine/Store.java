@@ -38,6 +38,7 @@ final class Store implements AutoCloseable {
           final boolean NOT NULL DEFAULT false, outcome text,
           timer_event text, timer_due bigint,
           created_at text NOT NULL, updated_at text NOT NULL)""",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS timer_left bigint",
         "CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL",
         """
         CREATE TABLE IF NOT EXISTS history (
@@ -219,13 +220,15 @@ final class Store implements AutoCloseable {
     Instance get(String id) throws SQLException {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
-                    SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due
+                    SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left
                     FROM instances WHERE id = ?""");
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) return null;
                 long due = rs.getLong("timer_due");
                 Long timerDue = rs.wasNull() ? null : due;
+                long left = rs.getLong("timer_left");
+                Long timerLeft = rs.wasNull() ? null : left;
                 return new Instance(
                         id,
                         rs.getString("journey"),
@@ -236,8 +239,25 @@ final class Store implements AutoCloseable {
                         rs.getBoolean("final"),
                         rs.getString("outcome"),
                         rs.getString("timer_event"),
-                        timerDue);
+                        timerDue,
+                        timerLeft);
             }
+        });
+    }
+
+    /**
+     * Pauses or resumes the instance's timer for a fallback step: only the timer columns change, and
+     * only while the instance is still at etag, since a transition sets its own timer.
+     */
+    void setTimer(String id, int etag, long due, Long left) throws SQLException {
+        with(c -> {
+            PreparedStatement ps = c.prepare("UPDATE instances SET timer_due = ?, timer_left = ? WHERE id = ? AND etag = ?");
+            ps.setLong(1, due);
+            setLong(ps, 2, left);
+            ps.setString(3, id);
+            ps.setInt(4, etag);
+            ps.executeUpdate();
+            return null;
         });
     }
 
@@ -247,7 +267,7 @@ final class Store implements AutoCloseable {
             PreparedStatement ps = c.prepare("""
                     WITH u AS (
                       UPDATE instances SET state = ?, context = ?, etag = ?, final = ?, outcome = ?,
-                        timer_event = ?, timer_due = ?, updated_at = ?
+                        timer_event = ?, timer_due = ?, timer_left = NULL, updated_at = ?
                       WHERE id = ? AND etag = ? RETURNING id)
                     INSERT INTO history (instance, seq, event, from_state, to_state, channel, at)
                     SELECT id, ?, ?, ?, ?, ?, ? FROM u""");

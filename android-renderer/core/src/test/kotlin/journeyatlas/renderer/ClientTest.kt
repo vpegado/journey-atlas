@@ -43,6 +43,31 @@ class RepresentationTest {
     }
 
     @Test
+    fun aFallbackStepHasNoViewAndNoActions() {
+        val body = """
+            {"journey": "J-014", "version": 1, "instance": "fixture", "state": "create-invoice", "view": null,
+             "fallback": {"reason": "update", "components": ["Form@4"]}, "context": {}, "actions": {},
+             "links": {"self": {"href": "/journeys/J-014/instances/fixture"}}}
+        """.trimIndent()
+        val step = Step.fromRepresentation(body, "\"v2\"", "sv")
+        assertNull(step.view)
+        assertEquals(Fallback("update", listOf("Form@4")), step.fallback)
+        assertTrue(step.actions.isEmpty())
+        assertEquals(2, step.revision)
+        assertNull(Fixtures.step("J-014/add-client/empty.en").fallback)
+    }
+
+    @Test
+    fun googlePlayPageOnlyForAnAppGooglePlayInstalled() {
+        assertEquals(
+            "https://play.google.com/store/apps/details?id=com.example.atlas",
+            Step.googlePlayPage("com.example.atlas", "com.android.vending"),
+        )
+        assertNull(Step.googlePlayPage("com.example.atlas", null))
+        assertNull(Step.googlePlayPage("com.example.atlas", "com.android.shell"))
+    }
+
+    @Test
     fun revisions() {
         assertEquals(12, Step.revisionOf("\"v12\""))
         assertEquals(3, Step.revisionOf("W/\"v3\""))

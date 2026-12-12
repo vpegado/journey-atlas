@@ -4,6 +4,17 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
+/**
+ * A step the app cannot draw: the engine sends this in place of its view, with the components the
+ * app lacks, such as `Form@4`, and offers no actions.
+ */
+@Serializable
+public data class Fallback(
+    /** Why: `update`, a newer version of the app can draw it. */
+    val reason: String = "update",
+    val components: List<String> = emptyList(),
+)
+
 /** An instance's current step: the engine's representation, with its `ETag` and language. */
 public data class Step(
     val journey: String,
@@ -15,6 +26,8 @@ public data class Step(
     val outcome: String? = null,
     /** The state's view, with its copy already in [language], or null when the state has none. */
     val view: ViewNode?,
+    /** In place of the view, when the app lacks a component the step needs. */
+    val fallback: Fallback? = null,
     val context: JsonElement = JsonObject(emptyMap()),
     /** The actions the engine offers now, by name, each with the URL its event is posted to. */
     val actions: Map<String, String> = emptyMap(),
@@ -43,11 +56,18 @@ public data class Step(
             val r = JourneyJson.decodeFromString(Representation.serializer(), text)
             return Step(
                 journey = r.journey, version = r.version, instance = r.instance, state = r.state, outcome = r.outcome,
-                view = r.view, context = r.context ?: JsonObject(emptyMap()),
+                view = r.view, fallback = r.fallback, context = r.context ?: JsonObject(emptyMap()),
                 actions = r.actions.orEmpty().mapValues { it.value.href }, links = r.links.orEmpty().mapValues { it.value.href },
                 etag = etag, language = language ?: "en",
             )
         }
+
+        /**
+         * The app's page in Google Play, from its package name, when Google Play installed it; a build
+         * from elsewhere, such as a debug build, has none.
+         */
+        public fun googlePlayPage(packageName: String, installer: String?): String? =
+            if (installer == "com.android.vending") "https://play.google.com/store/apps/details?id=$packageName" else null
 
         /** The number in an `ETag` such as `"v12"`, or 0. */
         public fun revisionOf(etag: String?): Int =
@@ -65,6 +85,7 @@ public data class Step(
         val state: String,
         val outcome: String? = null,
         val view: ViewNode? = null,
+        val fallback: Fallback? = null,
         val context: JsonElement? = null,
         val actions: Map<String, Href>? = null,
         val links: Map<String, Href>? = null,

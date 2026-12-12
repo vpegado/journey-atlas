@@ -13,7 +13,7 @@ This repository's own host, which serves J-014 and J-015 with the design system 
 <dependency>
   <groupId>journeyatlas</groupId>
   <artifactId>journey-atlas-engine</artifactId>
-  <version>0.15.0</version>
+  <version>0.16.0</version>
 </dependency>
 ```
 <!-- x-release-please-end -->

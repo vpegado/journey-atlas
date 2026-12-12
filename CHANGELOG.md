@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/vpegado/journey-atlas/compare/v0.19.0...v0.20.0) (2026-12-12)
+
+
+### Features
+
+* hold back journey steps the oldest supported app cannot draw ([#44](https://github.com/vpegado/journey-atlas/issues/44)) ([b9ae102](https://github.com/vpegado/journey-atlas/commit/b9ae10299bacf49fcbafbfc879644a56cd9557533525b54e54dac5b0bc61a02f))
+
 ## [0.19.0](https://github.com/vpegado/journey-atlas/compare/v0.18.0...v0.19.0) (2026-12-12)
 
 

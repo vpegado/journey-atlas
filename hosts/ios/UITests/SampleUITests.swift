@@ -93,10 +93,17 @@ final class SampleUITests: XCTestCase {
   func testTheGalleryPassesTheAudit() throws {
     launch()
     tap("Design system gallery")
+    // In the gallery's order, which is alphabetical, since the list only scrolls down.
     let names = [
-      "J-014/add-client/filled-in.en", "J-014/create-invoice/filled-in.en", "J-014/confirm-details/filled-in.en",
-      "J-014/send-failed/filled-in.en", "J-014/invoice-sent/filled-in.en", "J-015/choose-device/scan-qr.en",
-      "J-015/waiting-qr/scan-qr.en", "J-015/waiting-app/enter-code.en", "J-015/failed/expired.en",
+      "J-014/add-client/filled-in.en",
+      "J-014/confirm-details/filled-in.en",
+      "J-014/create-invoice/filled-in.en",
+      "J-014/invoice-sent/filled-in.en",
+      "J-014/send-failed/filled-in.en",
+      "J-015/choose-device/scan-qr.en",
+      "J-015/failed/expired.en",
+      "J-015/waiting-app/enter-code.en",
+      "J-015/waiting-qr/scan-qr.en",
     ]
     for name in names {
       let link = app.buttons[name]

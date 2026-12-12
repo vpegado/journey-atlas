@@ -1,0 +1,432 @@
+// The journey editor's draft and the operations on it. A draft is a journey file parsed into JSON,
+// plus copy entries it adds or changes. Each operation is a plain function from a journey to a new
+// journey that keeps it consistent, such as renaming a state everywhere it is named. Nothing here
+// reads or writes a file: see "The draft" in docs/design/Journey editor.md.
+import { formatJson } from './json-layout.ts';
+
+export type Json = null | boolean | number | string | Json[] | JsonObject;
+export interface JsonObject {
+  [key: string]: Json;
+}
+
+/** Copy entries a draft adds or changes, by key, each with the copy file it goes into. */
+export interface DraftCopy {
+  [key: string]: { file: string; entry: JsonObject };
+}
+
+export interface Draft {
+  /** The journey's id when the draft was started. */
+  id: string;
+  /** The path of the journey's file, from the engine's base folder, such as `journeys/J-014.json`. */
+  path: string;
+  /** A hash of the source text the draft started from, to notice when the file changed since. */
+  base: string;
+  journey: JsonObject;
+  copy: DraftCopy;
+}
+
+/** An operation the editor sends: its name and its fields, as the form posted them. */
+export interface Operation {
+  op: string;
+  [field: string]: string | undefined;
+}
+
+/** An operation that cannot be applied, with why, in words for the person editing. */
+export class OperationRefused extends Error {}
+
+const isObject = (v: Json | undefined): v is JsonObject => typeof v === 'object' && v !== null && !Array.isArray(v);
+const clone = <T extends Json>(v: T): T => structuredClone(v);
+const NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+/** A short hash of a text, to tell whether the source changed: FNV-1a, as hex. */
+export function hashText(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+export function startDraft(path: string, text: string): Draft {
+  const journey = JSON.parse(text) as JsonObject;
+  return { id: String(journey.id), path, base: hashText(text), journey, copy: {} };
+}
+
+/** The draft's journey file as it would be downloaded, in the canonical layout. */
+export const journeyText = (draft: Draft): string => formatJson(draft.journey);
+
+function machine(j: JsonObject): JsonObject {
+  if (!isObject(j.machine)) j.machine = { initial: '', states: {} };
+  const m = j.machine as JsonObject;
+  if (!isObject(m.states)) m.states = {};
+  return m;
+}
+const statesOf = (j: JsonObject) => machine(j).states as { [name: string]: JsonObject };
+const stagesOf = (j: JsonObject) => (Array.isArray(j.stages) ? (j.stages as JsonObject[]) : []);
+
+function need(value: string | undefined, what: string): string {
+  const v = value?.trim() ?? '';
+  if (!v) throw new OperationRefused(`${what} is required`);
+  return v;
+}
+
+function needName(value: string | undefined, what: string): string {
+  const v = need(value, what);
+  if (!NAME.test(v)) throw new OperationRefused(`${what} "${v}" must start with a letter and use only letters, digits, - and _`);
+  return v;
+}
+
+function needState(j: JsonObject, name: string | undefined): JsonObject {
+  const s = statesOf(j)[need(name, 'A state')];
+  if (!s) throw new OperationRefused(`There is no state "${name}"`);
+  return s;
+}
+
+/** A transition in object form, whichever form it is written in. */
+const asObject = (t: Json): JsonObject => (typeof t === 'string' ? { target: t } : isObject(t) ? t : { target: '' });
+/** A transition as written back: a bare state name when it has nothing but a target. */
+const asWritten = (t: JsonObject): Json => (Object.keys(t).length === 1 && typeof t.target === 'string' ? t.target : t);
+
+/** Every place that names a state, as [where, the state it names]: for refusing a delete. */
+export function referencesTo(j: JsonObject, name: string): string[] {
+  const out: string[] = [];
+  const m = machine(j);
+  if (m.initial === name) out.push('machine.initial');
+  for (const [from, s] of Object.entries(statesOf(j))) {
+    for (const [event, t] of Object.entries(isObject(s.on) ? s.on : {})) {
+      const tr = asObject(t);
+      if (tr.target === name) out.push(`${from}: ${event}`);
+      if (tr.onError === name) out.push(`${from}: ${event}, on error`);
+    }
+    (Array.isArray(s.always) ? s.always : []).forEach((t, i) => {
+      if (asObject(t).target === name) out.push(`${from}: branch ${i + 1}`);
+    });
+    if (s.onLoadError === name) out.push(`${from}: on load error`);
+  }
+  for (const [event, t] of Object.entries(isObject(m.anyState) ? m.anyState : {})) {
+    if (asObject(t).target === name) out.push(`any step: ${event}`);
+  }
+  return out.filter((where) => !where.startsWith(`${name}:`));
+}
+
+/** Renames a state in every place that names it, keeping each transition in the form it is written in. */
+function renameState(j: JsonObject, from: string, to: string): void {
+  const m = machine(j);
+  const states = statesOf(j);
+  // Keep the states' order: rebuild the object with the new name in the old one's place.
+  m.states = Object.fromEntries(Object.entries(states).map(([k, v]) => [k === from ? to : k, v]));
+  if (m.initial === from) m.initial = to;
+  const retarget = (t: Json): Json => {
+    if (t === from) return to;
+    if (!isObject(t)) return t;
+    const tr = { ...t };
+    if (tr.target === from) tr.target = to;
+    if (tr.onError === from) tr.onError = to;
+    return tr;
+  };
+  for (const s of Object.values(m.states as { [k: string]: JsonObject })) {
+    if (isObject(s.on)) s.on = Object.fromEntries(Object.entries(s.on).map(([e, t]) => [e, retarget(t)]));
+    if (Array.isArray(s.always)) s.always = s.always.map(retarget);
+    if (s.onLoadError === from) s.onLoadError = to;
+  }
+  if (isObject(m.anyState)) m.anyState = Object.fromEntries(Object.entries(m.anyState).map(([e, t]) => [e, retarget(t)]));
+  for (const stage of stagesOf(j)) {
+    if (Array.isArray(stage.states)) stage.states = stage.states.map((s) => (s === from ? to : s));
+  }
+}
+
+/** The props of a component that name an action, from the component schemas: for renaming an event. */
+export type ActionProps = (component: string) => string[];
+
+/** Renames an event in a view: every prop that names an action and names this one, nested components included. */
+function renameAction(view: Json | undefined, from: string, to: string, actionProps: ActionProps): void {
+  if (!isObject(view) || typeof view.component !== 'string') return;
+  const props = isObject(view.props) ? view.props : {};
+  for (const prop of actionProps(view.component)) if (props[prop] === from) props[prop] = to;
+  for (const value of Object.values(props)) renameAction(value, from, to, actionProps);
+  for (const child of Array.isArray(view.children) ? view.children : []) renameAction(child, from, to, actionProps);
+}
+
+function removeFromStages(j: JsonObject, name: string): void {
+  for (const stage of stagesOf(j)) {
+    if (Array.isArray(stage.states)) stage.states = stage.states.filter((s) => s !== name);
+  }
+}
+
+function setOrDelete(o: JsonObject, key: string, value: string | undefined): void {
+  const v = value?.trim();
+  if (v) o[key] = v;
+  else delete o[key];
+}
+
+const list = (value: string | undefined) => (value ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+
+/**
+ * Applies an operation to a copy of the journey, and returns it with any notes for the person, such
+ * as the props a changed component dropped. Throws OperationRefused when it cannot be applied.
+ */
+export function apply(journey: JsonObject, o: Operation, actionProps: ActionProps = () => ['action']): { journey: JsonObject; notes: string[] } {
+  const j = clone(journey);
+  const notes: string[] = [];
+  const m = machine(j);
+  const states = statesOf(j);
+  switch (o.op) {
+    case 'record.set': {
+      const field = need(o.field, 'A field');
+      if (['name', 'goal', 'persona', 'tier', 'lifecycle'].includes(field)) setOrDelete(j, field, o.value);
+      else if (field === 'channels' || field === 'locales') j[field] = list(o.value);
+      else if (field.startsWith('trio.')) {
+        if (!isObject(j.trio)) j.trio = {};
+        setOrDelete(j.trio as JsonObject, field.slice(5), o.value);
+      } else throw new OperationRefused(`"${field}" is not a field the editor sets`);
+      break;
+    }
+    case 'stage.add': {
+      const id = needName(o.stage, 'A stage');
+      if (stagesOf(j).some((s) => s.id === id)) throw new OperationRefused(`There is already a stage "${id}"`);
+      j.stages = [...stagesOf(j), { id, states: [] }];
+      break;
+    }
+    case 'stage.rename': {
+      const from = need(o.stage, 'A stage');
+      const to = needName(o.to, 'The new name');
+      const stage = stagesOf(j).find((s) => s.id === from);
+      if (!stage) throw new OperationRefused(`There is no stage "${from}"`);
+      if (from !== to && stagesOf(j).some((s) => s.id === to)) throw new OperationRefused(`There is already a stage "${to}"`);
+      stage.id = to;
+      break;
+    }
+    case 'stage.delete': {
+      const id = need(o.stage, 'A stage');
+      const stage = stagesOf(j).find((s) => s.id === id);
+      if (!stage) throw new OperationRefused(`There is no stage "${id}"`);
+      if (Array.isArray(stage.states) && stage.states.length) throw new OperationRefused(`Stage "${id}" still has states: move them first`);
+      j.stages = stagesOf(j).filter((s) => s !== stage);
+      break;
+    }
+    case 'state.add': {
+      const name = needName(o.name, 'A state name');
+      if (states[name]) throw new OperationRefused(`There is already a state "${name}"`);
+      const kind = o.kind ?? 'step';
+      states[name] = kind === 'final' ? { type: 'final', outcome: o.outcome?.trim() || 'success' } : kind === 'decision' ? { always: [] } : { on: {} };
+      if (!m.initial) m.initial = name;
+      if (o.stage) {
+        const stage = stagesOf(j).find((s) => s.id === o.stage);
+        if (!stage) throw new OperationRefused(`There is no stage "${o.stage}"`);
+        stage.states = [...(Array.isArray(stage.states) ? stage.states : []), name];
+      }
+      break;
+    }
+    case 'state.rename': {
+      const from = need(o.state, 'A state');
+      needState(j, from);
+      const to = needName(o.to, 'The new name');
+      if (from === to) break;
+      if (states[to]) throw new OperationRefused(`There is already a state "${to}"`);
+      renameState(j, from, to);
+      break;
+    }
+    case 'state.delete': {
+      const name = need(o.state, 'A state');
+      needState(j, name);
+      const refs = referencesTo(j, name);
+      if (refs.length) throw new OperationRefused(`"${name}" is still led to from ${refs.join('; ')}`);
+      delete states[name];
+      removeFromStages(j, name);
+      break;
+    }
+    case 'state.stage': {
+      const name = need(o.state, 'A state');
+      needState(j, name);
+      removeFromStages(j, name);
+      if (o.stage) {
+        const stage = stagesOf(j).find((s) => s.id === o.stage);
+        if (!stage) throw new OperationRefused(`There is no stage "${o.stage}"`);
+        stage.states = [...(Array.isArray(stage.states) ? stage.states : []), name];
+      }
+      break;
+    }
+    case 'state.move': {
+      // Up or down within its stage, or in the machine's order when it has none.
+      const name = need(o.state, 'A state');
+      needState(j, name);
+      const step = o.direction === 'up' ? -1 : 1;
+      const stage = stagesOf(j).find((s) => Array.isArray(s.states) && s.states.includes(name));
+      const order = stage ? (stage.states as string[]) : Object.keys(states);
+      const i = order.indexOf(name);
+      const k = i + step;
+      if (k < 0 || k >= order.length) break;
+      [order[i], order[k]] = [order[k]!, order[i]!];
+      if (!stage) m.states = Object.fromEntries(order.map((n) => [n, states[n]!]));
+      break;
+    }
+    case 'state.initial': {
+      const name = need(o.state, 'A state');
+      needState(j, name);
+      m.initial = name;
+      break;
+    }
+    case 'state.outcome': {
+      const s = needState(j, o.state);
+      if (s.type !== 'final') throw new OperationRefused(`"${o.state}" is not a final state`);
+      s.outcome = need(o.outcome, 'An outcome');
+      break;
+    }
+    case 'transition.set': {
+      // Adds an event, or changes one; renaming it renames the view's actions that fire it too.
+      const s = needState(j, o.state);
+      const event = needName(o.event, 'An event');
+      const from = o.from?.trim() || event;
+      const on = isObject(s.on) ? s.on : {};
+      if (from !== event && on[event] !== undefined) throw new OperationRefused(`"${o.state}" already has an event "${event}"`);
+      const tr: JsonObject = from in on ? asObject(clone(on[from]!)) : {};
+      tr.target = need(o.target, 'A target');
+      setOrDelete(tr, 'guard', o.guard);
+      setOrDelete(tr, 'invoke', o.invoke);
+      setOrDelete(tr, 'onError', o.onError);
+      if (o.checkRequired === 'false') tr.checkRequired = false;
+      else delete tr.checkRequired;
+      // Keep the event's place; a renamed one stays where it was.
+      const entries = Object.entries(on);
+      const at = entries.findIndex(([e]) => e === from);
+      if (at === -1) entries.push([event, asWritten(tr)]);
+      else entries[at] = [event, asWritten(tr)];
+      s.on = Object.fromEntries(entries);
+      if (from !== event) {
+        renameAction(s.view, from, event, actionProps);
+        notes.push(`The view's actions that fired "${from}" now fire "${event}"`);
+      }
+      break;
+    }
+    case 'transition.delete': {
+      const s = needState(j, o.state);
+      const event = need(o.event, 'An event');
+      if (!isObject(s.on) || !(event in s.on)) throw new OperationRefused(`"${o.state}" has no event "${event}"`);
+      delete s.on[event];
+      break;
+    }
+    case 'branch.set': {
+      // A decision's branch: index into always, or a new one at the end without one.
+      const s = needState(j, o.state);
+      const always = Array.isArray(s.always) ? s.always : [];
+      const i = o.index === undefined || o.index === '' ? always.length : Number(o.index);
+      if (!Number.isInteger(i) || i < 0 || i > always.length) throw new OperationRefused('There is no such branch');
+      const tr: JsonObject = i < always.length ? asObject(clone(always[i]!)) : {};
+      tr.target = need(o.target, 'A target');
+      setOrDelete(tr, 'guard', o.guard);
+      always[i] = asWritten(tr);
+      s.always = always;
+      break;
+    }
+    case 'branch.delete':
+    case 'branch.move': {
+      const s = needState(j, o.state);
+      const always = Array.isArray(s.always) ? s.always : [];
+      const i = Number(o.index);
+      if (!Number.isInteger(i) || i < 0 || i >= always.length) throw new OperationRefused('There is no such branch');
+      if (o.op === 'branch.delete') always.splice(i, 1);
+      else {
+        const k = i + (o.direction === 'up' ? -1 : 1);
+        if (k >= 0 && k < always.length) [always[i], always[k]] = [always[k]!, always[i]!];
+      }
+      s.always = always;
+      break;
+    }
+    case 'anyState.set': {
+      const event = needName(o.event, 'An event');
+      const any = isObject(m.anyState) ? m.anyState : {};
+      const tr: JsonObject = event in any ? asObject(clone(any[event]!)) : {};
+      tr.target = need(o.target, 'A target');
+      setOrDelete(tr, 'after', o.after);
+      any[event] = asWritten(tr);
+      m.anyState = any;
+      break;
+    }
+    case 'anyState.delete': {
+      const event = need(o.event, 'An event');
+      if (!isObject(m.anyState) || !(event in m.anyState)) throw new OperationRefused(`There is no event "${event}" from any step`);
+      delete m.anyState[event];
+      if (!Object.keys(m.anyState).length) delete m.anyState;
+      break;
+    }
+    case 'guard.declare': {
+      const name = needName(o.guard, 'A guard');
+      if (!isObject(m.guards)) m.guards = {};
+      (m.guards as JsonObject)[name] = need(o.description, 'A description');
+      break;
+    }
+    default:
+      throw new OperationRefused(`Unknown operation "${o.op}"`);
+  }
+  return { journey: j, notes };
+}
+
+/** The draft as it is downloaded: a new history entry at the top, and the version one up. */
+export function forDownload(journey: JsonObject, { author, reason, date }: { author: string; reason: string; date: string }): JsonObject {
+  const j = clone(journey);
+  const version = (typeof j.version === 'number' ? j.version : 0) + 1;
+  // Keep the keys' order: set version in place, history where it was or at the end.
+  j.version = version;
+  j.history = [{ version, date, author, reason }, ...(Array.isArray(j.history) ? j.history : [])];
+  return j;
+}
+
+/** One line of a diff: kept, removed from the source, or added in the draft. */
+export interface DiffLine {
+  kind: ' ' | '-' | '+';
+  text: string;
+}
+
+/**
+ * A line diff of two texts, by longest common subsequence, with only the changed lines and `context`
+ * lines around them; null between hunks marks lines left out.
+ */
+export function lineDiff(before: string, after: string, context = 3): (DiffLine | null)[] {
+  const a = before.split('\n');
+  const b = after.split('\n');
+  // Trim the common start and end, which is most of a file, before the quadratic part.
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const x = a.slice(start, endA);
+  const y = b.slice(start, endB);
+  const lcs: number[][] = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
+  for (let i = x.length - 1; i >= 0; i--) {
+    for (let k = y.length - 1; k >= 0; k--) lcs[i]![k] = x[i] === y[k] ? lcs[i + 1]![k + 1]! + 1 : Math.max(lcs[i + 1]![k]!, lcs[i]![k + 1]!);
+  }
+  const all: DiffLine[] = a.slice(0, start).map((text) => ({ kind: ' ', text }));
+  let i = 0;
+  let k = 0;
+  while (i < x.length || k < y.length) {
+    if (i < x.length && k < y.length && x[i] === y[k]) {
+      all.push({ kind: ' ', text: x[i]! });
+      i++;
+      k++;
+    } else if (k < y.length && (i === x.length || lcs[i]![k + 1]! > lcs[i + 1]![k]!)) all.push({ kind: '+', text: y[k++]! });
+    else all.push({ kind: '-', text: x[i++]! });
+  }
+  all.push(...a.slice(endA).map((text) => ({ kind: ' ' as const, text })));
+  const keep = all.map((l, n) => l.kind !== ' ' || all.slice(Math.max(0, n - context), n + context + 1).some((m) => m.kind !== ' '));
+  const out: (DiffLine | null)[] = [];
+  all.forEach((l, n) => {
+    if (keep[n]) out.push(l);
+    else if (out.length && out.at(-1) !== null) out.push(null);
+  });
+  if (out.at(-1) === null) out.pop();
+  return out;
+}
+
+/** A copy file with the draft's entries for it: added keys at the end, changed ones in place. */
+export function copyFileText(text: string, file: string, copy: DraftCopy): string | null {
+  const entries = Object.entries(copy).filter(([, c]) => c.file === file);
+  if (!entries.length) return null;
+  const catalog = JSON.parse(text) as JsonObject;
+  for (const [key, c] of entries) catalog[key] = c.entry;
+  return formatJson(catalog);
+}

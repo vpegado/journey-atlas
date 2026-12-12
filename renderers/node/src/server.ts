@@ -10,6 +10,8 @@ import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { extname } from 'node:path';
 import { EngineClient, EngineUnavailable } from './engine.ts';
 import type { EngineResult } from './engine.ts';
+import { createEditor, EDIT } from './editor.ts';
+import type { EditRequest } from './editor.ts';
 import { createInspector } from './inspector.ts';
 import { createPages } from './pages.ts';
 import type { Representation, Script, StepOptions } from './pages.ts';
@@ -55,6 +57,11 @@ export interface RendererOptions {
    * Default false.
    */
   inspector?: boolean;
+  /**
+   * Whether the inspector offers the journey editor under `<basePath>/inspector/journeys/{id}/edit`.
+   * It needs the inspector and the engine's authoring endpoints. Default false.
+   */
+  editor?: boolean;
   log?: (line: string) => void;
 }
 
@@ -73,6 +80,7 @@ const OWN_ASSETS: Record<string, string> = {
   'inspector.js': here('../public/inspector.js'),
   'inspector.css': here('../public/inspector.css'),
   'workspace.js': here('../public/workspace.js'),
+  'editor.js': here('../public/editor.js'),
 };
 
 const INSTANCE = /^\/journeys\/([^/]+)\/instances\/([^/]+)$/;
@@ -136,7 +144,10 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
   });
 
   const inspect = opts.inspector
-    ? createInspector({ engine, base, messages, mapping: ds.mapping, page, warn: (text) => log(`warning: inspector: ${text}`) })
+    ? createInspector({ engine, base, messages, mapping: ds.mapping, page, warn: (text) => log(`warning: inspector: ${text}`), editor: opts.editor ?? false })
+    : null;
+  const editor = inspect && opts.editor
+    ? createEditor({ engine, base, messages, mapping: ds.mapping, page, warn: (text) => log(`warning: editor: ${text}`), sidebar: inspect.sidebar })
     : null;
 
   const send = (res: ServerResponse, status: number, html: string, headers: Record<string, string> = {}) => {
@@ -273,6 +284,35 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
       const locale = pickLocale(acceptLanguage);
       send(res, 200, journeyListPage(await engine.journeys(base, acceptLanguage), locale));
       return true;
+    }
+
+    if (editor && (match = path.match(EDIT))) {
+      const locale = pickLocale(acceptLanguage);
+      let id: string;
+      try {
+        id = decodeURIComponent(match[1]!);
+      } catch {
+        return false;
+      }
+      if (method === 'GET') {
+        const shown = await editor.editPage(id, locale, acceptLanguage);
+        send(res, shown.status, shown.html);
+        return true;
+      }
+      if (method === 'POST') {
+        let request: EditRequest;
+        try {
+          request = JSON.parse(await readBody(req)) as EditRequest;
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'text/plain' }).end('The body must be JSON\n');
+          return true;
+        }
+        const done = await editor.editPost(id, request, locale, acceptLanguage);
+        if (!done) return false;
+        const body = JSON.stringify(done.answer);
+        res.writeHead(done.status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store' }).end(body);
+        return true;
+      }
     }
 
     if (inspect && method === 'GET' && (path === '/inspector' || path.startsWith('/inspector/'))) {

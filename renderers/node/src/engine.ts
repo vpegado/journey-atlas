@@ -97,6 +97,39 @@ export interface HealthReport {
   journeys: { id: string; overall: string }[];
 }
 
+/** A file as the engine read it: its path from the engine's base folder, and its text. */
+export interface SourceFile {
+  path: string;
+  text: string;
+}
+
+/** What a draft may use; see "Authoring" in engines/README.md. */
+export interface AuthoringOptions {
+  components: ComponentSchema[];
+  guards: string[];
+  services: string[];
+  providers: string[];
+  contextRefs: string[];
+  supported: { platforms: Record<string, { oldest: string; components: string[] }> } | null;
+}
+
+/** A component schema, as the design system writes it. */
+export interface ComponentSchema {
+  component: string;
+  version: string;
+  description?: string;
+  props?: { [name: string]: PropSchema };
+  children?: { [key: string]: Json };
+}
+
+/** A prop in a component schema: its type, such as text, enum, action or component, and its rules. */
+export interface PropSchema {
+  type: string;
+  required?: boolean;
+  values?: string[];
+  [key: string]: Json | undefined;
+}
+
 export class EngineClient {
   readonly base: string;
   readonly fetch: typeof fetch;
@@ -137,6 +170,54 @@ export class EngineClient {
     return { preview: (await res.json()) as Preview, locale: res.headers.get('content-language') ?? 'en' };
   }
 
+  /** A journey's file as the engine read it, or null when it gives none. See "Authoring" in engines/README.md. */
+  async source(basePath: string, id: string): Promise<SourceFile | null> {
+    return this.authoringGet(`${basePath}/journeys/${encodeURIComponent(id)}/source`);
+  }
+
+  /** The copy files as the engine read them, in merge order, or null when it gives none. */
+  async copySource(basePath: string): Promise<SourceFile[] | null> {
+    return (await this.authoringGet<{ files: SourceFile[] }>(`${basePath}/copy/source`))?.files ?? null;
+  }
+
+  /** What a draft may use, or null when the engine does not say. */
+  async authoring(basePath: string): Promise<AuthoringOptions | null> {
+    return this.authoringGet(`${basePath}/authoring`);
+  }
+
+  /** A draft journey's validation errors, as at startup; empty when it is valid. */
+  async validateDraft(basePath: string, journey: Json, copy: Json): Promise<string[]> {
+    const path = `${basePath}/drafts/validate`;
+    const res = await this.call('POST', path, { body: { journey, copy } });
+    if (!res.ok) throw new EngineUnavailable(`POST ${path} answered ${res.status}`);
+    return ((await res.json()) as { errors: string[] }).errors;
+  }
+
+  /** A state of a draft, drawn as a preview, or its errors when the draft does not validate, or null for an unknown state. */
+  async previewDraft(
+    basePath: string,
+    draft: { journey: Json; copy: Json; state: string; context: { [key: string]: Json } },
+    acceptLanguage: string | undefined,
+    components?: string,
+  ): Promise<{ preview: Preview; locale: string } | { errors: string[] } | null> {
+    const path = `${basePath}/drafts/preview`;
+    const res = await this.call('POST', path, { acceptLanguage, body: draft, ...(components ? { components } : {}) });
+    if (res.status === 404) return null;
+    if (res.status === 422) {
+      const problem = (await res.json()) as { errors?: string[]; detail?: string };
+      return { errors: problem.errors ?? [problem.detail ?? 'The draft does not validate'] };
+    }
+    if (!res.ok) throw new EngineUnavailable(`POST ${path} answered ${res.status}`);
+    return { preview: (await res.json()) as Preview, locale: res.headers.get('content-language') ?? 'en' };
+  }
+
+  private async authoringGet<T>(path: string): Promise<T | null> {
+    const res = await this.call('GET', path, {});
+    if (res.status === 404) return null;
+    if (!res.ok) throw new EngineUnavailable(`GET ${path} answered ${res.status}`);
+    return (await res.json()) as T;
+  }
+
   /** The health dashboard's ratings, or null when the engine does not give them. */
   async health(basePath: string): Promise<HealthReport | null> {
     try {
@@ -170,10 +251,11 @@ export class EngineClient {
   private async call(
     method: string,
     path: string,
-    opts: { acceptLanguage?: string | undefined; ifMatch?: string | undefined; body?: Json; accept?: string },
+    opts: { acceptLanguage?: string | undefined; ifMatch?: string | undefined; body?: Json; accept?: string; components?: string },
   ): Promise<Response> {
     // The renderer is the web channel: the engine picks web copy variants and records the channel.
     const headers: Record<string, string> = { Accept: opts.accept ?? MEDIA_TYPE, 'Journey-Channel': 'web' };
+    if (opts.components) headers['Journey-Components'] = opts.components;
     if (opts.acceptLanguage) headers['Accept-Language'] = opts.acceptLanguage;
     if (opts.ifMatch) headers['If-Match'] = opts.ifMatch;
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json';

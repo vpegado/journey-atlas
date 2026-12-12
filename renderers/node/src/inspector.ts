@@ -18,6 +18,8 @@ export interface InspectorOptions {
   mapping: WebMapping;
   page: (title: string, locale: string, body: string, kind?: PageKind) => string;
   warn: (text: string) => void;
+  /** Whether a journey's page links to the journey editor. Default false. */
+  editor?: boolean;
 }
 
 /** A page to send: its status and HTML. */
@@ -90,7 +92,7 @@ function collectCopy(raw: DefinitionView, resolved: ViewNode | null | undefined,
   (raw.children ?? []).forEach((child, i) => collectCopy(child, resolved?.children?.[i], locale, table));
 }
 
-export function createInspector({ engine, base, messages, mapping, page, warn }: InspectorOptions) {
+export function createInspector({ engine, base, messages, mapping, page, warn, editor = false }: InspectorOptions) {
   const root = `${base}/inspector`;
   const enc = encodeURIComponent;
   const journeyHref = (id: string) => `${root}/journeys/${enc(id)}`;
@@ -271,7 +273,8 @@ ${rows.join('\n')}
       description: t('inspector.flowDescription'),
       words: { otherwise: t('inspector.otherwise'), onError: t('inspector.onError').toLowerCase(), onLoadError: t('inspector.onLoadError') },
     });
-    return ok(shell(def.name ?? def.id, locale, `<h1>${h(def.name ?? def.id)} <span class="journey-id">${h(def.id)}</span></h1>
+    const edit = editor ? ` <a class="inspector-edit" href="${h(`${journeyHref(def.id)}/edit`)}">${h(t('editor.edit'))}</a>` : '';
+    return ok(shell(def.name ?? def.id, locale, `<h1>${h(def.name ?? def.id)} <span class="journey-id">${h(def.id)}</span>${edit}</h1>
 <dl class="inspector-record">${dl}</dl>
 <h2>${h(t('inspector.flow'))}</h2>
 <figure class="inspector-flow">${chart}${
@@ -484,7 +487,7 @@ ${tabs.join('\n')}
   }
 
   /** Answers a GET under `<base>/inspector`; null when the path is not the inspector's. */
-  return async function inspect(path: string, url: URL, acceptLanguage: string | undefined): Promise<InspectorPage | null> {
+  const inspect = async function inspect(path: string, url: URL, acceptLanguage: string | undefined): Promise<InspectorPage | null> {
     const locale = messages.pick(acceptLanguage);
     if (path === '/inspector' || path === '/inspector/') return listPage(locale);
     const m = path.match(JOURNEY) ?? path.match(STATE) ?? path.match(FRAME);
@@ -500,4 +503,7 @@ ${tabs.join('\n')}
       ? framePage(id, state, url, locale, acceptLanguage)
       : statePage(id, state, url, locale, acceptLanguage);
   };
+  /** The sidebar, with a journey marked, for the editor's pages. */
+  const sidebarFor = async (locale: string, id: string) => sidebar(await catalog(), locale, { id });
+  return Object.assign(inspect, { sidebar: sidebarFor });
 }

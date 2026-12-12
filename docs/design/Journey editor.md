@@ -59,7 +59,7 @@ Body: `{ "journey", "copy", "state", "context" }`. Draws a state of the draft ex
 
 A draft is the source text parsed into JSON, plus copy changes. It lives in the browser's `localStorage`, keyed by journey and by the source's hash, so a page reload keeps it and two journeys can be edited at once. The renderer keeps no drafts: it holds a draft only for the request that changes it. **Download draft** saves a draft as a file, and **Open draft** loads one, to move it between browsers or keep it for later; it is not a file for the repository.
 
-Each edit is a small operation on the draft, such as "rename state `send-failed` to `sending-failed`" or "set prop `title` of the view of `add-client` to key `j014.add-client.title`". The page posts the draft and the operation to the renderer; the renderer applies it, validates the result through the engine, and answers with the changed parts of the page and the new draft, through htmx, as the rest of the renderer works. Keeping operations on the server keeps the browser's script small and makes them testable as plain functions.
+Each edit is a small operation on the draft, such as "rename state `send-failed` to `sending-failed`" or "set prop `title` of the view of `add-client` to key `j014.add-client.title`". The page posts the draft and the operation to the renderer; the renderer applies it, validates the result through the engine, and answers with the redrawn editor and the new draft. A small script, `editor.js`, posts them and keeps the draft, rather than htmx, because the draft travels in the request's body and is kept in the browser after each answer. Keeping operations on the server keeps the browser's script small and makes them testable as plain functions.
 
 Operations keep the journey consistent:
 

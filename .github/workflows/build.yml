@@ -326,32 +326,32 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # Postgres and the Node host start in the background while the app builds.
       - name: Engine
-        run: |
-          brew install postgresql@18
-          pg="$(brew --prefix postgresql@18)/bin"
-          "$pg/initdb" -D "$RUNNER_TEMP/pg" -U atlas --auth=trust -E UTF8 --locale=C > /dev/null
-          "$pg/pg_ctl" -D "$RUNNER_TEMP/pg" -l "$RUNNER_TEMP/pg.log" -w -o "-p 5432 -c listen_addresses=localhost" start
-          "$pg/createdb" -h localhost -U atlas atlas_node
-          npm ci --prefix engines/node
-          npm ci --prefix hosts/node
-          (cd hosts/node && PORT=4001 WORKERS=1 ANALYTICS_LOG=- DATABASE_URL=postgres://atlas@localhost:5432/atlas_node \
-            nohup node --conditions=source src/main.ts > "$RUNNER_TEMP/engine.log" 2>&1 &)
-          for i in $(seq 1 30); do curl -sf -H 'Accept: application/json' localhost:4001/journeys > /dev/null && exit 0; sleep 1; done
-          cat "$RUNNER_TEMP/engine.log"; exit 1
+        run: nohup .github/scripts/ios-engine.sh > "$RUNNER_TEMP/engine-setup.log" 2>&1 &
       - name: XcodeGen
         run: |
           curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
           echo "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec hosts/ios/project.yml
+      - name: Build the sample app
+        working-directory: hosts/ios
+        run: |
+          xcodebuild build-for-testing -quiet -project JourneyAtlasSample.xcodeproj -scheme JourneyAtlasSample \
+            -destination "id=$(cat "$RUNNER_TEMP/simulator")" -derivedDataPath "$RUNNER_TEMP/derived"
+      - name: Wait for the engine
+        run: |
+          for i in $(seq 1 240); do curl -sf -H 'Accept: application/json' localhost:4001/journeys > /dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/engine-setup.log" "$RUNNER_TEMP/engine.log"; exit 1
       - name: Sample app
         working-directory: hosts/ios
         env:
           TEST_RUNNER_ATLAS_ENGINE: http://localhost:4001/
         run: |
-          xcodebuild test -quiet -project JourneyAtlasSample.xcodeproj -scheme JourneyAtlasSample \
-            -destination "id=$(cat "$RUNNER_TEMP/simulator")" -resultBundlePath "$RUNNER_TEMP/sample.xcresult"
+          xcodebuild test-without-building -quiet -project JourneyAtlasSample.xcodeproj -scheme JourneyAtlasSample \
+            -destination "id=$(cat "$RUNNER_TEMP/simulator")" -derivedDataPath "$RUNNER_TEMP/derived" \
+            -resultBundlePath "$RUNNER_TEMP/sample.xcresult"
       # How long each UI test took, slowest first.
       - name: Test times
         if: ${{ !cancelled() }}

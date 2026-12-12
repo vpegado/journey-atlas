@@ -167,13 +167,13 @@ interface Field {
   /** The type without optionality. */
   type: string;
   /** The enum type the prop needs, if any. */
-  enumType?: { name: string; values: string[] };
+  enumType?: { name: string; values: string[]; fallback?: string };
 }
 
 function fields(s: Schema, lang: 'swift' | 'kotlin'): Field[] {
   return Object.entries(s.props).map(([name, prop]) => {
     if (prop.component) return { name, prop, type: `Nested<${prop.component}Props>` };
-    if (prop.enum) return { name, prop, type: pascal(name), enumType: { name: pascal(name), values: prop.enum } };
+    if (prop.enum) return { name, prop, type: pascal(name), enumType: { name: pascal(name), values: prop.enum, fallback: prop.fallback } };
     const types: Record<string, [string, string]> = {
       text: ['String', 'String'],
       string: ['String', 'String'],
@@ -241,7 +241,19 @@ function swiftProps(): string {
     for (const f of fs) {
       if (!f.enumType) continue;
       lines.push('', `  public enum ${f.enumType.name}: String, Decodable, Sendable {`);
-      lines.push(...f.enumType.values.map((v) => `    case ${camel(v)} = ${JSON.stringify(v)}`), '  }');
+      lines.push(...f.enumType.values.map((v) => `    case ${camel(v)} = ${JSON.stringify(v)}`));
+      const fallback = f.enumType.fallback;
+      if (fallback) {
+        lines.push(
+          '',
+          `    /// A value from a newer version of the schema reads as \`${camel(fallback)}\`.`,
+          '    public init(from decoder: any Decoder) throws {',
+          '      let value = try decoder.singleValueContainer().decode(String.self)',
+          `      self = Self(rawValue: value) ?? .${camel(fallback)}`,
+          '    }',
+        );
+      }
+      lines.push('  }');
     }
     lines.push('}');
   }
@@ -256,8 +268,14 @@ function kotlinProps(): string {
     '',
     `package ${KOTLIN_PACKAGE}`,
     '',
+    'import kotlinx.serialization.KSerializer',
     'import kotlinx.serialization.SerialName',
     'import kotlinx.serialization.Serializable',
+    'import kotlinx.serialization.descriptors.PrimitiveKind',
+    'import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor',
+    'import kotlinx.serialization.descriptors.SerialDescriptor',
+    'import kotlinx.serialization.encoding.Decoder',
+    'import kotlinx.serialization.encoding.Encoder',
     '',
     '/**',
     ' * A nested component of one kind, such as a form\'s submit Button. [component] is as the view names',
@@ -288,8 +306,28 @@ function kotlinProps(): string {
     }
     for (const f of fs) {
       if (!f.enumType) continue;
-      lines.push('    @Serializable', `    public enum class ${f.enumType.name} {`);
-      lines.push(...f.enumType.values.map((v) => `        @SerialName(${JSON.stringify(v)}) ${pascal(v)},`), '    }', '');
+      const { name: enumName, values, fallback } = f.enumType;
+      if (!fallback) {
+        lines.push('    @Serializable', `    public enum class ${enumName} {`);
+        lines.push(...values.map((v) => `        @SerialName(${JSON.stringify(v)}) ${pascal(v)},`), '    }', '');
+        continue;
+      }
+      // Decoded by its own serializer, so a value from a newer version of the schema reads as the fallback.
+      lines.push(
+        `    /** A value from a newer version of the schema reads as [${pascal(fallback)}]. */`,
+        `    @Serializable(with = ${enumName}.Serializer::class)`,
+        `    public enum class ${enumName}(public val value: String) {`,
+        ...values.map((v) => `        ${pascal(v)}(${JSON.stringify(v)}),`),
+        '        ;',
+        '',
+        `        public object Serializer : KSerializer<${enumName}> {`,
+        `            override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor(${JSON.stringify(`${KOTLIN_PACKAGE}.${s.component}Props.${enumName}`)}, PrimitiveKind.STRING)`,
+        `            override fun deserialize(decoder: Decoder): ${enumName} = decoder.decodeString().let { v -> ${enumName}.entries.firstOrNull { it.value == v } ?: ${pascal(fallback)} }`,
+        `            override fun serialize(encoder: Encoder, value: ${enumName}): Unit = encoder.encodeString(value.value)`,
+        '        }',
+        '    }',
+        '',
+      );
     }
     lines.push('    public companion object {', `        public const val COMPONENT: String = ${JSON.stringify(s.component)}`, `        public const val MAJOR: Int = ${major(s)}`, '    }', '}');
   }

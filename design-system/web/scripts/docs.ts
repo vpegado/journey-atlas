@@ -14,6 +14,8 @@ export interface Prop {
   component?: string;
   required?: boolean;
   enum?: string[];
+  /** With enum: the value an app reads in place of one it does not know. */
+  fallback?: string;
   items?: string;
   description?: string;
 }
@@ -38,7 +40,7 @@ const TYPES: Record<string, string> = {
 
 function typeOf(p: Prop): string {
   if (p.component) return `[${p.component}](#${p.component.toLowerCase()})`;
-  if (p.enum) return p.enum.map((v) => `\`${v}\``).join(' \\| ');
+  if (p.enum) return p.enum.map((v) => `\`${v}\``).join(' \\| ') + (p.fallback ? `; unknown values read as \`${p.fallback}\`` : '');
   if (p.type === 'array' && p.items) return `array of ${p.items}s`;
   return TYPES[p.type ?? ''] ?? String(p.type);
 }

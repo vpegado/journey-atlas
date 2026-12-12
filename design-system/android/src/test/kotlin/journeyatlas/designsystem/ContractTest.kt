@@ -1,5 +1,9 @@
 package journeyatlas.designsystem
 
+import journeyatlas.designsystem.generated.ButtonProps
+import journeyatlas.designsystem.generated.NoticeProps
+import journeyatlas.designsystem.generated.SummaryItemProps
+import journeyatlas.designsystem.generated.TextFieldProps
 import journeyatlas.designsystem.generated.atlasComponents
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -67,6 +71,18 @@ class ContractTest {
             assertEquals(AtlasWords.text(key, "en"), AtlasWords.text(key, "fi"))
         }
         assertEquals("Fyll i det här fältet.", AtlasWords.text(AtlasWords.Key.Required, "sv-SE"))
+    }
+
+    /** A value from a newer version of a schema reads as the enum's fallback, so the step still draws. */
+    @Test
+    fun unknownEnumValuesReadAsTheirFallback() {
+        val json = journeyatlas.renderer.JourneyJson
+        assertEquals(ButtonProps.Variant.Secondary, json.decodeFromString<ButtonProps>("""{"label":"Save","action":"save","variant":"ghost"}""").variant)
+        assertEquals(NoticeProps.Tone.Info, json.decodeFromString<NoticeProps>("""{"tone":"celebration","message":"Done"}""").tone)
+        assertEquals(SummaryItemProps.Format.Text, json.decodeFromString<SummaryItemProps>("""{"label":"Due","value":"invoice.due","format":"duration"}""").format)
+        assertEquals(TextFieldProps.InputType.Text, json.decodeFromString<TextFieldProps>("""{"label":"Code","bind":"code","inputType":"otp"}""").inputType)
+        // Known values are read as themselves.
+        assertEquals(ButtonProps.Variant.Danger, json.decodeFromString<ButtonProps>("""{"label":"Delete","action":"delete","variant":"danger"}""").variant)
     }
 
     @Test

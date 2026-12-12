@@ -61,6 +61,12 @@ public struct ButtonProps: ComponentProps {
     case primary = "primary"
     case secondary = "secondary"
     case danger = "danger"
+
+    /// A value from a newer version of the schema reads as `secondary`.
+    public init(from decoder: any Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      self = Self(rawValue: value) ?? .secondary
+    }
   }
 }
 
@@ -209,6 +215,12 @@ public struct NoticeProps: ComponentProps {
     case success = "success"
     case warning = "warning"
     case critical = "critical"
+
+    /// A value from a newer version of the schema reads as `info`.
+    public init(from decoder: any Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      self = Self(rawValue: value) ?? .info
+    }
   }
 }
 
@@ -285,6 +297,12 @@ public struct SummaryItemProps: ComponentProps {
     case number = "number"
     case currency = "currency"
     case date = "date"
+
+    /// A value from a newer version of the schema reads as `text`.
+    public init(from decoder: any Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      self = Self(rawValue: value) ?? .text
+    }
   }
 }
 
@@ -328,6 +346,12 @@ public struct TextFieldProps: ComponentProps {
     case email = "email"
     case tel = "tel"
     case url = "url"
+
+    /// A value from a newer version of the schema reads as `text`.
+    public init(from decoder: any Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      self = Self(rawValue: value) ?? .text
+    }
   }
 }
 

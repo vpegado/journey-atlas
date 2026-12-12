@@ -1,7 +1,8 @@
 // Helpers for hosts that keep journeys, component schemas and copy in files. The engine itself
 // takes values, so a host can as well read them from a database, a CMS or a package.
 import { appendFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
+import type { SourceFile } from './authoring.ts';
 import type { CopyCatalog } from './copy.ts';
 import type { JourneySource } from './index.ts';
 import type { AnalyticsEvent, Json } from './types.ts';
@@ -23,6 +24,19 @@ const readJson = (file: string): Json => {
 /** Every `*.json` journey file in the folders, in name order, each with its path as its source. */
 export function readJourneyDirs(dirs: string[]): JourneySource[] {
   return dirs.flatMap(jsonFiles).map((file) => ({ source: file, definition: readJson(file) }));
+}
+
+/**
+ * The journey files in the folders, in name order, each as its text and its path relative to base,
+ * such as the repository's root: for the journey editor's `journeySources`.
+ */
+export function readJourneySources(dirs: string[], base: string): SourceFile[] {
+  return readSources(dirs.flatMap(jsonFiles), base);
+}
+
+/** Files' text, each with its path relative to base: for the journey editor's `copySources`. */
+export function readSources(files: string[], base: string): SourceFile[] {
+  return files.map((file) => ({ path: relative(base, file).split('\\').join('/'), text: readFileSync(file, 'utf8') }));
 }
 
 /** Every `*.json` file in a folder, in name order: for component schemas. */

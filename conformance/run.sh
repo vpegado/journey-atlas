@@ -118,6 +118,12 @@ off=$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept: application/json' "http
 off_preview=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Accept: application/json' "http://localhost:$port/journeys/J-014/states/add-client/preview")
 if [ "$off" = 404 ] && [ "$off_preview" = 404 ]; then echo "✔ inspector: off without INSPECTOR"
 else echo "✖ inspector: without INSPECTOR, definition answered $off and preview $off_preview, expected 404"; status=1; fi
+authoring_off=""
+for path in "GET /journeys/J-014/source" "GET /copy/source" "GET /authoring" "POST /drafts/validate" "POST /drafts/preview"; do
+  authoring_off+="$(curl -s -o /dev/null -w '%{http_code}' -X "${path%% *}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{}' "http://localhost:$port${path#* }") "
+done
+if [ "$authoring_off" = "404 404 404 404 404 " ]; then echo "✔ authoring: off without INSPECTOR"
+else echo "✖ authoring: without INSPECTOR, the editor's endpoints answered $authoring_off, expected 404 for each"; status=1; fi
 
 if [ -n "${ANALYTICS_OUT:-}" ]; then cat "$work/analytics.ndjson" >> "$ANALYTICS_OUT"; fi
 

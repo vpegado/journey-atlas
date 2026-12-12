@@ -56,7 +56,13 @@ defmodule JourneyAtlas.Engine do
       fallback_pause_max_ms: Keyword.get(opts, :fallback_pause_max_ms, 30 * 24 * 3600 * 1000),
       base_path: opts |> Keyword.get(:base_path, "") |> String.trim_trailing("/"),
       inspector: Keyword.get(opts, :inspector, false),
-      coverage: Keyword.get(opts, :coverage, fn -> [] end)
+      coverage: Keyword.get(opts, :coverage, fn -> [] end),
+      # For the journey editor; see "Authoring" in engines/README.md.
+      components: Keyword.get(defs, :components, []),
+      catalogs: Keyword.get(defs, :copy, []),
+      journey_sources: Keyword.get(opts, :journey_sources, []),
+      copy_sources: Keyword.get(opts, :copy_sources, []),
+      supported_apps: Keyword.get(opts, :supported_apps)
     }
 
     if errors == [],
@@ -615,8 +621,12 @@ defmodule JourneyAtlas.Engine do
   is saved, and no side effect, provider or timer runs. Guards do run, on that context.
   """
   def preview(journey_id, state_name, context, locale, channel, components \\ nil) do
-    rt = runtime()
-    journey = journey!(journey_id)
+    preview_journey(journey!(journey_id), runtime().catalog, state_name, context, locale, channel, components)
+  end
+
+  @doc "A preview of a state of any compiled journey, such as a draft, with its copy catalog."
+  def preview_journey(journey, catalog, state_name, context, locale, channel, components \\ nil) do
+    rt = Map.put(runtime(), :catalog, catalog)
 
     state =
       journey.states[state_name] ||
@@ -693,4 +703,52 @@ defmodule JourneyAtlas.Engine do
 
   defp now, do: System.system_time(:millisecond)
   defp iso(ms), do: ms |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()
+
+  @doc "The file a loaded journey was read from, as %{\"path\", \"text\"}, or nil when the host gave none."
+  def source(id) do
+    rt = runtime()
+
+    Enum.find(rt.journey_sources, fn %{"text" => text} ->
+      case JSON.decode(text) do
+        {:ok, %{"id" => ^id}} -> Map.has_key?(rt.journeys, id)
+        _ -> false
+      end
+    end)
+  end
+
+  @doc "Everything a draft may use: see \"Authoring\" in engines/README.md."
+  def authoring_options do
+    rt = runtime()
+
+    refs =
+      for j <- Map.values(rt.journeys),
+          {_key, %{"$ref" => ref}} <- Map.get(j.raw, "context", %{}),
+          is_binary(ref),
+          uniq: true,
+          do: ref
+
+    %{
+      "components" => rt.components,
+      "guards" => rt.registry.guards |> Map.keys() |> Enum.sort(),
+      "services" => rt.registry.services |> Map.keys() |> Enum.sort(),
+      "providers" => rt.registry.providers |> Map.keys() |> Enum.sort(),
+      "contextRefs" => Enum.sort(refs),
+      "supported" => rt.supported_apps
+    }
+  end
+
+  @doc """
+  A draft journey compiled as at startup, against the loaded schemas and handlers, with the loaded
+  copy and the draft's copy entries over it: {:ok, journey, catalog} or {:error, errors}.
+  """
+  def compile_draft(raw, copy) do
+    rt = runtime()
+    {catalog, copy_errors} = Copy.new(rt.catalogs ++ if(copy == nil, do: [], else: [copy]))
+
+    case {copy_errors, Journeys.compile(raw, rt.schemas, catalog, rt.registry)} do
+      {[], {:ok, journey}} -> {:ok, journey, catalog}
+      {errors, {:ok, _}} -> {:error, errors}
+      {errors, {:error, more}} -> {:error, errors ++ more}
+    end
+  end
 end

@@ -33,7 +33,7 @@ The three hosts in [`hosts/`](../hosts/) read the same environment variables. Pa
 | `FALLBACK_PAUSE_MAX_MS` | `2592000000` (30 days) | The longest a [fallback step](#fallback-steps) pauses an instance's timer |
 | `DEFAULT_LOCALE` | `en` | Product default locale, used when no requested language is supported |
 | `COVERAGE_FILES` | `conformance/coverage.ndjson` | Colon-separated analytics logs from test runs, for the health dashboard's coverage. Missing files are skipped |
-| `INSPECTOR` | `false` | `true` serves the [inspector](#inspector)'s endpoints |
+| `INSPECTOR` | `false` | `true` serves the [inspector](#inspector)'s and the [journey editor](#authoring)'s endpoints |
 | `SUPPORTED_APPS` | `design-system/supported.json` | The oldest supported apps, for the hosts' validation only: a journey step they would get as a [fallback](#fallback-steps) fails it, unless the file accepts it. See [Release order](../design-system/README.md#release-order) |
 
 ## Contract
@@ -202,6 +202,7 @@ A preview shows a fallback the same way, with its actions, since it has no insta
 | `GET /health` | The health dashboard: an HTML table, or JSON for `Accept: application/json`. See below |
 | `GET /journeys/{id}/definition` | The journey file, with every transition in object form. Only with `INSPECTOR`; see below |
 | `POST /journeys/{id}/states/{state}/preview` | A state drawn on a given context, without an instance. Only with `INSPECTOR`; see below |
+| `GET /journeys/{id}/source`, `GET /copy/source`, `GET /authoring`, `POST /drafts/validate`, `POST /drafts/preview` | What the journey editor reads and checks drafts with. Only with `INSPECTOR`; see [Authoring](#authoring) |
 
 Errors are `application/problem+json`: `{ "type": "https://atlas.example.com/problems/<slug>", "title", "status", "detail" }`, plus `errors` for `invalid-input` and `guard` for `guard-failed`. The slugs are `not-found`, `method-not-allowed`, `not-acceptable`, `bad-request`, `invalid-context`, `journey-finished`, `event-not-allowed`, `invalid-input`, `guard-failed` and `invoke-failed`.
 
@@ -247,6 +248,24 @@ Two endpoints let a tool such as the web renderer's journey inspector show every
 | `links` | `journey` and `definition` |
 
 An unknown journey or state is `404 not-found`. A body that is not a JSON object is `400 bad-request`, and a context with a top-level key the journey does not declare is `422 invalid-context`, as when starting an instance.
+
+### Authoring
+
+Five more endpoints, with the same `inspector` option, give the web renderer's journey editor what it needs to edit a journey and check the result: the files as written, what a draft may use, and validation and previews of a draft that is not loaded. None of them changes a file, a journey, the database or an instance. See [Journey editor](../docs/design/Journey%20editor.md).
+
+The engine does not read files itself, so a host gives it the files as read, with each file's path relative to a base folder of its choosing: the hosts here use the repository's root. Each engine's file helpers read them: `readJourneySources` and `readSources` in Node and Java, `read_journey_sources` and `read_sources` in Elixir. The hosts here give them only with `INSPECTOR` on.
+
+| Endpoint | Answers |
+| --- | --- |
+| `GET /journeys/{id}/source` | `{ "path", "text" }`: the file the journey was read from, byte for byte, such as `{ "path": "journeys/J-014.json", … }`. `404 not-found` when the host gave no file for it |
+| `GET /copy/source` | `{ "files": [{ "path", "text" }] }`: the copy files, in the order they are merged |
+| `GET /authoring` | `components`: every component schema, every kept major version included, as given; `guards`, `services` and `providers`: the names the host implements, sorted; `contextRefs`: every `$ref` the loaded journeys' contexts use, sorted; `supported`: the oldest supported apps as the host gave them, such as `design-system/supported.json`, or `null` |
+| `POST /drafts/validate` | `{ "errors": [...] }`, the errors the engine would give for the draft at startup, without a source prefix; `[]` for a valid draft |
+| `POST /drafts/preview` | A state of the draft, exactly as [`POST /journeys/{id}/states/{state}/preview`](#inspector) draws one of a loaded journey, with the same headers |
+
+A draft's body is a JSON object: `journey`, the journey file as JSON; `copy`, optional, catalog entries in the catalog's form that add to or replace the loaded catalog's; and, for a preview, `state` and an optional `context`. The draft is compiled against the loaded component schemas, handlers and copy plus its own copy, so a key the draft adds is checked like any other, and a draft with the id of a loaded journey is checked on its own, not as a second definition. Nothing is loaded: a later request sees the journeys as they were.
+
+A body that is not a JSON object, or has no `journey`, a `copy` that is not an object, or a preview with no `state`, is `400 bad-request`. A preview of a draft that does not validate is `422 invalid-journey`, with its `errors`; of an unknown state, `404 not-found`; and with an undeclared context key, `422 invalid-context`.
 
 ### Health dashboard
 

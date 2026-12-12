@@ -46,6 +46,30 @@ public final class JourneyFiles {
         return out;
     }
 
+    /**
+     * The journey files in the folders, in name order, each as its text and its path relative to base,
+     * such as the repository's root: for the journey editor's journeySources.
+     */
+    public static List<JourneyAtlas.SourceFile> readJourneySources(List<Path> dirs, Path base) {
+        List<Path> files = new ArrayList<>();
+        for (Path dir : dirs) files.addAll(jsonFiles(dir));
+        return readSources(files, base);
+    }
+
+    /** Files' text, each with its path relative to base: for the journey editor's copySources. */
+    public static List<JourneyAtlas.SourceFile> readSources(List<Path> files, Path base) {
+        List<JourneyAtlas.SourceFile> out = new ArrayList<>();
+        for (Path file : files) {
+            String path = base.toAbsolutePath().normalize().relativize(file.toAbsolutePath().normalize()).toString().replace('\\', '/');
+            try {
+                out.add(new JourneyAtlas.SourceFile(path, Files.readString(file)));
+            } catch (IOException e) {
+                throw new UncheckedIOException(file + ": " + e.getMessage(), e);
+            }
+        }
+        return out;
+    }
+
     /** Every {@code *.json} file in a folder, in name order: for component schemas. */
     public static List<Object> readJsonDir(Path dir) {
         return jsonFiles(dir).stream().map(JourneyFiles::readJson).toList();

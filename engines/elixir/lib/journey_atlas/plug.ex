@@ -27,10 +27,24 @@ defmodule JourneyAtlas.Plug do
         else: conn
 
     case conn.path_info do
-      ["health"] -> conn |> Router.call(Router.init([])) |> Plug.Conn.halt()
-      ["journeys" | _] -> conn |> Router.call(Router.init([])) |> Plug.Conn.halt()
-      _ when pass_through -> conn
-      _ -> conn |> Router.call(Router.init([])) |> Plug.Conn.halt()
+      ["health"] ->
+        conn |> Router.call(Router.init([])) |> Plug.Conn.halt()
+
+      ["journeys" | _] ->
+        conn |> Router.call(Router.init([])) |> Plug.Conn.halt()
+
+      # The journey editor's endpoints, only with the inspector on.
+      path
+      when path in [["copy", "source"], ["authoring"]] or (is_list(path) and hd(path) == "drafts") ->
+        if Engine.runtime().inspector or not pass_through,
+          do: conn |> Router.call(Router.init([])) |> Plug.Conn.halt(),
+          else: conn
+
+      _ when pass_through ->
+        conn
+
+      _ ->
+        conn |> Router.call(Router.init([])) |> Plug.Conn.halt()
     end
   end
 end

@@ -26,11 +26,11 @@ The inspector reads a journey as loaded, in normalised form, and previews it as 
 
 ### `GET /journeys/{id}/source`
 
-The journey's file as read from disk: `{ "path", "text" }`, where `path` is relative to the folder in `JOURNEY_DIRS` it came from, such as `J-014.json`, and `text` is the file's content, byte for byte. The editor edits this, not the definition: the definition turns a state name in `on` into `{ "target" }` and, in Elixir, loses key order, so a file rebuilt from it would differ from the original on every line.
+The journey's file as read from disk: `{ "path", "text" }`, where `path` is relative to the host's base folder, the repository's root here, such as `journeys/J-014.json`, and `text` is the file's content, byte for byte. Engines read no files, so the host gives them the files as read, with their file helpers. The editor edits this, not the definition: the definition turns a state name in `on` into `{ "target" }` and, in Elixir, loses key order, so a file rebuilt from it would differ from the original on every line.
 
 ### `GET /copy/source`
 
-Every file in `COPY_FILES`, in order, each `{ "path", "text" }`, with `path` relative to the working folder the engine resolved it from. The editor adds a new key to the file the person chooses, changes an existing key in the file that holds it, and downloads each file it changed.
+Every file in `COPY_FILES`, in order, as `{ "files": [{ "path", "text" }] }`, with `path` relative to the same base folder, such as `copy/catalog.json`. The editor adds a new key to the file the person chooses, changes an existing key in the file that holds it, and downloads each file it changed.
 
 ### `GET /authoring`
 
@@ -40,13 +40,16 @@ What a draft may use, in one answer:
 | --- | --- |
 | `components` | Every component schema the engine loaded, every kept major version included, as written |
 | `guards`, `services`, `providers` | The names the host implements |
-| `contextSchemas` | The context schemas a journey may point to, by `$ref` |
-| `channels`, `locales`, `tiers`, `lifecycles` | The values the engine accepts |
-| `supported` | The engine's [`SUPPORTED_APPS`](../../design-system/README.md#release-order), or `null`, so the editor can warn before a step holds a journey back on an app |
+| `contextRefs` | Every context schema the loaded journeys point to, by `$ref`, which a draft may point to too |
+| `supported` | The oldest supported apps, from [`SUPPORTED_APPS`](../../design-system/README.md#release-order), as the host gives them, or `null` |
+
+The engines accept any channel, locale, tier or lifecycle, so the editor offers the ones the loaded journeys use, from their definitions, and lets a person type another.
 
 ### `POST /drafts/validate`
 
-Body: `{ "journey", "copy" }`, a journey file and, optionally, copy entries that add to or replace the loaded catalog's. Answer: `{ "errors": [...] }`, the messages the engine would give for that file at startup, with the journey compiled against the loaded schemas, handlers and copy plus the draft's copy, and the release-order check when `SUPPORTED_APPS` is set. A valid draft answers `{ "errors": [] }`. Nothing is loaded.
+Body: `{ "journey", "copy" }`, a journey file and, optionally, copy entries that add to or replace the loaded catalog's. Answer: `{ "errors": [...] }`, the messages the engine would give for that file at startup, with the journey compiled against the loaded schemas, handlers and copy plus the draft's copy. A valid draft answers `{ "errors": [] }`. Nothing is loaded.
+
+The release-order check stays in the hosts' validation. The editor warns about it itself: it previews each step of the draft with the oldest app's components from `supported` in `Journey-Components`, and a step that comes back as a fallback holds the journey back on that app.
 
 ### `POST /drafts/preview`
 

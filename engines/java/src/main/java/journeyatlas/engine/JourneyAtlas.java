@@ -41,16 +41,21 @@ public final class JourneyAtlas implements AutoCloseable {
     /** A journey definition with where it came from, such as its file, which prefixes its errors. */
     public record Source(String source, Object definition) {}
 
+    /** A file as read from disk: its path, relative to the host's base folder, and its text, byte for byte. */
+    public record SourceFile(String path, String text) {}
+
     private final Engine engine;
     private final Store store;
     private final Changes changes;
     private final ScheduledExecutorService sweeper;
+    private final Authoring authoring;
 
-    private JourneyAtlas(Engine engine, Store store, Changes changes, ScheduledExecutorService sweeper) {
+    private JourneyAtlas(Engine engine, Store store, Changes changes, ScheduledExecutorService sweeper, Authoring authoring) {
         this.engine = engine;
         this.store = store;
         this.changes = changes;
         this.sweeper = sweeper;
+        this.authoring = authoring;
     }
 
     public static Builder builder() {
@@ -73,6 +78,10 @@ public final class JourneyAtlas implements AutoCloseable {
 
     Changes changes() {
         return changes;
+    }
+
+    Authoring authoring() {
+        return authoring;
     }
 
     /** Stops the timer sweeper and change streams, and closes the database connections. */
@@ -101,6 +110,9 @@ public final class JourneyAtlas implements AutoCloseable {
         private boolean inspector = false;
         private Duration timerPoll = Duration.ofSeconds(1);
         private boolean install = true;
+        private List<SourceFile> journeySources = List.of();
+        private List<SourceFile> copySources = List.of();
+        private Object supportedApps = null;
 
         private Builder() {}
 
@@ -202,6 +214,27 @@ public final class JourneyAtlas implements AutoCloseable {
          */
         public Builder inspector(boolean serve) {
             inspector = serve;
+            return this;
+        }
+
+        /**
+         * The journey files as read, for the journey editor, which edits them: see "Authoring" in
+         * engines/README.md. Only with the inspector on. Default none.
+         */
+        public Builder journeySources(List<SourceFile> sources) {
+            journeySources = List.copyOf(sources);
+            return this;
+        }
+
+        /** The copy files as read, in the order of copy, for the journey editor. Default none. */
+        public Builder copySources(List<SourceFile> sources) {
+            copySources = List.copyOf(sources);
+            return this;
+        }
+
+        /** The oldest supported apps, as design-system/supported.json holds them, for the journey editor. Default null. */
+        public Builder supportedApps(Object supported) {
+            supportedApps = supported;
             return this;
         }
 
@@ -309,7 +342,9 @@ public final class JourneyAtlas implements AutoCloseable {
                     }
                 }, timerPoll.toMillis(), timerPoll.toMillis(), TimeUnit.MILLISECONDS);
             }
-            return new JourneyAtlas(engine, store, changes, sweeper);
+            Authoring authoring = new Authoring(c.journeys(), c.schemas(), c.registry(), components, copy, defaultLocale,
+                    journeySources, copySources, supportedApps);
+            return new JourneyAtlas(engine, store, changes, sweeper, authoring);
         }
     }
 }

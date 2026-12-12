@@ -378,7 +378,7 @@ final class Engine {
         rep.put("instance", instance.id());
         rep.put("state", instance.state());
         if (state.fin()) rep.put("outcome", state.outcome());
-        rep.putAll(drawStep(state.view(), new Copy.Opts(locale, channel, instance.context()), components));
+        rep.putAll(drawStep(state.view(), new Copy.Opts(locale, channel, instance.context()), components, copy));
         rep.put("context", instance.context());
         // A step the app cannot draw offers no actions, so nothing is sent from a step nobody saw.
         rep.put("actions", rep.containsKey("fallback") ? Map.of() : actions);
@@ -436,7 +436,7 @@ final class Engine {
     }
 
     // A view fitted to the app's component versions, when it said which it has, with its copy resolved.
-    private Map<String, Object> drawStep(Map<String, Object> view, Copy.Opts opts, Map<String, Set<Integer>> components) {
+    private Map<String, Object> drawStep(Map<String, Object> view, Copy.Opts opts, Map<String, Set<Integer>> components, Copy copy) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (view == null) {
             out.put("view", null);
@@ -497,7 +497,12 @@ final class Engine {
     }
 
     Map<String, Object> preview(String journeyId, String stateName, Object body, String locale, String channel, Map<String, Set<Integer>> components) {
-        Journey journey = journey(journeyId);
+        return previewJourney(journey(journeyId), copy, stateName, body, locale, channel, components);
+    }
+
+    /** A preview of a state of any compiled journey, such as a draft, with its copy. */
+    Map<String, Object> previewJourney(Journey journey, Copy copy, String stateName, Object body, String locale, String channel,
+            Map<String, Set<Integer>> components) {
         Journey.State state = journey.states().get(stateName);
         if (state == null) throw new Problem(404, "not-found", "State not found", "No state \"" + stateName + "\" in " + journey.id());
         Map<String, Object> context = checkContext(journey, body, "context");
@@ -513,7 +518,7 @@ final class Engine {
         p.put("version", journey.version());
         p.put("state", state.name());
         if (state.fin()) p.put("outcome", state.outcome());
-        p.putAll(drawStep(state.view(), new Copy.Opts(locale, channel, context), components));
+        p.putAll(drawStep(state.view(), new Copy.Opts(locale, channel, context), components, copy));
         p.put("context", context);
         p.put("actions", actions);
         if (state.always() != null) {

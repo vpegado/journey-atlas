@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/vpegado/journey-atlas/compare/v0.13.0...v0.14.0) (2026-12-12)
+
+
+### Features
+
+* let the native journey views sit in a sheet or part of a screen ([#29](https://github.com/vpegado/journey-atlas/issues/29)) ([ab54743](https://github.com/vpegado/journey-atlas/commit/ab54743eaf03f6afe5a1f0385c9fe1e087685e8158c245ed96c6a191c5bbe4b5))
+
 ## [0.13.0](https://github.com/vpegado/journey-atlas/compare/v0.12.0...v0.13.0) (2026-12-12)
 
 

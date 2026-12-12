@@ -2,7 +2,7 @@
 
 [← Overview](Overview.md)
 
-A feature plan, delivered in v0.13.0: renderer libraries for iOS, in Swift, and Android, in Kotlin, that do for apps what the [web renderer](../../web-renderer/README.md) does for browsers. Each reads an engine's JSON API and draws every step with the host app's own design system, so an app can run any journey without code written for that journey. The plan also covers this repository's own native design system and a sample app on each platform, which the libraries need to be shown working. [Channel renderers](Architecture.md#ios-and-android) in Architecture describes the target; this plan says how to get there from what exists today, and where it differs.
+A feature plan, delivered in v0.13.0: renderer libraries for iOS, in Swift, and Android, in Kotlin, that do for apps what the [web renderer](../../renderers/node/README.md) does for browsers. Each reads an engine's JSON API and draws every step with the host app's own design system, so an app can run any journey without code written for that journey. The plan also covers this repository's own native design system and a sample app on each platform, which the libraries need to be shown working. [Channel renderers](Architecture.md#ios-and-android) in Architecture describes the target; this plan says how to get there from what exists today, and where it differs.
 
 ## Goals
 
@@ -33,14 +33,14 @@ The new folders follow the web's:
 
 | Folder | What it is | Web counterpart |
 | --- | --- | --- |
-| `ios-renderer/` | Swift package `JourneyAtlasRenderer`: the `JourneyAtlasCore` target with the engine client and the journey's model, Foundation only, and the SwiftUI views on it | `web-renderer/` |
-| `android-renderer/` | Android library `journey-atlas-renderer`: the same in Kotlin, as a `core` JVM module and a `compose` module | `web-renderer/` |
+| `renderers/swift/` | Swift package `JourneyAtlasRenderer`: the `JourneyAtlasCore` target with the engine client and the journey's model, Foundation only, and the SwiftUI views on it | `renderers/node/` |
+| `renderers/kotlin/` | Android library `journey-atlas-renderer`: the same in Kotlin, as a `core` JVM module and a `compose` module | `renderers/node/` |
 | `design-system/ios/` | Swift package `AtlasDesignSystem`: the tokens as Swift, one SwiftUI view per component, its registry, and a gallery | `design-system/web/` |
 | `design-system/android/` | Android library `atlas-design-system`: the same in Compose | `design-system/web/` |
 | `hosts/ios/` | Sample app on both packages, for J-014 against a local engine | `hosts/web/` |
 | `hosts/android/` | The same app for Android | `hosts/web/` |
 
-Swift Package Manager only finds a package whose `Package.swift` is at the root of a repository. So `Package.swift` sits at the root, with targets whose sources are in `ios-renderer/` and `design-system/ios/`. Apps then depend on the repository URL, and SwiftPM reads the release tags `vX.Y.Z` as versions, with no other publishing step. Android has a Gradle build in each of its folders, and `hosts/android` includes the two libraries as builds of its own.
+Swift Package Manager only finds a package whose `Package.swift` is at the root of a repository. So `Package.swift` sits at the root, with targets whose sources are in `renderers/swift/` and `design-system/ios/`. Apps then depend on the repository URL, and SwiftPM reads the release tags `vX.Y.Z` as versions, with no other publishing step. Android has a Gradle build in each of its folders, and `hosts/android` includes the two libraries as builds of its own.
 
 ## The libraries
 
@@ -95,7 +95,7 @@ One view, `JourneyView` in SwiftUI and `Journey()` in Compose, takes an instance
 
 ### When an event fails
 
-The same table as the [web renderer's](../../web-renderer/README.md#when-an-event-fails), with the renderer's own messages in English and Swedish, worded for an app where the web's speak of tabs, which the host can add to or change:
+The same table as the [web renderer's](../../renderers/node/README.md#when-an-event-fails), with the renderer's own messages in English and Swedish, worded for an app where the web's speak of tabs, which the host can add to or change:
 
 | Engine answer | The user sees |
 | --- | --- |
@@ -174,7 +174,7 @@ Kotlin Multiplatform could share the engine client, form state and error handlin
 - **Minimum versions.** iOS 17, for `@Observable` and the accessibility audit. Android API 26, for `java.time` without desugaring, which covers almost every device in use. The Android library compiles against API 37.2, which the current Compose libraries require.
 - **Dependencies** are pinned to exact versions, as the web renderer pins dagre. The iOS library uses no third-party package; the Android library uses OkHttp, `kotlinx.serialization`, coroutines and the Compose libraries through one BOM.
 - **CI.** The Build workflow gains `iOS` on `macos-15` and `Android` on `ubuntu-24.04`. Each builds its renderer, design system and sample app, and runs their tests. The end-to-end tests run in the same jobs, after the unit tests.
-- **Versions.** The Android libraries' version is in `android-renderer/gradle.properties` and `design-system/android/gradle.properties`, added to release-please's `extra-files`. Swift packages take their version from the tag, so nothing is bumped for iOS.
+- **Versions.** The Android libraries' version is in `renderers/kotlin/gradle.properties` and `design-system/android/gradle.properties`, added to release-please's `extra-files`. Swift packages take their version from the tag, so nothing is bumped for iOS.
 - **Releases.** The Release workflow attaches the Android libraries to each release as `journey-atlas-android-<version>.zip`, a Maven repository with the core's jar, the Compose views' and the design system's AARs, and their POMs and sources. iOS needs no asset: the tag is the release. Publishing to Maven Central is an [open question](#open-questions).
 - **Commit scopes.** `ios` and `android` join the allowed scopes in `AGENTS.md`, `CONTRIBUTING.md` and the PR title workflow.
 
@@ -186,9 +186,9 @@ Each step is one pull request that passes on its own. The two platforms can be b
 | --- | --- | --- | --- |
 | 1 | Commit scopes; renderer fixtures from the preview endpoint, with the script and its check on every engine. The folders and CI jobs come with the first code on each platform | `build` | `AGENTS.md`, `CONTRIBUTING.md`, `.github/`, `conformance/` |
 | 2 | Tokens as Swift and Kotlin, and props models generated from the schemas, with their freshness checks | `feat(design-system)` | `design-system/` |
-| 3 | The libraries: engine client, view decoding, registry, journey view, actions, form state, error notices, focus; tests against a fake engine | `feat(ios)`, `feat(android)` | `Package.swift`, `ios-renderer/`, `android-renderer/` |
+| 3 | The libraries: engine client, view decoding, registry, journey view, actions, form state, error notices, focus; tests against a fake engine | `feat(ios)`, `feat(android)` | `Package.swift`, `renderers/swift/`, `renderers/kotlin/` |
 | 4 | Every component in SwiftUI and Compose, the galleries, the contract and snapshot tests, and the mapping columns in `components.md` | `feat(design-system)` | `design-system/ios`, `design-system/android` |
-| 5 | Waiting steps, change streams and offline | `feat(ios)`, `feat(android)` | `ios-renderer/`, `android-renderer/` |
+| 5 | Waiting steps, change streams and offline | `feat(ios)`, `feat(android)` | `renderers/swift/`, `renderers/kotlin/` |
 | 6 | Sample apps with J-014 end to end and the accessibility checks; `android` added to J-014's channels; releases attach the Android libraries. The iOS app is an XcodeGen project, so no Xcode project is committed | `feat(hosts)` | `hosts/ios`, `hosts/android`, `journeys/`, `.github/`, `release-please-config.json` |
 
 The steps were merged as #18, #19, #21, #23, #25 and #27. Journeys in a sheet or part of a screen followed from the decisions below (#29).

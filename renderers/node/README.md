@@ -1,10 +1,10 @@
 # Web renderer
 
-`@journey-atlas/web-renderer`: serves journeys to browsers as HTML, as a library. It sits in front of any of the three [engines](../engines/README.md), reads the engine's JSON API, and turns each step into the web components of the host's design system, and htmx moves the user from step to step. The renderer holds no journey logic, no journey-specific code and no design system of its own: the host project gives it its components' mapping, scripts and style sheets.
+`@journey-atlas/web-renderer`: serves journeys to browsers as HTML, as a library. It sits in front of any of the three [engines](../../engines/README.md), reads the engine's JSON API, and turns each step into the web components of the host's design system, and htmx moves the user from step to step. The renderer holds no journey logic, no journey-specific code and no design system of its own: the host project gives it its components' mapping, scripts and style sheets.
 
-This repository's own front end, with the [design system](../design-system/README.md) in this repository, is in [`hosts/web`](../hosts/web/).
+This repository's own front end, with the [design system](../../design-system/README.md) in this repository, is in [`hosts/web`](../../hosts/web/).
 
-[Back to Overview](../docs/design/Overview.md)
+[Back to Overview](../../docs/design/Overview.md)
 
 ## Using it in a project
 
@@ -70,7 +70,7 @@ A component's `props` map each schema prop to one of:
 
 The renderer shows its own notices with the mapping's `Notice` component, through its `tone` (`info`, `warning`, `critical`) and `message` props. Without one, it draws a plain `<div class="atlas-notice">`. An element with a `focusHeading()` method gets focus through it when its step is shown; any other step element is focused itself.
 
-The page around a step, and the journey list, are styled by the renderer's own `renderer.css`, from `--atlas-*` custom properties with defaults, such as `--atlas-color-accent` and `--atlas-space-5`. A host sets them from its own tokens in one of its style sheets, as [`hosts/web`](../hosts/web/public/atlas-theme.css) does.
+The page around a step, and the journey list, are styled by the renderer's own `renderer.css`, from `--atlas-*` custom properties with defaults, such as `--atlas-color-accent` and `--atlas-space-5`. A host sets them from its own tokens in one of its style sheets, as [`hosts/web`](../../hosts/web/public/atlas-theme.css) does.
 
 ### Messages
 
@@ -97,7 +97,7 @@ The renderer mirrors the engine's URL space, so every link the engine returns is
 | `GET /assets/…` | The design system's assets, and under `/assets/renderer/` htmx, idiomorph and the files in `public/` |
 | `GET /healthz` | `ok` |
 
-Every path is under the `basePath`. The examples below use [`hosts/web`](../hosts/web/), with this repository's design system.
+Every path is under the `basePath`. The examples below use [`hosts/web`](../../hosts/web/), with this repository's design system.
 
 The step for a Swedish user at Confirm details:
 
@@ -123,8 +123,8 @@ The step for a Swedish user at Confirm details:
 - **Fields** start from the values in the context, so going back to edit shows what was entered.
 - **Summaries** read a context path, such as a `SummaryItem`'s value, and format it for the locale: `number`, `currency` or `date`.
 - **Focus.** After each swap, focus moves to the new step's heading, or to the renderer's notice when there is one, and the page title follows the step.
-- **Waiting steps.** A waiting element, such as `ds-waiting`, fires its action on its own, such as `collect` every two seconds in [J-015](../journeys/J-015.md). When the answer is the same step again, the section is updated in place with [idiomorph](https://github.com/bigskysoftware/idiomorph) instead of replaced, so the status message is announced through its live region, focus stays where it was, and the QR code changes without a flash. A new step always replaces the old one, so no field carries over from one step to another.
-- **Several windows and devices.** Every window that shows an instance follows it, wherever it changes: in another window or browser, on another device, through another renderer, or by a timer. While the window is visible, [`public/journey.js`](public/journey.js) listens to the instance's change stream, which the renderer passes on from the engine (see [Changes](../engines/README.md#changes)). Whenever the stream is ahead of the step on screen, the window fetches the current step. A fetch that finds the version already shown changes nothing, so a notice or what the person was typing stays. A hidden window closes its stream and opens it again when it is shown. The stream's first event is the current version, so the window catches up at once. A finished journey needs no stream.
+- **Waiting steps.** A waiting element, such as `ds-waiting`, fires its action on its own, such as `collect` every two seconds in [J-015](../../journeys/J-015.md). When the answer is the same step again, the section is updated in place with [idiomorph](https://github.com/bigskysoftware/idiomorph) instead of replaced, so the status message is announced through its live region, focus stays where it was, and the QR code changes without a flash. A new step always replaces the old one, so no field carries over from one step to another.
+- **Several windows and devices.** Every window that shows an instance follows it, wherever it changes: in another window or browser, on another device, through another renderer, or by a timer. While the window is visible, [`public/journey.js`](public/journey.js) listens to the instance's change stream, which the renderer passes on from the engine (see [Changes](../../engines/README.md#changes)). Whenever the stream is ahead of the step on screen, the window fetches the current step. A fetch that finds the version already shown changes nothing, so a notice or what the person was typing stays. A hidden window closes its stream and opens it again when it is shown. The stream's first event is the current version, so the window catches up at once. A finished journey needs no stream.
 - **Clicks during a request.** htmx drops a request while another is in flight. An automatic check can be dropped, but a click, such as Cancel during a check, is kept and sent once the step is updated, if the action is still offered.
 - **Offline.** When the renderer cannot be reached, a notice says so above the step, in the step's language. The renderer puts it in each section as a template, so the browser needs no text of its own.
 
@@ -145,7 +145,7 @@ The texts are the renderer's own; see [Messages](#messages).
 
 ## Journey inspector
 
-With `inspector: true`, the renderer serves pages for looking through the engine's journeys without starting an instance: every state, drawn by the host's design system, with the ways in and out of it and its copy in each language. It reads the engine's [definition and preview endpoints](../engines/README.md#inspector), which the engine serves only with its own inspector option (`INSPECTOR=true` in this repository's hosts). Without them, the inspector says so. Both show how journeys work inside, so they are off by default. The setting alone decides, in production as anywhere else: where it is on, anyone who can reach the renderer can open the inspector, so put it behind the host's own access control when only some people should.
+With `inspector: true`, the renderer serves pages for looking through the engine's journeys without starting an instance: every state, drawn by the host's design system, with the ways in and out of it and its copy in each language. It reads the engine's [definition and preview endpoints](../../engines/README.md#inspector), which the engine serves only with its own inspector option (`INSPECTOR=true` in this repository's hosts). Without them, the inspector says so. Both show how journeys work inside, so they are off by default. The setting alone decides, in production as anywhere else: where it is on, anyone who can reach the renderer can open the inspector, so put it behind the host's own access control when only some people should.
 
 The inspector is a workspace, laid out like a component explorer: a sidebar lists every journey, with its overview and its states grouped by stage, each marked with its kind as in the flow chart. A state page puts the preview on a canvas, with a toolbar above it for the language, example and width, and a panel below it with tabs for the ways out, the ways in, the copy and the view's source.
 
@@ -156,7 +156,7 @@ The inspector is a workspace, laid out like a component explorer: a sidebar list
 | `/inspector/journeys/{id}/states/{state}` | The state: a preview, its ways out with each guard and whether it holds, its ways in, and every copy key its view uses with the text in each language |
 | `/inspector/journeys/{id}/states/{state}/frame` | The preview alone, which the state page shows in an `<iframe>` |
 
-- **Preview.** The frame draws the state's view as a step page would, with the design system's style sheets and scripts, on the context of one of the [examples](../engines/README.md#examples): the state's own, listed first, or the journey's. The state page's query picks it: `locale`, one of the journey's languages; `example`, an example's name, or empty for an empty context, and without one the state's first example, or else the journey's first; and `width`, `narrow` (the default) or `wide`. The links on the page keep them, so a view can be linked to from a review. A state's own example applies only there: a link to another state, or an action in the preview, leaves it behind for that state's first.
+- **Preview.** The frame draws the state's view as a step page would, with the design system's style sheets and scripts, on the context of one of the [examples](../../engines/README.md#examples): the state's own, listed first, or the journey's. The state page's query picks it: `locale`, one of the journey's languages; `example`, an example's name, or empty for an empty context, and without one the state's first example, or else the journey's first; and `width`, `narrow` (the default) or `wide`. The links on the page keep them, so a view can be linked to from a review. A state's own example applies only there: a link to another state, or an action in the preview, leaves it behind for that state's first.
 - **Actions in the preview** post nothing. The frame loads [`public/inspector.js`](public/inspector.js) in place of htmx: an action moves the state page to the state the action leads to, so the preview walks through the journey's views. Every action's element is drawn, including those whose guard does not hold on the example. Actions no person fired, such as a waiting step's check, are ignored.
 - **Flow chart.** Drawn on the server as inline SVG, laid out by [dagre](https://github.com/dagrejs/dagre), so it needs no script. States are grouped by stage, and each is a link to its page: a step is a box with its view component, a decision a diamond, a final state a double box with its outcome, and a dot marks the initial state. Edges carry the event, the guard in brackets and the side effect below it; an `onError` or `onLoadError` edge is dashed red, and a decision's entries are dotted. Transitions from any step would draw an edge from every state, so they are a line under the chart. The chart keeps its size and scrolls sideways when it is wider than the page. The states table below it gives the same as text.
 - **Decision states** have no view: the page shows their entries in order, whether each guard holds, and the state the example leads to.
@@ -173,13 +173,13 @@ npm run typecheck   # tsc, strict
 npm test            # rendering and the request handler, with a fixture design system and a fake engine
 ```
 
-[`test/fixture.ts`](test/fixture.ts) is a small design system of the tests' own, with `acme-*` elements, so the tests show that nothing in the renderer is tied to this repository's. The end-to-end test, against the Node engine, is in [`hosts/web`](../hosts/web/). Projects that install the package get JavaScript with type declarations, built from `src/` into `dist/` when it is packed; inside this repository, hosts run the TypeScript source through the `source` export condition.
+[`test/fixture.ts`](test/fixture.ts) is a small design system of the tests' own, with `acme-*` elements, so the tests show that nothing in the renderer is tied to this repository's. The end-to-end test, against the Node engine, is in [`hosts/web`](../../hosts/web/). Projects that install the package get JavaScript with type declarations, built from `src/` into `dist/` when it is packed; inside this repository, hosts run the TypeScript source through the `source` export condition.
 
 Each visible window holds one change stream open. Browsers allow only six connections to one server over HTTP/1.1, so with more than six visible windows on the renderer, new requests wait. Hidden tabs hold none. Behind a gateway that speaks HTTP/2, the streams share one connection, so the limit goes away.
 
 ## Compared with Architecture
 
-[Channel renderers](../docs/design/Architecture.md#channel-renderers) has the engine serve HTML and JSON from one instance URL. Here the renderer is its own service with the same paths, so one URL still works: put both behind a gateway that sends `Accept: text/html` to the renderer and everything else to the engine. The engines stay JSON-only and need no change to add a channel.
+[Channel renderers](../../docs/design/Architecture.md#channel-renderers) has the engine serve HTML and JSON from one instance URL. Here the renderer is its own service with the same paths, so one URL still works: put both behind a gateway that sends `Accept: text/html` to the renderer and everything else to the engine. The engines stay JSON-only and need no change to add a channel.
 
 Architecture also shows `hx-post` on each button. The renderer catches the action event on the section instead, so a form can check its fields and attach their values first, and every component fires actions the same way.
 

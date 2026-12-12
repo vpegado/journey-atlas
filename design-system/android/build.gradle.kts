@@ -24,11 +24,11 @@ android {
         unitTests.all {
             it.useJUnitPlatform()
             // The renderer fixtures, drawn by every engine; see conformance/README.md.
-            it.systemProperty("fixtures", rootDir.resolve("../conformance/renderer-fixtures").absolutePath)
+            it.systemProperty("fixtures", projectDir.resolve("../../conformance/renderer-fixtures").absolutePath)
             // What the tests read, so a change to any of it runs them again.
-            it.inputs.dir(rootDir.resolve("../conformance/renderer-fixtures")).withPathSensitivity(PathSensitivity.RELATIVE)
-            it.inputs.file(rootDir.resolve("../design-system/supported.json")).withPathSensitivity(PathSensitivity.RELATIVE)
-            it.inputs.dir(rootDir.resolve("../journeys")).withPathSensitivity(PathSensitivity.RELATIVE)
+            it.inputs.dir(projectDir.resolve("../../conformance/renderer-fixtures")).withPathSensitivity(PathSensitivity.RELATIVE)
+            it.inputs.file(projectDir.resolve("../../design-system/supported.json")).withPathSensitivity(PathSensitivity.RELATIVE)
+            it.inputs.dir(projectDir.resolve("../../journeys")).withPathSensitivity(PathSensitivity.RELATIVE)
         }
     }
 }

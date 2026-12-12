@@ -21,4 +21,4 @@ include(":core", ":compose")
 
 // This repository's design system, which apps use with the renderer, from design-system/android.
 include(":design-system")
-project(":design-system").projectDir = file("../design-system/android")
+project(":design-system").projectDir = file("../../design-system/android")

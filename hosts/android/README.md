@@ -2,7 +2,7 @@
 
 An app that runs [J-014](../../journeys/J-014.md), sending an invoice, against an engine, drawn with this repository's [design system](../../design-system/README.md#using-the-ios-and-android-components), and shows the design system's gallery with every state of J-014 and J-015. The invoice opens in a sheet over the app's own screen: closed half-way, it can be continued where it was, and once sent, the next one starts afresh. It is also what a host app writes to run journeys: one `JourneyRenderer` and one `Journey` call, in [`SampleApp.kt`](app/src/main/kotlin/journeyatlas/sample/SampleApp.kt).
 
-It builds the [Android renderer](../../android-renderer/README.md) and the design system from this repository, as an included build, and shares their version catalog.
+It builds the [Android renderer](../../renderers/kotlin/README.md) and the design system from this repository, as an included build, and shares their version catalog.
 
 ## Running it
 

@@ -11,8 +11,7 @@ Journey Atlas is a framework for journey portfolio management. Start with [READM
 | `conformance/` | Black-box tests every engine must pass |
 | `journeys/`, `schemas/`, `copy/` | This repository's journeys, JSON Schemas and copy catalog |
 | `design-system/` | This repository's design system: tokens, component schemas and web components |
-| `web-renderer/` | The HTML renderer in front of any engine, as a library with the host's design system |
-| `ios-renderer/`, `android-renderer/` | The iOS (SwiftUI) and Android (Compose) renderers, as libraries with the host's design system; the Swift package's `Package.swift` is at the root |
+| `renderers/` | The renderers in front of any engine, as libraries with the host's design system: for the web as HTML in `node`, for iOS (SwiftUI) in `swift` and for Android (Compose) in `kotlin`; the Swift package's `Package.swift` is at the root |
 | `bench/` | The benchmark |
 | `docs/design/` | Design documents |
 
@@ -30,9 +29,9 @@ Tool versions are in `mise.toml`. Start Postgres first with `engines/postgres.sh
 | `hosts/java` | `mvn package`, `java -jar target/journey-atlas-host.jar --validate` |
 | Conformance | `conformance/run.sh node` (or `elixir`, `java`), from the repository root |
 | `design-system/web` | `npm install`, `npm run typecheck`, `npm test`, `npm run build`, `npm run schema-changes` (compares the component schemas with `origin/main`) |
-| `web-renderer` | `npm install`, `npm run typecheck`, `npm test` |
-| `ios-renderer` | `swift test` from the repository root (the SwiftUI views build only on macOS) |
-| `android-renderer` | `./gradlew build` (needs a JDK and the Android SDK) |
+| `renderers/node` | `npm install`, `npm run typecheck`, `npm test` |
+| `renderers/swift` | `swift test` from the repository root (the SwiftUI views build only on macOS) |
+| `renderers/kotlin` | `./gradlew build` (needs a JDK and the Android SDK) |
 | `hosts/web` | `npm install`, `npm run typecheck`, `npm test` (needs the design system built, `hosts/node` installed and Postgres) |
 | `hosts/android` | `./gradlew build`; add `-Patlas.test-engine=http://localhost:4001/` with the Node host running for the end-to-end test |
 | `hosts/ios` | `xcodegen`, then `xcodebuild test` with `TEST_RUNNER_ATLAS_ENGINE` set (macOS only; see its README) |

@@ -44,14 +44,21 @@ class JourneyController {
             Pattern.compile("^/journeys/[^/]+/instances/[^/]+/events/[^/]+$"));
     private static final List<Pattern> INSPECTOR = List.of(
             Pattern.compile("^/journeys/[^/]+/definition$"),
-            Pattern.compile("^/journeys/[^/]+/states/[^/]+/preview$"));
+            Pattern.compile("^/journeys/[^/]+/states/[^/]+/preview$"),
+            Pattern.compile("^/journeys/[^/]+/source$"),
+            Pattern.compile("^/copy/source$"),
+            Pattern.compile("^/authoring$"),
+            Pattern.compile("^/drafts/validate$"),
+            Pattern.compile("^/drafts/preview$"));
 
     private final Engine engine;
     private final Changes changes;
     private final String base;
     private final boolean inspector;
+    private final Authoring authoring;
 
     JourneyController(JourneyAtlas atlas) {
+        this.authoring = atlas.authoring();
         this.engine = atlas.engine();
         this.changes = atlas.changes();
         this.base = atlas.basePath();
@@ -128,6 +135,62 @@ class JourneyController {
         sendJson(res, 200, engine.preview(id, state, body, locale, channel(req), components(req)));
     }
 
+    @GetMapping("/journeys/{id}/source")
+    void getSource(@PathVariable String id, HttpServletRequest req, HttpServletResponse res) throws IOException {
+        if (!inspector) notFound(req, base, false);
+        checkAccept(req);
+        engine.journey(id);
+        JourneyAtlas.SourceFile source = authoring.source(id);
+        if (source == null) throw new Problem(404, "not-found", "Source not found", "The host gave no source file for " + id);
+        sendJson(res, 200, Map.of("path", source.path(), "text", source.text()));
+    }
+
+    @GetMapping("/copy/source")
+    void getCopySource(HttpServletRequest req, HttpServletResponse res) throws IOException {
+        if (!inspector) notFound(req, base, false);
+        checkAccept(req);
+        sendJson(res, 200, Map.of("files", authoring.copySources().stream().map(f -> Map.of("path", f.path(), "text", f.text())).toList()));
+    }
+
+    @GetMapping("/authoring")
+    void getAuthoring(HttpServletRequest req, HttpServletResponse res) throws IOException {
+        if (!inspector) notFound(req, base, false);
+        checkAccept(req);
+        sendJson(res, 200, authoring.options());
+    }
+
+    @PostMapping("/drafts/validate")
+    void validateDraft(HttpServletRequest req, HttpServletResponse res) throws IOException {
+        if (!inspector) notFound(req, base, false);
+        checkAccept(req);
+        sendJson(res, 200, Map.of("errors", compileDraft(readJson(req)).errors()));
+    }
+
+    @PostMapping("/drafts/preview")
+    void previewDraft(HttpServletRequest req, HttpServletResponse res) throws IOException {
+        if (!inspector) notFound(req, base, false);
+        checkAccept(req);
+        Object body = readJson(req);
+        Authoring.Draft draft = compileDraft(body);
+        if (!(((Map<?, ?>) body).get("state") instanceof String state)) throw new Problem(400, "bad-request", "Bad request", "The body has no state");
+        if (draft.journey() == null) {
+            throw new Problem(422, "invalid-journey", "Invalid journey", "The draft does not validate", Map.of("errors", draft.errors()));
+        }
+        String locale = Copy.negotiate(req.getHeader("Accept-Language"), draft.journey().locales(), engine.options.defaultLocale());
+        res.setHeader("Content-Language", locale);
+        res.setHeader("Vary", VARY);
+        sendJson(res, 200, engine.previewJourney(draft.journey(), draft.copy(), state, ((Map<?, ?>) body).get("context"), locale, channel(req), components(req)));
+    }
+
+    // A draft's body, { journey, copy?, ... }, compiled: copy holds catalog entries over the loaded ones.
+    private Authoring.Draft compileDraft(Object body) {
+        if (!(body instanceof Map<?, ?> map)) throw new Problem(400, "bad-request", "Bad request", "The body must be a JSON object");
+        if (!map.containsKey("journey")) throw new Problem(400, "bad-request", "Bad request", "The body has no journey");
+        Object copy = map.get("copy");
+        if (copy != null && !(copy instanceof Map<?, ?>)) throw new Problem(400, "bad-request", "Bad request", "copy must be an object of catalog entries");
+        return authoring.compile(map.get("journey"), copy);
+    }
+
     @PostMapping("/journeys/{id}/instances")
     void startInstance(@PathVariable String id, HttpServletRequest req, HttpServletResponse res) throws Exception {
         checkAccept(req);
@@ -189,6 +252,12 @@ class JourneyController {
 
     @RequestMapping("/journeys/**")
     void fallbackBelow(HttpServletRequest req) {
+        notFound(req, base, inspector);
+    }
+
+    /** The journey editor's paths, with another method. */
+    @RequestMapping({"/copy/source", "/authoring", "/drafts/validate", "/drafts/preview"})
+    void fallbackAuthoring(HttpServletRequest req) {
         notFound(req, base, inspector);
     }
 

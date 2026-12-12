@@ -50,6 +50,11 @@ record Config(
         return Arrays.stream(value.split(":")).filter(s -> !s.isEmpty()).map(root::resolve).toList();
     }
 
+    /** The repository root, which file paths are relative to. */
+    static Path root() {
+        return findRoot();
+    }
+
     /** The repository root: ATLAS_ROOT if set, else the nearest parent of the working directory with a mise.toml. */
     private static Path findRoot() {
         String explicit = System.getenv("ATLAS_ROOT");

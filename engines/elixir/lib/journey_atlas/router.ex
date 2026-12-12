@@ -83,6 +83,73 @@ defmodule JourneyAtlas.Router do
     end)
   end
 
+  get "/journeys/:id/source" do
+    respond(conn, fn ->
+      inspector!(conn)
+      Engine.journey!(id)
+
+      case Engine.source(id) do
+        nil -> raise Problem.new(404, "not-found", "Source not found", "The host gave no source file for #{id}")
+        source -> send_json(conn, 200, source)
+      end
+    end)
+  end
+
+  get "/copy/source" do
+    respond(conn, fn ->
+      inspector!(conn)
+      send_json(conn, 200, %{"files" => Engine.runtime().copy_sources})
+    end)
+  end
+
+  get "/authoring" do
+    respond(conn, fn ->
+      inspector!(conn)
+      send_json(conn, 200, Engine.authoring_options())
+    end)
+  end
+
+  post "/drafts/validate" do
+    respond(conn, fn ->
+      inspector!(conn)
+      {body, conn} = read_json(conn)
+
+      errors =
+        case compile_draft!(body) do
+          {:ok, _, _} -> []
+          {:error, errors} -> errors
+        end
+
+      send_json(conn, 200, %{"errors" => errors})
+    end)
+  end
+
+  post "/drafts/preview" do
+    respond(conn, fn ->
+      inspector!(conn)
+      {body, conn} = read_json(conn)
+      result = compile_draft!(body)
+
+      unless is_binary(body["state"]),
+        do: raise(Problem.new(400, "bad-request", "Bad request", "The body has no state"))
+
+      case result do
+        {:error, errors} ->
+          raise Problem.new(422, "invalid-journey", "Invalid journey", "The draft does not validate", %{"errors" => errors})
+
+        {:ok, journey, catalog} ->
+          accept_language = conn |> get_req_header("accept-language") |> List.first()
+          locale = Copy.negotiate(accept_language, journey.locales, Engine.runtime().default_locale)
+          preview = Engine.preview_journey(journey, catalog, body["state"], body["context"], locale, channel(conn), components(conn))
+
+          conn
+          |> put_resp_header("content-language", locale)
+          |> put_resp_header("vary", @vary)
+          |> send_json(200, preview)
+      end
+    end)
+  end
+
   post "/journeys/:id/instances" do
     respond(conn, fn ->
       Engine.journey!(id)
@@ -165,7 +232,15 @@ defmodule JourneyAtlas.Router do
     @changes,
     ~r{^/journeys/[^/]+/instances/[^/]+/events/[^/]+$}
   ]
-  @inspector [~r{^/journeys/[^/]+/definition$}, ~r{^/journeys/[^/]+/states/[^/]+/preview$}]
+  @inspector [
+    ~r{^/journeys/[^/]+/definition$},
+    ~r{^/journeys/[^/]+/states/[^/]+/preview$},
+    ~r{^/journeys/[^/]+/source$},
+    ~r{^/copy/source$},
+    ~r{^/authoring$},
+    ~r{^/drafts/validate$},
+    ~r{^/drafts/preview$}
+  ]
 
   match _ do
     known = if Engine.runtime().inspector, do: @known ++ @inspector, else: @known
@@ -315,6 +390,22 @@ defmodule JourneyAtlas.Router do
       {n, ""} when n >= 1 -> n
       _ -> nil
     end
+  end
+
+  # A draft's body, { journey, copy?, ... }, compiled: copy holds catalog entries over the loaded ones.
+  defp compile_draft!(body) do
+    unless is_map(body),
+      do: raise(Problem.new(400, "bad-request", "Bad request", "The body must be a JSON object"))
+
+    unless Map.has_key?(body, "journey"),
+      do: raise(Problem.new(400, "bad-request", "Bad request", "The body has no journey"))
+
+    copy = body["copy"]
+
+    unless copy == nil or is_map(copy),
+      do: raise(Problem.new(400, "bad-request", "Bad request", "copy must be an object of catalog entries"))
+
+    Engine.compile_draft(body["journey"], copy)
   end
 
   defp read_json(conn) do

@@ -12,7 +12,7 @@ The runner does five things against a throwaway database on the local Postgres, 
 2. **API.** It starts the engine and runs [`suite.test.mjs`](suite.test.mjs), black-box HTTP tests over J-014 and J-900, including analytics events read from the engine's log.
 3. **Renderer fixtures.** It draws every state in [`renderer-fixtures/`](renderer-fixtures/) with the engine's preview endpoint and compares the result with the files. See below.
 4. **Restart.** It starts a J-900 instance, stops the engine, waits past the instance's two-second timeout, and checks that the timer fires after the restart.
-5. **Inspector off.** The API tests run with `INSPECTOR=true`. It restarts the engine without it, and checks that the definition and preview endpoints answer 404.
+5. **Inspector off.** The API tests run with `INSPECTOR=true`. It restarts the engine without it, and checks that the inspector's and the journey editor's endpoints answer 404.
 
 ## Renderer fixtures
 

@@ -30,7 +30,7 @@ defmodule JourneyAtlasHost.Application do
            fallback_pause_max_ms: config.fallback_pause_max_ms,
            inspector: config.inspector,
            timer_poll_ms: config.timer_poll_ms
-         ]},
+         ] ++ editor_options(config)},
       {Bandit, plug: {JourneyAtlas.Plug, pass_through: false}, port: config.port, startup_log: false}
     ]
 
@@ -45,5 +45,19 @@ defmodule JourneyAtlasHost.Application do
 
       {:ok, pid}
     end
+  end
+
+  # The files as read, for the journey editor, which edits them, with paths from the repository root.
+  defp editor_options(%{inspector: false}), do: []
+
+  defp editor_options(config) do
+    [
+      journey_sources: JourneyAtlas.Files.read_journey_sources(config.journey_dirs, Config.root()),
+      copy_sources: JourneyAtlas.Files.read_sources(config.copy_files, Config.root()),
+      supported_apps:
+        if(File.exists?(config.supported_apps),
+          do: JourneyAtlasHost.ReleaseOrder.read_supported(config.supported_apps)
+        )
+    ]
   end
 end

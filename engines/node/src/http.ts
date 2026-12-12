@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { acceptsEventStream, KEEP_ALIVE_MS } from './changes.ts';
+import type { Authoring } from './authoring.ts';
 import type { Changes } from './changes.ts';
 import { negotiateLocale } from './copy.ts';
 import { etagOf, PreconditionFailed, Problem } from './engine.ts';
@@ -69,6 +70,8 @@ export interface HandlerOptions {
   changes?: Changes;
   /** Whether to serve the definition and preview endpoints; see "Inspector" in engines/README.md. Default false. */
   inspector?: boolean;
+  /** What the journey editor reads and checks drafts with; served with the inspector. */
+  authoring?: Authoring;
 }
 
 /**
@@ -78,7 +81,7 @@ export interface HandlerOptions {
  */
 export type JourneyHandler = (req: IncomingMessage, res: ServerResponse, next?: (error?: unknown) => void) => Promise<void>;
 
-export function createHandler(engine: Engine, { defaultLocale, coverage = () => [], changes, inspector = false }: HandlerOptions): JourneyHandler {
+export function createHandler(engine: Engine, { defaultLocale, coverage = () => [], changes, inspector = false, authoring }: HandlerOptions): JourneyHandler {
   const basePath = engine.basePath;
   const instanceResponse = async (req: IncomingMessage, res: ServerResponse, instance: Instance, status: number, extra: Record<string, string> = {}) => {
     const journey = engine.definitionFor(instance);
@@ -125,6 +128,41 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     const body = await readJson(req);
     const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
     send(res, 200, engine.preview(id, state, body, { locale, channel: channelOf(req), components: componentsOf(req) }), { 'Content-Language': locale, Vary: VARY });
+  };
+
+  const getSource: Handler = (_req, res, [id = '']) => {
+    engine.journey(id);
+    const source = authoring?.source(id);
+    if (!source) throw new Problem(404, 'not-found', 'Source not found', `The host gave no source file for ${id}`);
+    send(res, 200, source);
+  };
+
+  const getCopySource: Handler = (_req, res) => send(res, 200, { files: authoring?.copySources() ?? [] });
+
+  const getAuthoring: Handler = (_req, res) => send(res, 200, authoring?.options() ?? {});
+
+  // A draft's body: { journey, copy?, ... }, where copy holds catalog entries over the loaded ones.
+  const draftOf = async (req: IncomingMessage) => {
+    const body = await readJson(req);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Problem(400, 'bad-request', 'Bad request', 'The body must be a JSON object');
+    const { journey, copy } = body;
+    if (journey === undefined) throw new Problem(400, 'bad-request', 'Bad request', 'The body has no journey');
+    if (copy !== undefined && (!copy || typeof copy !== 'object' || Array.isArray(copy))) {
+      throw new Problem(400, 'bad-request', 'Bad request', 'copy must be an object of catalog entries');
+    }
+    if (!authoring) throw new Problem(404, 'not-found', 'Not found', 'Drafts are not served');
+    return { body, result: authoring.compile(journey, copy) };
+  };
+
+  const validateDraft: Handler = async (req, res) => send(res, 200, { errors: (await draftOf(req)).result.errors });
+
+  const previewDraft: Handler = async (req, res) => {
+    const { body, result } = await draftOf(req);
+    if (typeof body.state !== 'string') throw new Problem(400, 'bad-request', 'Bad request', 'The body has no state');
+    if (!result.journey) throw new Problem(422, 'invalid-journey', 'Invalid journey', 'The draft does not validate', { errors: result.errors });
+    const locale = negotiateLocale(req.headers['accept-language'], result.journey.locales, defaultLocale);
+    const preview = engine.previewJourney(result.journey, result.copy, body.state, body.context, { locale, channel: channelOf(req), components: componentsOf(req) });
+    send(res, 200, preview, { 'Content-Language': locale, Vary: VARY });
   };
 
   const startInstance: Handler = async (req, res, [id = '']) => {
@@ -230,7 +268,15 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     ['POST', /^\/journeys\/([^/]+)\/instances\/([^/]+)\/events\/([^/]+)$/, fireEvent],
   ];
   if (inspector) {
-    routes.push(['GET', /^\/journeys\/([^/]+)\/definition$/, getDefinition], ['POST', /^\/journeys\/([^/]+)\/states\/([^/]+)\/preview$/, previewState]);
+    routes.push(
+      ['GET', /^\/journeys\/([^/]+)\/definition$/, getDefinition],
+      ['POST', /^\/journeys\/([^/]+)\/states\/([^/]+)\/preview$/, previewState],
+      ['GET', /^\/journeys\/([^/]+)\/source$/, getSource],
+      ['GET', /^\/copy\/source$/, getCopySource],
+      ['GET', /^\/authoring$/, getAuthoring],
+      ['POST', /^\/drafts\/validate$/, validateDraft],
+      ['POST', /^\/drafts\/preview$/, previewDraft],
+    );
   }
 
   return async (req, res, next) => {
@@ -238,7 +284,8 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
       const url = new URL(req.url ?? '/', 'http://localhost');
       let path = url.pathname;
       if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) path = path.slice(basePath.length) || '/';
-      const ours = path === '/health' || path === '/journeys' || path.startsWith('/journeys/');
+      const ours = path === '/health' || path === '/journeys' || path.startsWith('/journeys/') ||
+        (inspector && (path === '/copy/source' || path === '/authoring' || path.startsWith('/drafts/')));
       if (!ours && next) return next();
       if (path === '/health') return await health(req, res, url);
       const stream = CHANGES.exec(path);

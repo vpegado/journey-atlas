@@ -3,9 +3,10 @@
 import cluster from 'node:cluster';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { compile, createEngine, ndjsonSink, readCopyFiles, readJourneyDirs, readJsonDir, readNdjson } from '@journey-atlas/engine';
+import { existsSync } from 'node:fs';
+import { compile, createEngine, ndjsonSink, readCopyFiles, readJourneyDirs, readJourneySources, readJsonDir, readNdjson, readSources } from '@journey-atlas/engine';
 import type { Definitions } from '@journey-atlas/engine';
-import { loadConfig } from './config.ts';
+import { loadConfig, ROOT } from './config.ts';
 import type { Config } from './config.ts';
 import { guards, providers, services } from './handlers.ts';
 import { readSupported, releaseOrder } from './release-order.ts';
@@ -59,6 +60,14 @@ function engineOptions(config: Config, defs: Definitions) {
     fallbackPauseMaxMs: config.fallbackPauseMaxMs,
     timerPollMs: config.timerPollMs,
     inspector: config.inspector,
+    // The files as read, for the journey editor, which edits them, with paths from the repository root.
+    ...(config.inspector
+      ? {
+          journeySources: readJourneySources(config.journeyDirs, ROOT),
+          copySources: readSources(config.copyFiles, ROOT),
+          supportedApps: existsSync(config.supportedApps) ? readSupported(config.supportedApps) : null,
+        }
+      : {}),
     coverage: () => readNdjson(config.coverageFiles),
   };
 }

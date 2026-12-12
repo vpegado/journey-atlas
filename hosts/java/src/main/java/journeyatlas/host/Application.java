@@ -31,7 +31,14 @@ public class Application {
 
     @Bean
     JourneyAtlas journeyAtlas() throws Exception {
-        return definitions(CONFIG)
+        JourneyAtlas.Builder builder = definitions(CONFIG);
+        if (CONFIG.inspector()) {
+            // The files as read, for the journey editor, which edits them, with paths from the repository root.
+            builder.journeySources(JourneyFiles.readJourneySources(CONFIG.journeyDirs(), Config.root()))
+                    .copySources(JourneyFiles.readSources(CONFIG.copyFiles(), Config.root()))
+                    .supportedApps(java.nio.file.Files.exists(CONFIG.supportedApps()) ? ReleaseOrder.readSupported(CONFIG.supportedApps()) : null);
+        }
+        return builder
                 .databaseUrl(CONFIG.databaseUrl())
                 .analytics(JourneyFiles.ndjsonSink(CONFIG.analyticsLog()))
                 .coverage(() -> JourneyFiles.readNdjson(CONFIG.coverageFiles()))

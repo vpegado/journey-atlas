@@ -23,6 +23,23 @@ defmodule JourneyAtlas.Files do
   def read_journey_dirs(dirs),
     do: for(dir <- dirs, file <- json_files(dir), do: {file, read_json(file)})
 
+  @doc """
+  The journey files in the folders, in name order, each as %{"path", "text"}, with its path relative
+  to base, such as the repository's root: for the journey editor's `:journey_sources`.
+  """
+  def read_journey_sources(dirs, base),
+    do: read_sources(Enum.flat_map(dirs, &json_files/1), base)
+
+  @doc "Files' text, each with its path relative to base: for the journey editor's `:copy_sources`."
+  def read_sources(files, base),
+    do:
+      Enum.map(files, fn file ->
+        %{
+          "path" => Path.relative_to(Path.expand(file), Path.expand(base)),
+          "text" => File.read!(file)
+        }
+      end)
+
   @doc "Every `*.json` file in a folder, in name order: for component schemas."
   def read_json_dir(dir), do: dir |> json_files() |> Enum.map(&read_json/1)
 

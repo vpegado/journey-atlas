@@ -495,8 +495,12 @@ export class Engine {
    * A state of a journey's current version, drawn on the given context without an instance:
    * nothing is saved, and no side effect, provider or timer runs. Guards do run, on that context.
    */
-  preview(journeyId: string, stateName: string, context: Json | undefined, { locale, channel, components }: DrawOptions): Preview {
-    const journey = this.journey(journeyId);
+  preview(journeyId: string, stateName: string, context: Json | undefined, options: DrawOptions): Preview {
+    return this.previewJourney(this.journey(journeyId), this.copy, stateName, context, options);
+  }
+
+  /** A preview of a state of any compiled journey, such as a draft, with its copy. */
+  previewJourney(journey: Journey, copy: Copy, stateName: string, context: Json | undefined, { locale, channel, components }: DrawOptions): Preview {
     const state = journey.states[stateName];
     if (!state) throw new Problem(404, 'not-found', 'State not found', `No state "${stateName}" in ${journey.id}`);
     const ctx = checkContext(journey, context, 'context');
@@ -512,7 +516,7 @@ export class Engine {
       version: journey.version,
       state: state.name,
       ...(state.final ? { outcome: state.outcome } : {}),
-      ...this.drawStep(state.view, { locale, channel, components }, ctx),
+      ...this.drawStep(state.view, { locale, channel, components }, ctx, copy),
       context: ctx,
       actions,
       ...(state.always ? { always: state.always.map(passes), next: this.decide(journey, state.name, ctx, true) } : {}),
@@ -522,12 +526,12 @@ export class Engine {
 
   // A step's view fitted to the app's component versions, when it said which it has, with its copy
   // resolved; or, when the app still lacks a component after fitting, a fallback in its place.
-  private drawStep(view: ViewNode | null, { locale, channel, components }: DrawOptions, context: JsonObject): { view: ViewNode | null; fallback?: Fallback } {
+  private drawStep(view: ViewNode | null, { locale, channel, components }: DrawOptions, context: JsonObject, copy: Copy = this.copy): { view: ViewNode | null; fallback?: Fallback } {
     if (!view) return { view: null };
     const fitted = components ? this.schemas.fit(view, components) : view;
     const lacking = components ? this.schemas.missing(fitted, components) : [];
     if (lacking.length > 0) return { view: null, fallback: { reason: 'update', components: lacking } };
-    return { view: this.copy.resolveView(fitted, this.schemas, { locale, channel, context }) };
+    return { view: copy.resolveView(fitted, this.schemas, { locale, channel, context }) };
   }
 
   /**

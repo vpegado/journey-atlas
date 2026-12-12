@@ -1,6 +1,8 @@
 // The engine as a library. A host project gives it its journeys, its design system's component
 // schemas and copy, and its own guards, side effects and context data providers, and mounts the
 // handler in its own HTTP server. See README.md.
+import { Authoring } from './authoring.ts';
+import type { SourceFile } from './authoring.ts';
 import { Changes } from './changes.ts';
 import { Copy, loadCatalog } from './copy.ts';
 import type { CopyCatalog } from './copy.ts';
@@ -24,7 +26,8 @@ export { Changes } from './changes.ts';
 export { negotiateLocale } from './copy.ts';
 export type { CopyCatalog } from './copy.ts';
 export { getPath, setPath, deepMerge } from './util.ts';
-export { readJourneyDirs, readJsonDir, readCopyFiles, readNdjson, ndjsonSink } from './files.ts';
+export { readJourneyDirs, readJsonDir, readCopyFiles, readNdjson, ndjsonSink, readJourneySources, readSources } from './files.ts';
+export type { SourceFile } from './authoring.ts';
 export type * from './types.ts';
 
 /** A journey definition with where it came from, such as its file, which prefixes its errors. */
@@ -120,6 +123,15 @@ export interface EngineOptions extends Definitions {
    * which show how journeys work inside. Default false.
    */
   inspector?: boolean;
+  /**
+   * The journey files as read, for the journey editor, which edits them: see "Authoring" in
+   * engines/README.md. Only with the inspector on. Default none.
+   */
+  journeySources?: SourceFile[];
+  /** The copy files as read, in the order of `copy`, for the journey editor. Default none. */
+  copySources?: SourceFile[];
+  /** The oldest supported apps, as design-system/supported.json holds them, for the journey editor. Default null. */
+  supportedApps?: unknown;
   /** Whether this process fires due timers. With several processes on one database, one is enough. Default true. */
   sweepTimers?: boolean;
   /** How often due timers are looked for. Default 1000 ms. */
@@ -231,10 +243,22 @@ export async function createEngine(options: EngineOptions): Promise<AtlasEngine>
       : undefined;
 
   const changes = new Changes(options.databaseUrl);
+  const authoring = new Authoring({
+    journeys,
+    schemas,
+    registry,
+    components: [...options.components] as Json[],
+    catalogs: [...options.copy],
+    defaultLocale: options.defaultLocale ?? 'en',
+    journeySources: options.journeySources ?? [],
+    copySources: options.copySources ?? [],
+    supportedApps: (options.supportedApps ?? null) as Json | null,
+  });
   const handler = createHandler(engine, {
     defaultLocale: options.defaultLocale ?? 'en',
     changes,
     inspector: options.inspector ?? false,
+    authoring,
     ...(options.coverage ? { coverage: options.coverage } : {}),
   });
 

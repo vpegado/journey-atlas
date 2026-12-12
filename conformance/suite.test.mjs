@@ -1148,3 +1148,104 @@ test('a preview checks its journey, state and context', async () => {
   expectProblem(await call('GET', '/journeys/J-014/states/add-client/preview'), 405, 'method-not-allowed');
   expectProblem(await preview('J-014', 'add-client', {}, { Accept: 'text/html' }), 406, 'not-acceptable');
 });
+
+// The journey editor's endpoints, served with the inspector. See "Authoring" in engines/README.md.
+const readRepoFile = async (path) => (await import('node:fs')).readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const draft = (kind, body, headers) => call('POST', `/drafts/${kind}`, { body, headers });
+
+test('the source of a journey is its file, byte for byte, with its path from the base folder', async () => {
+  for (const [id, path] of [['J-014', 'journeys/J-014.json'], ['J-016', 'journeys/J-016.json'], ['J-902', 'conformance/journeys/J-902.json']]) {
+    const res = await call('GET', `/journeys/${id}/source`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.path, path);
+    assert.equal(res.body.text, await readRepoFile(path));
+  }
+  expectProblem(await call('GET', '/journeys/J-404/source'), 404, 'not-found');
+  expectProblem(await call('POST', '/journeys/J-014/source', { body: {} }), 405, 'method-not-allowed');
+});
+
+test('the copy source is every copy file, in merge order, byte for byte', async () => {
+  const res = await call('GET', '/copy/source');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(res.body.files.map((f) => f.path), ['copy/catalog.json', 'conformance/copy.json']);
+  for (const file of res.body.files) assert.equal(file.text, await readRepoFile(file.path));
+});
+
+test('authoring lists the components, handlers and context schemas a draft may use', async () => {
+  const res = await call('GET', '/authoring');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const names = res.body.components.map((c) => `${c.component}@${c.version.split('.')[0]}`);
+  for (const name of ['Form@3', 'Button@1', 'Stamp@1', 'Stamp@2', 'Stamp@3']) assert.ok(names.includes(name), `${name} in ${names}`);
+  for (const guard of ['clientIsValid', 'bankidComplete', 'screeningCleared']) assert.ok(res.body.guards.includes(guard), guard);
+  assert.ok(res.body.services.includes('invoices.send'));
+  assert.ok(res.body.providers.includes('conformance.count'));
+  assert.deepEqual(res.body.guards, [...res.body.guards].sort());
+  assert.ok(res.body.contextRefs.includes('schemas/context/invoice.json'));
+  assert.deepEqual(res.body.contextRefs, [...new Set(res.body.contextRefs)].sort());
+  assert.deepEqual(Object.keys(res.body.supported.platforms).sort(), ['android', 'ios']);
+});
+
+test('a draft validates as the engine validates journeys at startup', async () => {
+  const { readdirSync } = await import('node:fs');
+  for (const path of ['journeys/J-014.json', 'journeys/J-016.json', 'conformance/journeys/J-904.json']) {
+    const res = await draft('validate', { journey: JSON.parse(await readRepoFile(path)) });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body, { errors: [] }, path);
+  }
+  for (const name of readdirSync(new URL('invalid/', import.meta.url))) {
+    const journey = JSON.parse(await readRepoFile(`conformance/invalid/${name}`));
+    const res = await draft('validate', { journey });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.ok(res.body.errors.some((e) => e.includes(journey.$expect)), `${name}: ${JSON.stringify(res.body.errors)} has no "${journey.$expect}"`);
+  }
+});
+
+test('a draft\'s copy entries add to the loaded catalog, and are checked with it', async () => {
+  const journey = JSON.parse(await readRepoFile('journeys/J-014.json'));
+  journey.machine.states['add-client'].view.props.title = { key: 'j014.add-client.draft-title' };
+  const missing = await draft('validate', { journey });
+  assert.ok(missing.body.errors.some((e) => e.includes('j014.add-client.draft-title')), JSON.stringify(missing.body));
+  // J-014 is golden, so a key needs text in every locale.
+  const english = await draft('validate', { journey, copy: { 'j014.add-client.draft-title': { en: 'Who is it for?' } } });
+  assert.ok(english.body.errors.some((e) => e.includes('"sv"')), JSON.stringify(english.body));
+  const both = await draft('validate', { journey, copy: { 'j014.add-client.draft-title': { en: 'Who is it for?', sv: 'Vem är den till?' } } });
+  assert.deepEqual(both.body, { errors: [] });
+  const broken = await draft('validate', { journey, copy: { 'j014.add-client.draft-title': { en: '{unclosed', sv: 'Vem?' } } });
+  assert.ok(broken.body.errors.some((e) => e.includes('j014.add-client.draft-title')), JSON.stringify(broken.body));
+});
+
+test('a draft preview draws a state of the draft as a loaded journey\'s preview draws it', async () => {
+  const journey = JSON.parse(await readRepoFile('journeys/J-014.json'));
+  const context = journey.examples['filled-in'];
+  for (const state of ['add-client', 'confirm-details', 'invoice-sent']) {
+    const loaded = await preview('J-014', state, context, { 'Accept-Language': 'sv' });
+    const drafted = await draft('preview', { journey, state, context }, { 'Accept-Language': 'sv' });
+    assert.equal(drafted.status, 200, JSON.stringify(drafted.body));
+    assert.equal(drafted.headers.get('content-language'), 'sv');
+    assert.deepEqual(drafted.body, loaded.body, state);
+  }
+  journey.machine.states['add-client'].view.props.title = { key: 'j014.add-client.draft-title' };
+  const changed = await draft('preview', { journey, state: 'add-client', copy: { 'j014.add-client.draft-title': { en: 'Who is it for?', sv: 'Vem är den till?' } } });
+  assert.equal(changed.body.view.props.title, 'Who is it for?');
+  // Nothing is loaded: the journey still has its own title.
+  assert.notEqual((await preview('J-014', 'add-client')).body.view.props.title, 'Who is it for?');
+});
+
+test('a draft preview of a draft that does not validate is a 422 with its errors', async () => {
+  const journey = JSON.parse(await readRepoFile('journeys/J-014.json'));
+  journey.machine.states['add-client'].on.save.target = 'nowhere';
+  const res = await draft('preview', { journey, state: 'add-client' });
+  expectProblem(res, 422, 'invalid-journey');
+  assert.ok(res.body.errors.some((e) => e.includes('nowhere')), JSON.stringify(res.body));
+});
+
+test('drafts check their body', async () => {
+  const journey = JSON.parse(await readRepoFile('journeys/J-014.json'));
+  expectProblem(await draft('validate', [1]), 400, 'bad-request');
+  expectProblem(await draft('validate', {}), 400, 'bad-request');
+  expectProblem(await draft('validate', { journey, copy: [1] }), 400, 'bad-request');
+  expectProblem(await draft('preview', { journey }), 400, 'bad-request');
+  expectProblem(await draft('preview', { journey, state: 'nowhere' }), 404, 'not-found');
+  expectProblem(await draft('preview', { journey, state: 'add-client', context: { secret: true } }), 422, 'invalid-context');
+  expectProblem(await call('GET', '/drafts/validate'), 405, 'method-not-allowed');
+});

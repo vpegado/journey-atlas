@@ -14,7 +14,9 @@ import type { AnalyticsEvent, Guard, Journey, Json, Provider, Registry, Service 
 import { isPlainObject } from './util.ts';
 
 export { Engine, PreconditionFailed, Problem, etagOf } from './engine.ts';
-export type { Representation } from './engine.ts';
+export type { DrawOptions, Representation } from './engine.ts';
+export type { AppComponents, Downgrade } from './schemas.ts';
+export { parseAppComponents } from './schemas.ts';
 export { createHandler, MEDIA_TYPE } from './http.ts';
 export type { HandlerOptions, JourneyHandler } from './http.ts';
 export { Store } from './store.ts';

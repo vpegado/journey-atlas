@@ -52,14 +52,13 @@ A new major version of a component declares in its schema how to turn its props 
     "to": 3,
     "rename": { "heading": "title" },
     "drop": ["layout"],
-    "values": { "density": { "compact": "regular" } },
-    "children": { "Stepper": null }
+    "values": { "density": { "compact": "regular" } }
   }
 }
 ```
 
-- **`rename`** moves a prop to its old name. **`drop`** leaves out a prop the old version does not have, only one that changes how the step looks: a downgrade that would drop an action, a `bind` or required text is refused when the schema loads. **`values`** maps an enum value the old version does not have to one it does. **`children`** maps a child component to another, or with `null` says the old version cannot hold it, which makes the step a fallback if the child is there.
-- **A major version that cannot be expressed** this way declares `"downgrade": null`, with a reason. A step that uses it reaches older apps only as a fallback.
+- **`rename`** moves a prop to its old name. **`drop`** leaves out a prop the old version does not have, only one that changes how the step looks: a downgrade that would drop an action, a `bind` or required text is refused when the schema loads. **`values`** maps an enum value the old version does not have to one it does. Children need no rules of their own: a child the old version does not allow fails the check against the older schema, which makes the step a fallback.
+- **A major version that cannot be expressed** this way declares `"downgrade": { "none": "<why>" }`. A step that uses it reaches older apps only as a fallback.
 - **Previous majors are kept,** each in its own file, `schemas/components/Form@3.json` beside the current `Form.json`, until they are retired. Engines load them all, so a view may name any kept major, and a downgrade always has a schema to check against.
 
 ### The fallback step
@@ -97,7 +96,7 @@ A journey's timeout, its `anyState` timer such as J-014's 30 days, runs from the
 Negotiation only covers major versions, so a minor version must not break any app that has the major:
 
 - **Enum values.** Every enum prop in a component schema names a `fallback` value, such as a button's `variant` falling back to `secondary`. The generated decoders on iOS and Android read an unknown value as that one, so adding a value is a minor change. An enum with no fallback is checked like any other: adding a value to it is a major change.
-- **A schema change check** in the design system's tests compares each changed schema with the one on `main`, and refuses a minor or patch bump for a change old apps cannot read: a removed or renamed prop, a new required prop, a changed type, a narrowed list of children, a removed enum value, or a new value in an enum with no `fallback`. A major bump must declare a `downgrade`, or `"downgrade": null` with a reason.
+- **A schema change check** in the design system's tests compares each changed schema with the one on `main`, and refuses a minor or patch bump for a change old apps cannot read: a removed or renamed prop, a new required prop, a changed type, a narrowed list of children, a removed enum value, or a new value in an enum with no `fallback`. A major bump must declare a `downgrade`, or `"downgrade": { "none": "<why>" }`.
 
 ## Knowing who is behind
 

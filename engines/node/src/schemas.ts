@@ -1,4 +1,4 @@
-import type { Input, Json } from './types.ts';
+import type { Input, Json, ViewNode } from './types.ts';
 import { isPlainObject } from './util.ts';
 
 export interface PropSpec {
@@ -9,10 +9,19 @@ export interface PropSpec {
   items?: string;
 }
 
+/**
+ * How a major version's props become the version before: renamed, dropped, or an enum value
+ * mapped to one the older version has. `none` says it cannot be done, and why.
+ */
+export type Downgrade =
+  | { to: number; rename?: Record<string, string>; drop?: string[]; values?: Record<string, Record<string, string>> }
+  | { none: string };
+
 export interface ComponentSchema {
   component: string;
   version: string;
   major: number;
+  downgrade?: Downgrade;
   input?: { type: string };
   props?: Record<string, PropSpec>;
   children?: { allowed?: string[]; min?: number; max?: number };
@@ -23,6 +32,21 @@ export interface Found {
   copyKeys: { key: string; at: string }[];
   actions: { action: string; at: string }[];
   inputs: Input[];
+}
+
+/** The components an app can draw, from its `Journey-Components` header: each name's majors. */
+export type AppComponents = Map<string, Set<number>>;
+
+/** Reads `Journey-Components`, such as "Button@1, Form@3". Entries without a major are left out; no header is null. */
+export function parseAppComponents(header: string | string[] | undefined): AppComponents | null {
+  const value = Array.isArray(header) ? header.join(',') : header;
+  if (!value?.trim()) return null;
+  const app: AppComponents = new Map();
+  for (const entry of value.split(',')) {
+    const { name, major } = parseComponentRef(entry.trim());
+    if (name && major !== null && Number.isInteger(major)) app.set(name, (app.get(name) ?? new Set()).add(major));
+  }
+  return app;
 }
 
 export function parseComponentRef(ref: string): { name: string; major: number | null } {
@@ -56,9 +80,52 @@ export class Schemas {
         this.errors.push(`${at}: version ${major} is defined twice`);
         continue;
       }
-      majors.set(major, { ...(structuredClone(raw) as unknown as ComponentSchema), major });
+      const schema = { ...(structuredClone(raw) as unknown as ComponentSchema), major };
+      const problems = downgradeProblems(schema);
+      if (problems.length > 0) {
+        this.errors.push(...problems.map((p) => `${at}: ${p}`));
+        continue;
+      }
+      majors.set(major, schema);
       this.byName.set(raw.component, majors);
     }
+  }
+
+  /**
+   * The view as an app with only `app`'s versions can draw it. Nested components and children come
+   * first; then each node at a major the app lacks steps down one major at a time with its schema's
+   * downgrade, until it reaches one the app has, and the result is checked against that version's
+   * schema. A node that cannot get there, or a component the app does not have at all, stays as it
+   * is. Copy is resolved afterwards, by the version each node ends up in.
+   */
+  fit(node: ViewNode, app: AppComponents): ViewNode {
+    const schema = this.get(node.component);
+    if (!schema) return node;
+    const out: ViewNode = { component: node.component };
+    if (node.props) {
+      const props: { [name: string]: Json } = {};
+      for (const [name, value] of Object.entries(node.props)) {
+        const nested = schema.props?.[name]?.component && isPlainObject(value) && typeof value.component === 'string';
+        props[name] = nested ? (this.fit(value as unknown as ViewNode, app) as unknown as Json) : value;
+      }
+      out.props = props;
+    }
+    if (node.children) out.children = node.children.map((c) => this.fit(c, app));
+    const { name } = parseComponentRef(node.component);
+    const has = app.get(name);
+    if (!has || has.has(schema.major)) return out;
+    let current = out;
+    let version = schema;
+    while (!has.has(version.major)) {
+      const step = version.downgrade;
+      const older = step && 'to' in step ? this.byName.get(name)?.get(step.to) : undefined;
+      if (!step || !('to' in step) || !older) return out;
+      current = applyDowngrade(current, step, `${name}@${step.to}`);
+      version = older;
+    }
+    const errors: string[] = [];
+    this.validate(current as unknown as Json, 'view', errors, { copyKeys: [], actions: [], inputs: [] });
+    return errors.length === 0 ? current : out;
   }
 
   // Looks up by reference: "Form@3" is that major version, and "Button" the latest one kept.
@@ -167,4 +234,47 @@ export class Schemas {
         errors.push(`${at}: schema uses unknown type "${spec.type}"`);
     }
   }
+}
+
+function applyDowngrade(node: ViewNode, step: Extract<Downgrade, { to: number }>, component: string): ViewNode {
+  const out: ViewNode = { component };
+  if (node.props) {
+    const props: { [name: string]: Json } = {};
+    for (const [name, value] of Object.entries(node.props)) {
+      if (step.drop?.includes(name)) continue;
+      const mapped = typeof value === 'string' ? step.values?.[name]?.[value] : undefined;
+      props[step.rename?.[name] ?? name] = mapped ?? value;
+    }
+    out.props = props;
+  }
+  if (node.children) out.children = node.children;
+  return out;
+}
+
+/** What is wrong with a schema's downgrade, checked when the schemas load. */
+function downgradeProblems(schema: ComponentSchema): string[] {
+  const step = schema.downgrade;
+  if (step === undefined) return [];
+  if (!isPlainObject(step as unknown as Json)) return ['"downgrade" must be an object'];
+  if ('none' in step) return typeof step.none === 'string' && step.none !== '' ? [] : ['"downgrade.none" must say why'];
+  const out: string[] = [];
+  if (step.to !== schema.major - 1) out.push(`"downgrade.to" must be ${schema.major - 1}, the major version before`);
+  const props = schema.props ?? {};
+  for (const [from, to] of Object.entries(step.rename ?? {})) {
+    if (!props[from]) out.push(`"downgrade.rename" names "${from}", which is not a prop`);
+    if (typeof to !== 'string' || to === '') out.push(`"downgrade.rename.${from}" must be a prop name`);
+  }
+  for (const name of step.drop ?? []) {
+    const spec = props[name];
+    if (!spec) out.push(`"downgrade.drop" names "${name}", which is not a prop`);
+    else if (spec.type === 'action' || name === 'bind' || (spec.type === 'text' && spec.required)) {
+      out.push(`"downgrade.drop" cannot drop "${name}": an action, a bind or required text changes what the person sees or does`);
+    }
+  }
+  for (const [name, map] of Object.entries(step.values ?? {})) {
+    const values = props[name]?.enum;
+    if (!values) out.push(`"downgrade.values" names "${name}", which is not an enum prop`);
+    else for (const value of Object.keys(map)) if (!values.includes(value)) out.push(`"downgrade.values.${name}" maps "${value}", which ${name} does not take`);
+  }
+  return out;
 }

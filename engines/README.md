@@ -57,6 +57,8 @@ At startup an engine loads every journey and validates it. Any error stops the e
 
 **Component versions.** The engine keeps every major version of a component it is given: the design system's current schema, such as `Form.json` at 4.0.0, and each previous major version kept beside it, such as `Form@3.json` at 3.2.0, for apps that lag behind. A view's `Form@3` is checked against version 3, and its copy resolved by version 3's props; `Form`, with no version, means the latest kept. Two schemas of a component with the same major version stop the engine. File names do not matter to the engine, only each schema's `component` and `version`.
 
+A major version may say how its props become the version before, in `downgrade`: `to`, the major before; `rename`, from its prop names to the old ones; `drop`, props the old version does not have; and `values`, enum values mapped to ones the old version takes. Or `{ "none": "<why>" }` when it cannot be done. The engine refuses at startup a downgrade whose `to` is not the major before, that names a prop the version does not have or an enum value the prop does not take, or that drops an action, a `bind` or a required text prop, since those change what the person sees or does. See [Fitting the view to the app](#fitting-the-view-to-the-app).
+
 Every journey version an engine loads is also stored in the database. An instance runs on the version it started on for its whole life, even after the file moves to a newer version.
 
 ### Examples
@@ -146,7 +148,17 @@ The response is the new state's representation.
 
 An action is listed when its guard passes on the current context. If the current view has input fields, a guarded action is listed anyway, because the submitted values decide the guard, and it is checked again when the event arrives. Final states have no actions.
 
-Headers: `ETag: "v<n>"` where `n` starts at 1 and grows by one per transition, `Content-Language`, and `Vary: Accept-Language`.
+Headers: `ETag: "v<n>"` where `n` starts at 1 and grows by one per transition, `Content-Language`, and `Vary: Accept-Language, Journey-Components`.
+
+#### Fitting the view to the app
+
+A client may send the component versions it can draw in `Journey-Components`, such as `Button@1, Form@3, TextField@2`; the iOS and Android renderers do. The engine then fits the view to it before resolving copy, from the innermost nodes out:
+
+1. A node at a version the app has, or of a component the app does not list at all, stays as it is.
+2. A node at a version the app lacks steps down one major at a time with each version's `downgrade`, until it reaches a version the app has. It then names that version, such as `Form@3`, and its copy is resolved by that version's props.
+3. The result is checked against the older version's schema, as a view is when its journey loads. A node with no way down, or whose result does not pass, stays as it is, and the app shows what it does with a version it lacks.
+
+Without the header the view is drawn as written, which is what the web renderer gets. The same applies to previews. The `ETag` is the instance's version either way, so apps that see a step in different versions send events against the same state.
 
 ### Copy
 
@@ -201,7 +213,7 @@ Two endpoints let a tool such as the web renderer's journey inspector show every
 
 `GET /journeys/{id}/definition` is the journey file of the current version, as loaded, with every transition in object form: a state name in `on`, `always` or `anyState` becomes `{ "target": … }`. Everything else is as written, including `examples`, and views keep their copy keys. The order of an object's keys carries no meaning, as everywhere in the API; `machine.initial` and `stages` give the order of states.
 
-`POST /journeys/{id}/states/{state}/preview` draws a state of the current version on the context in the body, a JSON object, or `{}` without one. Nothing is saved, and no history entry, analytics event, side effect, provider or timer comes of it. Guards run on the context, and a guard that fails with an error counts as not holding. Copy is resolved for `Accept-Language` and `Journey-Channel`, as for an instance, and the answer has `Content-Language` and `Vary: Accept-Language`, but no `ETag`.
+`POST /journeys/{id}/states/{state}/preview` draws a state of the current version on the context in the body, a JSON object, or `{}` without one. Nothing is saved, and no history entry, analytics event, side effect, provider or timer comes of it. Guards run on the context, and a guard that fails with an error counts as not holding. Copy is resolved for `Accept-Language` and `Journey-Channel`, and the view fitted to `Journey-Components`, as for an instance, and the answer has `Content-Language` and `Vary: Accept-Language, Journey-Components`, but no `ETag`.
 
 | Field | Holds |
 | --- | --- |

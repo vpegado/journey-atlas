@@ -462,7 +462,13 @@ defmodule JourneyAtlas.Engine do
 
   def etag(instance), do: "\"v#{instance.etag}\""
 
-  def representation(instance, locale, channel) do
+  # A view fitted to the app's component versions, when it said which it has, with its copy resolved.
+  defp draw(view, rt, opts, nil), do: Copy.resolve_view(view, rt.catalog, rt.schemas, opts)
+
+  defp draw(view, rt, opts, components),
+    do: view |> Schemas.fit(rt.schemas, components) |> Copy.resolve_view(rt.catalog, rt.schemas, opts)
+
+  def representation(instance, locale, channel, components \\ nil) do
     rt = runtime()
     journey = definition_for(instance)
     state = journey.states[instance.state]
@@ -493,7 +499,7 @@ defmodule JourneyAtlas.Engine do
       "version" => journey.version,
       "instance" => instance.id,
       "state" => instance.state,
-      "view" => state.view && Copy.resolve_view(state.view, rt.catalog, rt.schemas, opts),
+      "view" => state.view && draw(state.view, rt, opts, components),
       "context" => instance.context,
       "actions" => actions,
       "links" => %{
@@ -541,7 +547,7 @@ defmodule JourneyAtlas.Engine do
   A state of a journey's current version, drawn on the given context without an instance: nothing
   is saved, and no side effect, provider or timer runs. Guards do run, on that context.
   """
-  def preview(journey_id, state_name, context, locale, channel) do
+  def preview(journey_id, state_name, context, locale, channel, components \\ nil) do
     rt = runtime()
     journey = journey!(journey_id)
 
@@ -567,7 +573,7 @@ defmodule JourneyAtlas.Engine do
       "journey" => journey.id,
       "version" => journey.version,
       "state" => state.name,
-      "view" => state.view && Copy.resolve_view(state.view, rt.catalog, rt.schemas, opts),
+      "view" => state.view && draw(state.view, rt, opts, components),
       "context" => context,
       "actions" => actions,
       "links" => %{"journey" => %{"href" => href}, "definition" => %{"href" => "#{href}/definition"}}

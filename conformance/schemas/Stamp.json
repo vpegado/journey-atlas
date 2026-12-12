@@ -1,10 +1,38 @@
 {
   "component": "Stamp",
   "version": "3.0.0",
-  "description": "A test component for the conformance suite, with three kept major versions. Version 3 renamed label to heading and added the loud tone.",
+  "description": "A test component for the conformance suite, with three kept major versions. Version 3 renamed label to heading, added the loud tone and an optional badge, and steps down to version 2 with its downgrade.",
   "props": {
-    "heading": { "type": "text", "required": true },
-    "tone": { "type": "string", "enum": ["plain", "bold", "loud"], "fallback": "plain" },
-    "action": { "type": "action" }
+    "heading": {
+      "type": "text",
+      "required": true
+    },
+    "tone": {
+      "type": "string",
+      "enum": [
+        "plain",
+        "bold",
+        "loud"
+      ],
+      "fallback": "plain"
+    },
+    "action": {
+      "type": "action"
+    },
+    "badge": {
+      "type": "string",
+      "description": "Version 2 has no badge, and the downgrade does not drop it, so a step with a badge stays at version 3."
+    }
+  },
+  "downgrade": {
+    "to": 2,
+    "rename": {
+      "heading": "label"
+    },
+    "values": {
+      "tone": {
+        "loud": "bold"
+      }
+    }
   }
 }

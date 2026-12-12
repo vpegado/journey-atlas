@@ -1,10 +1,28 @@
 {
   "component": "Stamp",
   "version": "2.1.0",
-  "description": "A test component for the conformance suite: version 2, kept beside version 3. It added tone.",
+  "description": "A test component for the conformance suite: version 2, kept beside version 3. It added tone, which its downgrade drops to step down to version 1.",
   "props": {
-    "label": { "type": "text", "required": true },
-    "tone": { "type": "string", "enum": ["plain", "bold"], "fallback": "plain" },
-    "action": { "type": "action" }
+    "label": {
+      "type": "text",
+      "required": true
+    },
+    "tone": {
+      "type": "string",
+      "enum": [
+        "plain",
+        "bold"
+      ],
+      "fallback": "plain"
+    },
+    "action": {
+      "type": "action"
+    }
+  },
+  "downgrade": {
+    "to": 1,
+    "drop": [
+      "tone"
+    ]
   }
 }

@@ -23,6 +23,9 @@ defmodule JourneyAtlas.Schemas do
         Map.has_key?(Map.get(schemas, name, %{}), major(raw["version"])) ->
           {schemas, ["#{at}: version #{major(raw["version"])} is defined twice" | errors]}
 
+        downgrade_problems(raw) != [] ->
+          {schemas, Enum.reverse(Enum.map(downgrade_problems(raw), &"#{at}: #{&1}")) ++ errors}
+
         true ->
           m = major(raw["version"])
           {Map.update(schemas, name, %{m => Map.put(raw, "major", m)}, &Map.put(&1, m, Map.put(raw, "major", m))), errors}
@@ -58,6 +61,168 @@ defmodule JourneyAtlas.Schemas do
   end
 
   def empty_found, do: %{errors: [], copy_keys: [], actions: [], inputs: []}
+
+  @doc """
+  Reads `Journey-Components`, such as "Button@1, Form@3", into each name's set of majors. Entries
+  without a major are left out; no header is nil.
+  """
+  def parse_app_components(nil), do: nil
+
+  def parse_app_components(header) do
+    if String.trim(header) == "" do
+      nil
+    else
+      header
+      |> String.split(",")
+      |> Enum.reduce(%{}, fn entry, app ->
+        case String.split(String.trim(entry), "@", parts: 2) do
+          [name, major] when name != "" ->
+            case Integer.parse(major) do
+              {m, ""} -> Map.update(app, name, MapSet.new([m]), &MapSet.put(&1, m))
+              _ -> app
+            end
+
+          _ ->
+            app
+        end
+      end)
+    end
+  end
+
+  @doc """
+  The view as an app with only `app`'s versions can draw it. Nested components and children come
+  first; then each node at a major the app lacks steps down one major at a time with its schema's
+  downgrade, until it reaches one the app has, and the result is checked against that version's
+  schema. A node that cannot get there, or a component the app does not have at all, stays as it
+  is. Copy is resolved afterwards, by the version each node ends up in.
+  """
+  def fit(node, schemas, app) do
+    case get(schemas, node["component"]) do
+      nil -> node
+      schema -> fit_known(node, schema, schemas, app)
+    end
+  end
+
+  defp fit_known(node, schema, schemas, app) do
+    specs = Map.get(schema, "props") || %{}
+
+    out =
+      node
+      |> maybe_update("props", fn props ->
+        Map.new(props, fn {name, value} ->
+          nested = specs[name]["component"] && is_map(value) && is_binary(value["component"])
+          {name, if(nested, do: fit(value, schemas, app), else: value)}
+        end)
+      end)
+      |> maybe_update("children", fn children -> Enum.map(children, &fit(&1, schemas, app)) end)
+
+    {name, _} = parse_ref(node["component"])
+    has = Map.get(app, name)
+
+    if has == nil or MapSet.member?(has, schema["major"]) do
+      out
+    else
+      case step_down(out, schema, name, has, schemas) do
+        nil ->
+          out
+
+        down ->
+          if validate(down, "view", schemas, empty_found()).errors == [], do: down, else: out
+      end
+    end
+  end
+
+  defp step_down(node, version, name, has, schemas) do
+    if MapSet.member?(has, version["major"]) do
+      node
+    else
+      with %{"to" => to} = step <- version["downgrade"],
+           older when older != nil <- schemas |> Map.get(name, %{}) |> Map.get(to) do
+        step_down(apply_downgrade(node, step, "#{name}@#{to}"), older, name, has, schemas)
+      else
+        _ -> nil
+      end
+    end
+  end
+
+  defp apply_downgrade(node, step, component) do
+    drop = step["drop"] || []
+    rename = step["rename"] || %{}
+    values = step["values"] || %{}
+
+    %{node | "component" => component}
+    |> maybe_update("props", fn props ->
+      for {name, value} <- props, name not in drop, into: %{} do
+        mapped = if is_binary(value), do: get_in(values, [name, value])
+        {Map.get(rename, name, name), mapped || value}
+      end
+    end)
+  end
+
+  defp maybe_update(node, key, fun) do
+    case node do
+      %{^key => value} when is_map(value) or is_list(value) -> Map.put(node, key, fun.(value))
+      _ -> node
+    end
+  end
+
+  # What is wrong with a schema's downgrade, checked when the schemas load.
+  defp downgrade_problems(%{"downgrade" => step} = schema) do
+    major = major(schema["version"])
+    props = Map.get(schema, "props") || %{}
+
+    cond do
+      not is_map(step) ->
+        [~s("downgrade" must be an object)]
+
+      Map.has_key?(step, "none") ->
+        if is_binary(step["none"]) and step["none"] != "", do: [], else: [~s("downgrade.none" must say why)]
+
+      true ->
+        to =
+          if step["to"] == major - 1,
+            do: [],
+            else: [~s("downgrade.to" must be #{major - 1}, the major version before)]
+
+        renames =
+          Enum.flat_map(step["rename"] || %{}, fn {from, new} ->
+            if(props[from], do: [], else: [~s("downgrade.rename" names "#{from}", which is not a prop)]) ++
+              if(is_binary(new) and new != "", do: [], else: [~s("downgrade.rename.#{from}" must be a prop name)])
+          end)
+
+        drops =
+          Enum.flat_map(step["drop"] || [], fn name ->
+            spec = props[name]
+
+            cond do
+              spec == nil ->
+                [~s("downgrade.drop" names "#{name}", which is not a prop)]
+
+              spec["type"] == "action" or name == "bind" or (spec["type"] == "text" and spec["required"] == true) ->
+                [~s("downgrade.drop" cannot drop "#{name}": an action, a bind or required text changes what the person sees or does)]
+
+              true ->
+                []
+            end
+          end)
+
+        mapped =
+          Enum.flat_map(step["values"] || %{}, fn {name, map} ->
+            case props[name]["enum"] do
+              nil ->
+                [~s("downgrade.values" names "#{name}", which is not an enum prop)]
+
+              allowed ->
+                for value <- Map.keys(map), value not in allowed,
+                    do: ~s("downgrade.values.#{name}" maps "#{value}", which #{name} does not take)
+            end
+          end)
+
+        to ++ renames ++ drops ++ mapped
+    end
+  end
+
+  defp downgrade_problems(_schema), do: []
 
   @doc "Validates a view tree, collecting errors, copy keys, button actions and input fields."
   def validate(node, path, schemas, acc) do

@@ -2,10 +2,18 @@ import { randomBytes } from 'node:crypto';
 import { transition } from 'xstate';
 import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
-import type { Schemas } from './schemas.ts';
+import type { AppComponents, Schemas } from './schemas.ts';
 import type { Save, StoredEntry, Store } from './store.ts';
 import type { AnalyticsEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, Service, Transition, ViewNode } from './types.ts';
 import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
+
+
+/** How to draw a step: copy in this locale and channel, and components fitted to the app's versions when it gave them. */
+export interface DrawOptions {
+  locale: string;
+  channel: string;
+  components?: AppComponents | null;
+}
 
 export class Problem extends Error {
   readonly status: number;
@@ -432,7 +440,7 @@ export class Engine {
     });
   }
 
-  representation(instance: Instance, { locale, channel }: { locale: string; channel: string }): Representation {
+  representation(instance: Instance, { locale, channel, components }: DrawOptions): Representation {
     const journey = this.definitionFor(instance);
     const state = journey.states[instance.state]!;
     const base = `${this.basePath}/journeys/${journey.id}/instances/${instance.id}`;
@@ -453,7 +461,7 @@ export class Engine {
       instance: instance.id,
       state: instance.state,
       ...(state.final ? { outcome: state.outcome } : {}),
-      view: state.view ? this.copy.resolveView(state.view, this.schemas, { locale, channel, context: instance.context }) : null,
+      view: state.view ? this.draw(state.view, { locale, channel, components }, instance.context) : null,
       context: instance.context,
       actions,
       links: {
@@ -468,7 +476,7 @@ export class Engine {
    * A state of a journey's current version, drawn on the given context without an instance:
    * nothing is saved, and no side effect, provider or timer runs. Guards do run, on that context.
    */
-  preview(journeyId: string, stateName: string, context: Json | undefined, { locale, channel }: { locale: string; channel: string }): Preview {
+  preview(journeyId: string, stateName: string, context: Json | undefined, { locale, channel, components }: DrawOptions): Preview {
     const journey = this.journey(journeyId);
     const state = journey.states[stateName];
     if (!state) throw new Problem(404, 'not-found', 'State not found', `No state "${stateName}" in ${journey.id}`);
@@ -485,12 +493,18 @@ export class Engine {
       version: journey.version,
       state: state.name,
       ...(state.final ? { outcome: state.outcome } : {}),
-      view: state.view ? this.copy.resolveView(state.view, this.schemas, { locale, channel, context: ctx }) : null,
+      view: state.view ? this.draw(state.view, { locale, channel, components }, ctx) : null,
       context: ctx,
       actions,
       ...(state.always ? { always: state.always.map(passes), next: this.decide(journey, state.name, ctx, true) } : {}),
       links: { journey: { href: journeyHref }, definition: { href: `${journeyHref}/definition` } },
     };
+  }
+
+  // A view fitted to the app's component versions, when it said which it has, with its copy resolved.
+  private draw(view: ViewNode, { locale, channel, components }: DrawOptions, context: JsonObject): ViewNode {
+    const fitted = components ? this.schemas.fit(view, components) : view;
+    return this.copy.resolveView(fitted, this.schemas, { locale, channel, context });
   }
 
   // A guard that fails with an error does not hold. Only previews ask, on a context someone wrote.

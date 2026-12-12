@@ -136,6 +136,7 @@ test('the schema change check refuses what installed apps cannot follow without 
   const minor = (change: (s: ComponentSchemaForCheck) => void, version = '1.5.0') => {
     const s = structuredClone(button);
     s.version = version;
+    if (!version.startsWith('1.')) s.downgrade = { none: 'a test' };
     change(s);
     return versionProblems([button], [s]);
   };
@@ -165,7 +166,8 @@ test('the schema change check refuses what installed apps cannot follow without 
   assert.match(minor(() => {}, '1.3.9')[0]!, /version went down/);
   // A new major version keeps the previous one beside it, which may later be retired, but not changed
   // in a way its apps cannot follow.
-  const button2 = { ...structuredClone(button), version: '2.0.0', props: { text: { type: 'text', required: true } } };
+  const button2 = { ...structuredClone(button), version: '2.0.0', props: { text: { type: 'text', required: true } }, downgrade: { to: 1, rename: { text: 'label' } } };
+  assert.match(versionProblems([button], [{ ...button2, downgrade: undefined }, button]).join(), /Button 2\.0\.0: a new major version needs a "downgrade" to 1/);
   assert.deepEqual(versionProblems([button], [button2, button]), []);
   assert.deepEqual(versionProblems([button2, button], [button2]), []);
   const changedKept = { ...structuredClone(button), version: '1.4.1', props: { label: { type: 'text', required: true } } };

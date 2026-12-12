@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -123,8 +124,8 @@ class JourneyController {
         Object body = readJson(req);
         String locale = Copy.negotiate(req.getHeader("Accept-Language"), journey.locales(), engine.options.defaultLocale());
         res.setHeader("Content-Language", locale);
-        res.setHeader("Vary", "Accept-Language");
-        sendJson(res, 200, engine.preview(id, state, body, locale, channel(req)));
+        res.setHeader("Vary", VARY);
+        sendJson(res, 200, engine.preview(id, state, body, locale, channel(req), components(req)));
     }
 
     @PostMapping("/journeys/{id}/instances")
@@ -257,6 +258,15 @@ class JourneyController {
         }
     }
 
+    /** A step's body differs by language, and by the component versions the app said it has. */
+    private static final String VARY = "Accept-Language, Journey-Components";
+
+    /** The component versions the app says it has, from Journey-Components, or null. */
+    private static Map<String, Set<Integer>> components(HttpServletRequest req) {
+        var headers = req.getHeaders("Journey-Components");
+        return Schemas.parseAppComponents(headers == null ? null : String.join(",", java.util.Collections.list(headers)));
+    }
+
     private static String channel(HttpServletRequest req) {
         String c = req.getHeader("Journey-Channel");
         return c == null || c.isEmpty() ? "unknown" : c;
@@ -267,8 +277,8 @@ class JourneyController {
         String locale = Copy.negotiate(req.getHeader("Accept-Language"), journey.locales(), engine.options.defaultLocale());
         res.setHeader("ETag", Engine.etag(instance));
         res.setHeader("Content-Language", locale);
-        res.setHeader("Vary", "Accept-Language");
-        sendJson(res, status, engine.representation(instance, locale, channel(req)));
+        res.setHeader("Vary", VARY);
+        sendJson(res, status, engine.representation(instance, locale, channel(req), components(req)));
     }
 
     private static void sendJson(HttpServletResponse res, int status, Object body) throws IOException {

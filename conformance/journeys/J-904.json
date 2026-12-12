@@ -4,33 +4,102 @@
   "version": 1,
   "tier": "supporting",
   "lifecycle": "operate",
-  "channels": ["web"],
-  "locales": ["en", "sv"],
+  "channels": [
+    "web"
+  ],
+  "locales": [
+    "en",
+    "sv"
+  ],
   "context": {},
   "machine": {
     "initial": "first",
     "guards": {},
     "states": {
       "first": {
-        "view": { "component": "Stamp@1", "props": { "label": { "key": "j904.label" }, "action": "next" } },
-        "on": { "next": "second" }
+        "view": {
+          "component": "Stamp@1",
+          "props": {
+            "label": {
+              "key": "j904.label"
+            },
+            "action": "next"
+          }
+        },
+        "on": {
+          "next": "second"
+        }
       },
       "second": {
-        "view": { "component": "Stamp@2", "props": { "label": { "key": "j904.label" }, "tone": "bold", "action": "next" } },
-        "on": { "next": "third" }
+        "view": {
+          "component": "Stamp@2",
+          "props": {
+            "label": {
+              "key": "j904.label"
+            },
+            "tone": "bold",
+            "action": "next"
+          }
+        },
+        "on": {
+          "next": "third"
+        }
       },
       "third": {
-        "view": { "component": "Stamp@3", "props": { "heading": { "key": "j904.heading" }, "tone": "loud", "action": "next" } },
-        "on": { "next": "latest" }
+        "view": {
+          "component": "Stamp@3",
+          "props": {
+            "heading": {
+              "key": "j904.heading"
+            },
+            "tone": "loud",
+            "action": "next"
+          }
+        },
+        "on": {
+          "next": "latest"
+        }
       },
       "latest": {
-        "view": { "component": "Stamp", "props": { "heading": { "key": "j904.heading" }, "action": "next" } },
-        "on": { "next": "done" }
+        "view": {
+          "component": "Stamp",
+          "props": {
+            "heading": {
+              "key": "j904.heading"
+            },
+            "action": "next"
+          }
+        },
+        "on": {
+          "next": "badged"
+        }
+      },
+      "badged": {
+        "view": {
+          "component": "Stamp@3",
+          "props": {
+            "heading": {
+              "key": "j904.heading"
+            },
+            "badge": "new",
+            "action": "next"
+          }
+        },
+        "on": {
+          "next": "done"
+        }
       },
       "done": {
         "type": "final",
         "outcome": "success",
-        "view": { "component": "Confirmation@1", "props": { "message": { "key": "j900.done" } } }
+        "view": {
+          "component": "Confirmation@1",
+          "props": {
+            "message": {
+              "key": "j900.done"
+            }
+          }
+        }
       }
     }
   }

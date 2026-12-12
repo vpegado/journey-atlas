@@ -98,6 +98,25 @@ class LibraryTest {
         List<Object> kept = new ArrayList<>(Fixture.components());
         kept.add(Map.of("component", "Page", "version", "2.0.0"));
         assertEquals(List.of(), JourneyAtlas.builder().components(kept).validate());
+
+        // A downgrade is checked when the schemas load: one major down, real props, and nothing the
+        // person needs dropped.
+        java.util.function.Function<Map<String, Object>, String> errors = downgrade -> {
+            List<Object> withPage2 = new ArrayList<>(Fixture.components());
+            withPage2.add(Map.of("component", "Page", "version", "2.0.0", "downgrade", downgrade, "props", Map.of(
+                    "heading", Map.of("type", "text", "required", true),
+                    "size", Map.of("type", "string", "enum", List.of("s", "l")),
+                    "go", Map.of("type", "action"))));
+            return String.join("\n", JourneyAtlas.builder().components(withPage2).validate());
+        };
+        assertEquals("", errors.apply(Map.of("to", 1, "rename", Map.of("heading", "title"), "drop", List.of("size"), "values", Map.of("size", Map.of("l", "s")))));
+        assertEquals("", errors.apply(Map.of("none", "the layout cannot be shown in version 1")));
+        assertEquals("component schema \"Page\": \"downgrade.to\" must be 1, the major version before", errors.apply(Map.of("to", 0)));
+        assertTrue(errors.apply(Map.of("to", 1, "drop", List.of("go"))).contains("cannot drop \"go\": an action, a bind or required text"));
+        assertTrue(errors.apply(Map.of("to", 1, "drop", List.of("heading"))).contains("cannot drop \"heading\""));
+        assertTrue(errors.apply(Map.of("to", 1, "rename", Map.of("title", "heading"))).contains("\"downgrade.rename\" names \"title\", which is not a prop"));
+        assertTrue(errors.apply(Map.of("to", 1, "values", Map.of("size", Map.of("m", "s")))).contains("\"downgrade.values.size\" maps \"m\", which size does not take"));
+        assertTrue(errors.apply(Map.of("none", "")).contains("\"downgrade.none\" must say why"));
     }
 
     @Test

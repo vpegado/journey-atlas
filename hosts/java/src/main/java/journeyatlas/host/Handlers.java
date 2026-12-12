@@ -2,6 +2,7 @@ package journeyatlas.host;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,22 +18,37 @@ import journeyatlas.engine.Service;
 import journeyatlas.engine.ServiceException;
 
 /**
- * This repository's guards and side effects, for J-014 and J-015. Journey files refer to them by
+ * This repository's guards and side effects, for J-014 to J-017. Journey files refer to them by
  * name, and validation fails on a name that is missing here. Guards are pure functions of the
  * context.
  */
 final class Handlers {
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    // Above this many kronor a month, the simulated screening asks for a person to look.
+    private static final double KYC_REVIEW_MONTHLY = 250_000;
+    private static final SecureRandom RANDOM = new SecureRandom();
 
-    static final Map<String, Guard> GUARDS = Map.of(
-            "clientIsValid", ctx -> Json.getPath(ctx, "client.name") instanceof String name && !name.isBlank()
-                    && Json.getPath(ctx, "client.email") instanceof String email && EMAIL.matcher(email).matches(),
-            "invoiceHasLines", ctx -> Json.getPath(ctx, "invoice.lines") instanceof List<?> lines && !lines.isEmpty(),
-            "invoiceIsComplete", ctx -> Json.getPath(ctx, "invoice.amount") instanceof Number amount
+    private static boolean filled(Map<String, Object> ctx, String path) {
+        return Json.getPath(ctx, path) instanceof String s && !s.isBlank();
+    }
+
+    static final Map<String, Guard> GUARDS = Map.ofEntries(
+            Map.entry("clientIsValid", ctx -> Json.getPath(ctx, "client.name") instanceof String name && !name.isBlank()
+                    && Json.getPath(ctx, "client.email") instanceof String email && EMAIL.matcher(email).matches()),
+            Map.entry("invoiceHasLines", ctx -> Json.getPath(ctx, "invoice.lines") instanceof List<?> lines && !lines.isEmpty()),
+            Map.entry("invoiceIsComplete", ctx -> Json.getPath(ctx, "invoice.amount") instanceof Number amount
                     && amount.doubleValue() > 0
-                    && Json.getPath(ctx, "invoice.dueDate") instanceof String due && !due.isEmpty(),
-            "bankidComplete", ctx -> "complete".equals(Json.getPath(ctx, "bankid.status")),
-            "bankidFailed", ctx -> "failed".equals(Json.getPath(ctx, "bankid.status")));
+                    && Json.getPath(ctx, "invoice.dueDate") instanceof String due && !due.isEmpty()),
+            Map.entry("bankidComplete", ctx -> "complete".equals(Json.getPath(ctx, "bankid.status"))),
+            Map.entry("bankidFailed", ctx -> "failed".equals(Json.getPath(ctx, "bankid.status"))),
+            Map.entry("customerIsComplete", ctx -> List.of("occupation", "address", "postalCode", "city", "taxCountry").stream()
+                    .allMatch(k -> filled(ctx, "customer." + k))),
+            Map.entry("usageIsComplete", ctx -> filled(ctx, "customer.purpose") && filled(ctx, "customer.sourceOfFunds")
+                    && Json.getPath(ctx, "customer.monthlyIncoming") instanceof Number n && n.doubleValue() >= 0),
+            Map.entry("pepRoleGiven", ctx -> filled(ctx, "customer.pepRole")),
+            Map.entry("screeningCleared", ctx -> "cleared".equals(Json.getPath(ctx, "screening.status"))),
+            Map.entry("screeningNeedsReview", ctx -> "review".equals(Json.getPath(ctx, "screening.status"))),
+            Map.entry("explanationIsComplete", ctx -> filled(ctx, "explanation.origin") && filled(ctx, "explanation.details")));
 
     /** Side effects return a result to merge into the context, or throw ServiceException. */
     static final Map<String, Service> SERVICES = Map.of(
@@ -53,7 +69,24 @@ final class Handlers {
                 return map("bankid", bankid, "identity", null);
             },
             "bankid.collect", Handlers::bankidCollect,
-            "bankid.cancel", ctx -> map("bankid", map("status", "cancelled", "hintCode", null, "qr", null)));
+            "bankid.cancel", ctx -> map("bankid", map("status", "cancelled", "hintCode", null, "qr", null)),
+            // The simulated screening and case services, for J-016 and J-017. See "Guards and side
+            // effects for J-016 and J-017" in engines/README.md.
+            "kyc.screen", ctx -> {
+                Object scenario = Json.getPath(ctx, "screening.scenario");
+                if ("error".equals(scenario)) throw new ServiceException("the screening service did not answer");
+                if ("match".equals(scenario)) return map("screening", map("status", "match"));
+                double monthly = Json.getPath(ctx, "customer.monthlyIncoming") instanceof Number n ? n.doubleValue() : 0;
+                boolean review = filled(ctx, "customer.pepRole") || monthly > KYC_REVIEW_MONTHLY;
+                return map("screening", map("status", review ? "review" : "cleared"));
+            },
+            "aml.submit", ctx -> {
+                if ("error".equals(Json.getPath(ctx, "amlCase.scenario"))) throw new ServiceException("the case service did not answer");
+                byte[] bytes = new byte[4];
+                RANDOM.nextBytes(bytes);
+                return map("amlCase", map("status", "submitted", "caseId", "AML-" + HexFormat.of().withUpperCase().formatHex(bytes)));
+            },
+            "aml.report", ctx -> map("amlCase", map("status", "reported")));
 
     // The simulated BankID service. See "Guards and side effects for J-015" in engines/README.md.
     /** Context data providers for the conformance suite's J-902. See "Providers for J-902" in engines/README.md. */

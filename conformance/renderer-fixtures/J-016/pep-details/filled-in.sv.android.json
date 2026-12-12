@@ -1,0 +1,89 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "back": {
+        "href": "/journeys/J-016/instances/fixture/events/back",
+        "method": "POST"
+      },
+      "next": {
+        "href": "/journeys/J-016/instances/fixture/events/next",
+        "method": "POST"
+      }
+    },
+    "context": {
+      "customer": {
+        "address": "Storgatan 1",
+        "city": "Stockholm",
+        "monthlyIncoming": 45000,
+        "occupation": "Graphic designer",
+        "postalCode": "111 22",
+        "purpose": "Receive payments from clients",
+        "sourceOfFunds": "Income from my design business",
+        "taxCountry": "Sweden"
+      },
+      "identity": {
+        "givenName": "Test",
+        "name": "Test Testsson",
+        "personalNumber": "190001010000",
+        "surname": "Testsson"
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "state": "pep-details",
+    "version": 1,
+    "view": {
+      "children": [
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.pepRole",
+            "hint": "Din funktion, eller din familjemedlems eller medarbetares",
+            "label": "Funktion",
+            "required": true
+          }
+        }
+      ],
+      "component": "Form@3",
+      "props": {
+        "secondaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "back",
+            "label": "Tillbaka"
+          }
+        },
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "next",
+            "label": "Nästa"
+          }
+        },
+        "title": "Vilken funktion gäller det?"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "filled-in",
+    "journey": "J-016",
+    "locale": "sv",
+    "state": "pep-details"
+  }
+}

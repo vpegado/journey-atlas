@@ -1,0 +1,109 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "edit": {
+        "href": "/journeys/J-017/instances/fixture/events/edit",
+        "method": "POST"
+      },
+      "send": {
+        "href": "/journeys/J-017/instances/fixture/events/send",
+        "method": "POST"
+      }
+    },
+    "context": {
+      "explanation": {
+        "details": "I sold my Volvo V60 to a car dealer. I have the bill of sale.",
+        "origin": "Sale of my car"
+      },
+      "transfer": {
+        "amount": 180000,
+        "date": "2026-12-02",
+        "reference": "Volvo V60, reg ABC123",
+        "sender": "Bilhandeln i Norr AB"
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-017",
+    "links": {
+      "history": {
+        "href": "/journeys/J-017/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-017"
+      },
+      "self": {
+        "href": "/journeys/J-017/instances/fixture"
+      }
+    },
+    "state": "review",
+    "version": 1,
+    "view": {
+      "children": [
+        {
+          "children": [
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "currency": "SEK",
+                "format": "currency",
+                "label": "Belopp",
+                "value": "transfer.amount"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "label": "Från",
+                "value": "transfer.sender"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "label": "Ursprung",
+                "value": "explanation.origin"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "label": "Berätta mer",
+                "value": "explanation.details"
+              }
+            }
+          ],
+          "component": "SummaryList@2"
+        }
+      ],
+      "component": "ReviewAndConfirm@2",
+      "props": {
+        "primaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "send",
+            "label": "Skicka"
+          }
+        },
+        "secondaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "edit",
+            "label": "Redigera"
+          }
+        },
+        "title": "Kontrollera ditt svar"
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "filled-in",
+    "journey": "J-017",
+    "locale": "sv",
+    "state": "review"
+  }
+}

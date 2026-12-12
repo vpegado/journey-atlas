@@ -5,7 +5,7 @@ import Testing
 @Suite struct Representations {
   @Test func everyFixtureDecodes() throws {
     let names = Fixtures.all
-    #expect(names.count == 78)
+    #expect(names.count == 152)
     for name in names {
       let step = try Fixtures.step(name)
       #expect(step.instance == "fixture")

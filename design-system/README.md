@@ -118,7 +118,7 @@ They keep each schema's content and behaviour in the platform's own form: the sy
 - **A waiting step** fires its action on its own at its interval while the app is in the foreground, and its new message is announced when the step is updated in place.
 - **Their own words**, for controls a journey's copy does not name, such as Choose a date or a field's "Fill in this field.", are in English and Swedish in `AtlasWords`, as the browser gives the web's.
 
-The gallery takes the steps it shows from the host: the [sample apps](../docs/design/Native%20renderers.md#delivery) give it the renderer fixtures, every state of J-014 and J-015.
+The gallery takes the steps it shows from the host: the [sample apps](../docs/design/Native%20renderers.md#delivery) give it the renderer fixtures, every state of J-014 to J-017.
 
 ### Tests
 

@@ -1,12 +1,14 @@
 defmodule JourneyAtlasHost.Handlers do
   @moduledoc """
-  This repository's guards and side effects, for J-014 and J-015. Journey files refer to them by
+  This repository's guards and side effects, for J-014 to J-017. Journey files refer to them by
   name, and validation fails on a name that is missing here. Guards are pure functions of the
   context.
   """
   alias JourneyAtlas.Util
 
   @email ~r/^[^@\s]+@[^@\s]+\.[^@\s]+$/
+  # Above this many kronor a month, the simulated screening asks for a person to look.
+  @kyc_review_monthly 250_000
 
   def guards do
     %{
@@ -25,7 +27,18 @@ defmodule JourneyAtlasHost.Handlers do
         is_number(amount) and amount > 0 and is_binary(due) and due != ""
       end,
       "bankidComplete" => fn ctx -> Util.get_path(ctx, "bankid.status") == "complete" end,
-      "bankidFailed" => fn ctx -> Util.get_path(ctx, "bankid.status") == "failed" end
+      "bankidFailed" => fn ctx -> Util.get_path(ctx, "bankid.status") == "failed" end,
+      "customerIsComplete" => fn ctx ->
+        Enum.all?(~w(occupation address postalCode city taxCountry), &filled?(ctx, "customer." <> &1))
+      end,
+      "usageIsComplete" => fn ctx ->
+        monthly = Util.get_path(ctx, "customer.monthlyIncoming")
+        filled?(ctx, "customer.purpose") and filled?(ctx, "customer.sourceOfFunds") and is_number(monthly) and monthly >= 0
+      end,
+      "pepRoleGiven" => fn ctx -> filled?(ctx, "customer.pepRole") end,
+      "screeningCleared" => fn ctx -> Util.get_path(ctx, "screening.status") == "cleared" end,
+      "screeningNeedsReview" => fn ctx -> Util.get_path(ctx, "screening.status") == "review" end,
+      "explanationIsComplete" => fn ctx -> filled?(ctx, "explanation.origin") and filled?(ctx, "explanation.details") end
     }
   end
 
@@ -60,7 +73,31 @@ defmodule JourneyAtlasHost.Handlers do
       "bankid.collect" => &bankid_collect/1,
       "bankid.cancel" => fn _ctx ->
         {:ok, %{"bankid" => %{"status" => "cancelled", "hintCode" => nil, "qr" => nil}}}
-      end
+      end,
+      # The simulated screening and case services, for J-016 and J-017. See "Guards and side
+      # effects for J-016 and J-017" in engines/README.md.
+      "kyc.screen" => fn ctx ->
+        monthly = Util.get_path(ctx, "customer.monthlyIncoming")
+        monthly = if is_number(monthly), do: monthly, else: 0
+
+        case Util.get_path(ctx, "screening.scenario") || "auto" do
+          "error" ->
+            {:error, "the screening service did not answer"}
+
+          "match" ->
+            {:ok, %{"screening" => %{"status" => "match"}}}
+
+          _ ->
+            review = filled?(ctx, "customer.pepRole") or monthly > @kyc_review_monthly
+            {:ok, %{"screening" => %{"status" => if(review, do: "review", else: "cleared")}}}
+        end
+      end,
+      "aml.submit" => fn ctx ->
+        if Util.get_path(ctx, "amlCase.scenario") == "error",
+          do: {:error, "the case service did not answer"},
+          else: {:ok, %{"amlCase" => %{"status" => "submitted", "caseId" => "AML-" <> Base.encode16(:crypto.strong_rand_bytes(4))}}}
+      end,
+      "aml.report" => fn _ctx -> {:ok, %{"amlCase" => %{"status" => "reported"}}} end
     }
   end
 
@@ -129,6 +166,11 @@ defmodule JourneyAtlasHost.Handlers do
            }
          }}
     end
+  end
+
+  defp filled?(ctx, path) do
+    value = Util.get_path(ctx, path)
+    is_binary(value) and String.trim(value) != ""
   end
 
   # A random version 4 UUID.

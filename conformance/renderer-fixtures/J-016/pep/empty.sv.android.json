@@ -1,0 +1,63 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "no": {
+        "href": "/journeys/J-016/instances/fixture/events/no",
+        "method": "POST"
+      },
+      "yes": {
+        "href": "/journeys/J-016/instances/fixture/events/yes",
+        "method": "POST"
+      }
+    },
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "state": "pep",
+    "version": 1,
+    "view": {
+      "component": "Form@3",
+      "props": {
+        "description": "Det är någon som har, eller under de senaste 18 månaderna har haft, en hög offentlig funktion, till exempel riksdagsledamot, domare eller ambassadör, eller en nära familjemedlem eller medarbetare till en sådan person.",
+        "secondaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "yes",
+            "label": "Ja, det är jag"
+          }
+        },
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "no",
+            "label": "Nej, det är jag inte",
+            "variant": "primary"
+          }
+        },
+        "title": "Är du en person i politiskt utsatt ställning?"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "empty",
+    "journey": "J-016",
+    "locale": "sv",
+    "state": "pep"
+  }
+}

@@ -112,4 +112,4 @@ cd renderers/kotlin
 ./gradlew build     # the core's and the views' tests, lint, and the library's jar and AAR
 ```
 
-It needs a JDK and the Android SDK, with `ANDROID_HOME` set; the wrapper fetches Gradle. The tests run on the JVM, with no emulator: the core's against OkHttp's `MockWebServer` and the [renderer fixtures](../../conformance/README.md#renderer-fixtures), every state of J-014 and J-015 as the engines draw it.
+It needs a JDK and the Android SDK, with `ANDROID_HOME` set; the wrapper fetches Gradle. The tests run on the JVM, with no emulator: the core's against OkHttp's `MockWebServer` and the [renderer fixtures](../../conformance/README.md#renderer-fixtures), every state of J-014 to J-017 as the engines draw it.

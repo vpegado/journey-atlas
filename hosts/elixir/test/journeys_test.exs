@@ -28,7 +28,7 @@ defmodule JourneyAtlasHost.JourneysTest do
     supported = JourneyAtlasHost.ReleaseOrder.read_supported(config.supported_apps)
     assert JourneyAtlasHost.ReleaseOrder.check(options, supported) == []
 
-    # An app with no Form: every J-014 step with a form is held back on that platform, J-015 is web only.
+    # An app with no Form: every step with a form in a journey for that platform is held back; J-015 is web only.
     components =
       Enum.reject(supported["platforms"]["ios"]["components"], &String.starts_with?(&1, "Form@"))
 
@@ -38,7 +38,7 @@ defmodule JourneyAtlasHost.JourneysTest do
 
     assert Enum.all?(
              errors,
-             &(String.starts_with?(&1, "J-014 ") and
+             &(Regex.match?(~r/^J-01[467] /, &1) and
                  &1 =~ " on ios: the oldest supported app (0.9.0) cannot draw Form@3")
            )
 

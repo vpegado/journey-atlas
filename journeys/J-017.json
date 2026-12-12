@@ -1,0 +1,434 @@
+{
+  "$schema": "https://atlas.example.com/schemas/journey/1.json",
+  "id": "J-017",
+  "name": "Source of funds explained",
+  "version": 1,
+  "tier": "core",
+  "lifecycle": "build",
+  "persona": "freelancer",
+  "goal": "Keep the account open after a large payment",
+  "trio": {
+    "owner": "pm-financial-crime",
+    "ux": "designer-financial-crime",
+    "engineering": "tl-financial-crime"
+  },
+  "channels": [
+    "web",
+    "ios",
+    "android"
+  ],
+  "locales": [
+    "en",
+    "sv"
+  ],
+  "health": {
+    "effectiveness": {
+      "metric": "success_rate",
+      "green": 0.85,
+      "amber": 0.7
+    },
+    "efficiency": {
+      "metric": "median_minutes_to_final",
+      "green": 5,
+      "amber": 10
+    },
+    "satisfaction": {
+      "metric": "task_csat",
+      "green": 4.2,
+      "amber": 3.8
+    },
+    "coverage": {
+      "metric": "transitions_tested",
+      "green": 1.0,
+      "amber": 0.8
+    },
+    "inclusion": {
+      "metric": "max_completion_gap_between_groups",
+      "green": 0.05,
+      "amber": 0.1
+    }
+  },
+  "context": {
+    "transfer": {
+      "$ref": "schemas/context/transfer.json"
+    },
+    "explanation": {
+      "$ref": "schemas/context/explanation.json"
+    },
+    "amlCase": {
+      "$ref": "schemas/context/aml-case.json"
+    }
+  },
+  "examples": {
+    "filled-in": {
+      "transfer": {
+        "amount": 180000,
+        "date": "2026-12-02",
+        "sender": "Bilhandeln i Norr AB",
+        "reference": "Volvo V60, reg ABC123"
+      },
+      "explanation": {
+        "origin": "Sale of my car",
+        "details": "I sold my Volvo V60 to a car dealer. I have the bill of sale."
+      }
+    },
+    "empty": {}
+  },
+  "stages": [
+    {
+      "id": "request",
+      "states": [
+        "payment"
+      ]
+    },
+    {
+      "id": "explain",
+      "states": [
+        "origin",
+        "review",
+        "send-failed"
+      ]
+    },
+    {
+      "id": "done",
+      "states": [
+        "submitted",
+        "reported",
+        "expired"
+      ]
+    }
+  ],
+  "machine": {
+    "initial": "payment",
+    "anyState": {
+      "timeout": {
+        "after": "P14D",
+        "target": "expired"
+      }
+    },
+    "guards": {
+      "explanationIsComplete": "The customer said where the money came from and gave details"
+    },
+    "states": {
+      "payment": {
+        "view": {
+          "component": "ReviewAndConfirm@2",
+          "props": {
+            "title": {
+              "key": "j017.payment.title"
+            },
+            "description": {
+              "key": "j017.payment.description"
+            },
+            "primaryAction": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j017.payment.explain"
+                },
+                "action": "explain"
+              }
+            },
+            "secondaryAction": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j017.payment.not-mine"
+                },
+                "action": "not-mine"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "SummaryList@2",
+              "children": [
+                {
+                  "component": "SummaryItem@1",
+                  "props": {
+                    "label": {
+                      "key": "j017.summary.amount"
+                    },
+                    "value": "transfer.amount",
+                    "format": "currency",
+                    "currency": "SEK"
+                  }
+                },
+                {
+                  "component": "SummaryItem@1",
+                  "props": {
+                    "label": {
+                      "key": "j017.summary.date"
+                    },
+                    "value": "transfer.date",
+                    "format": "date"
+                  }
+                },
+                {
+                  "component": "SummaryItem@1",
+                  "props": {
+                    "label": {
+                      "key": "j017.summary.sender"
+                    },
+                    "value": "transfer.sender"
+                  }
+                },
+                {
+                  "component": "SummaryItem@1",
+                  "props": {
+                    "label": {
+                      "key": "j017.summary.reference"
+                    },
+                    "value": "transfer.reference"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "on": {
+          "explain": {
+            "target": "origin"
+          },
+          "not-mine": {
+            "target": "reported",
+            "invoke": "aml.report"
+          }
+        }
+      },
+      "origin": {
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": {
+              "key": "j017.origin.title"
+            },
+            "description": {
+              "key": "j017.origin.description"
+            },
+            "submit": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "common.next"
+                },
+                "action": "next"
+              }
+            },
+            "secondaryAction": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "common.back"
+                },
+                "action": "back"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "TextField@2",
+              "props": {
+                "bind": "explanation.origin",
+                "label": {
+                  "key": "j017.origin"
+                },
+                "hint": {
+                  "key": "j017.origin.hint"
+                },
+                "required": true
+              }
+            },
+            {
+              "component": "TextField@2",
+              "props": {
+                "bind": "explanation.details",
+                "label": {
+                  "key": "j017.details"
+                },
+                "hint": {
+                  "key": "j017.details.hint"
+                },
+                "required": true
+              }
+            }
+          ]
+        },
+        "on": {
+          "next": {
+            "target": "review",
+            "guard": "explanationIsComplete"
+          },
+          "back": {
+            "target": "payment",
+            "checkRequired": false
+          }
+        }
+      },
+      "review": {
+        "view": {
+          "component": "ReviewAndConfirm@2",
+          "props": {
+            "title": {
+              "key": "j017.review.title"
+            },
+            "primaryAction": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j017.review.send"
+                },
+                "action": "send"
+              }
+            },
+            "secondaryAction": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "common.edit"
+                },
+                "action": "edit"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "SummaryList@2",
+              "children": [
+                {
+                  "component": "SummaryItem@1",
+                  "props": {
+                    "label": {
+                      "key": "j017.summary.amount"
+                    },
+                    "value": "transfer.amount",
+                    "format": "currency",
+                    "currency": "SEK"
+                  }
+                },
+                {
+                  "component": "SummaryItem@1",
+                  "props": {
+                    "label": {
+                      "key": "j017.summary.sender"
+                    },
+                    "value": "transfer.sender"
+                  }
+                },
+                {
+                  "component": "SummaryItem@1",
+                  "props": {
+                    "label": {
+                      "key": "j017.origin"
+                    },
+                    "value": "explanation.origin"
+                  }
+                },
+                {
+                  "component": "SummaryItem@1",
+                  "props": {
+                    "label": {
+                      "key": "j017.details"
+                    },
+                    "value": "explanation.details"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "on": {
+          "send": {
+            "target": "submitted",
+            "guard": "explanationIsComplete",
+            "invoke": "aml.submit",
+            "onError": "send-failed"
+          },
+          "edit": {
+            "target": "origin"
+          }
+        }
+      },
+      "send-failed": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "critical",
+            "message": {
+              "key": "j017.send-failed"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "common.retry"
+                },
+                "action": "retry"
+              }
+            }
+          }
+        },
+        "on": {
+          "retry": {
+            "target": "review"
+          }
+        }
+      },
+      "submitted": {
+        "type": "final",
+        "outcome": "success",
+        "view": {
+          "component": "Confirmation@1",
+          "props": {
+            "message": {
+              "key": "j017.submitted",
+              "args": {
+                "case": "amlCase.caseId"
+              }
+            }
+          }
+        },
+        "examples": {
+          "submitted": {
+            "amlCase": {
+              "status": "submitted",
+              "caseId": "AML-3F9A2C71"
+            }
+          }
+        }
+      },
+      "reported": {
+        "type": "final",
+        "outcome": "reported",
+        "view": {
+          "component": "Confirmation@1",
+          "props": {
+            "message": {
+              "key": "j017.reported"
+            }
+          }
+        }
+      },
+      "expired": {
+        "type": "final",
+        "outcome": "abandoned"
+      }
+    }
+  },
+  "links": {
+    "research": [],
+    "work": [],
+    "tests": [
+      "conformance/suite.test.mjs"
+    ],
+    "dashboard": "dashboards/J-017"
+  },
+  "history": [
+    {
+      "version": 1,
+      "date": "2026-12-12",
+      "author": "pm-financial-crime",
+      "reason": "First version, against the simulated case service"
+    }
+  ]
+}

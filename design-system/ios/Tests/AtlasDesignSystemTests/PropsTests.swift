@@ -41,7 +41,7 @@ import Testing
     var seen = Set<String>()
     let files = FileManager.default.enumerator(at: Self.fixtures, includingPropertiesForKeys: nil)!
       .compactMap { $0 as? URL }.filter { $0.lastPathComponent.hasSuffix(".ios.json") }
-    #expect(files.filter { !$0.path.contains("/oldest/") }.count == 78)
+    #expect(files.filter { !$0.path.contains("/oldest/") }.count == 152)
     for url in files {
       let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
       let view = (json["representation"] as! [String: Any])["view"] as Any

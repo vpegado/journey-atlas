@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Screening",
+  "description": "The result of screening a customer against sanctions and politically exposed person lists.",
+  "type": "object",
+  "properties": {
+    "status": {
+      "enum": [
+        "cleared",
+        "review",
+        "match"
+      ]
+    },
+    "scenario": {
+      "enum": [
+        "auto",
+        "match",
+        "error"
+      ],
+      "description": "For the simulated screening service only: set in the initial context"
+    }
+  }
+}

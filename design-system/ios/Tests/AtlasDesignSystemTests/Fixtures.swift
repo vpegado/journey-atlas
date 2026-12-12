@@ -1,7 +1,7 @@
 import Foundation
 import JourneyAtlasCore
 
-/// The renderer fixtures: every state of J-014 and J-015 as the engines draw it, for iOS.
+/// The renderer fixtures: every state of J-014 to J-017 as the engines draw it, for iOS.
 enum Fixtures {
   static let root = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

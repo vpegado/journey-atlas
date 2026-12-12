@@ -1,0 +1,68 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "retry": {
+        "href": "/journeys/J-016/instances/fixture/events/retry",
+        "method": "POST"
+      }
+    },
+    "context": {
+      "customer": {
+        "address": "Storgatan 1",
+        "city": "Stockholm",
+        "monthlyIncoming": 45000,
+        "occupation": "Graphic designer",
+        "postalCode": "111 22",
+        "purpose": "Receive payments from clients",
+        "sourceOfFunds": "Income from my design business",
+        "taxCountry": "Sweden"
+      },
+      "identity": {
+        "givenName": "Test",
+        "name": "Test Testsson",
+        "personalNumber": "190001010000",
+        "surname": "Testsson"
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "state": "screening-failed",
+    "version": 1,
+    "view": {
+      "component": "Notice@1",
+      "props": {
+        "action": {
+          "component": "Button",
+          "props": {
+            "action": "retry",
+            "label": "Try again"
+          }
+        },
+        "message": "We could not check your answers right now. They are saved.",
+        "tone": "critical"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "filled-in",
+    "journey": "J-016",
+    "locale": "en",
+    "state": "screening-failed"
+  }
+}

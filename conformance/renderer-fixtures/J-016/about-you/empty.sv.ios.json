@@ -1,0 +1,94 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "next": {
+        "href": "/journeys/J-016/instances/fixture/events/next",
+        "method": "POST"
+      }
+    },
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "state": "about-you",
+    "version": 1,
+    "view": {
+      "children": [
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.occupation",
+            "label": "Yrke",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.address",
+            "label": "Gatuadress",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.postalCode",
+            "label": "Postnummer",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.city",
+            "label": "Ort",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField@2",
+          "props": {
+            "bind": "customer.taxCountry",
+            "hint": "Landet där du betalar skatt. Ange alla om de är flera.",
+            "label": "Skatterättslig hemvist",
+            "required": true
+          }
+        }
+      ],
+      "component": "Form@3",
+      "props": {
+        "description": "Banker måste känna sina kunder. Vi ställer samma frågor till alla som öppnar ett konto.",
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "next",
+            "label": "Nästa"
+          }
+        },
+        "title": "Berätta om dig själv"
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "empty",
+    "journey": "J-016",
+    "locale": "sv",
+    "state": "about-you"
+  }
+}

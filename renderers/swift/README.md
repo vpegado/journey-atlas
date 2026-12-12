@@ -106,4 +106,4 @@ swift test      # the core's tests, against a fake engine and the renderer fixtu
 xcodebuild build -scheme JourneyAtlas-Package -destination 'generic/platform=iOS Simulator'
 ```
 
-The tests read [`conformance/renderer-fixtures/`](../../conformance/README.md#renderer-fixtures): every state of J-014 and J-015 as the engines draw it. On Linux, the SwiftUI target builds empty and the core is tested alone; CI runs everything on macOS.
+The tests read [`conformance/renderer-fixtures/`](../../conformance/README.md#renderer-fixtures): every state of J-014 to J-017 as the engines draw it. On Linux, the SwiftUI target builds empty and the core is tested alone; CI runs everything on macOS.

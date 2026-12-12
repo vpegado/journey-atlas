@@ -1,0 +1,80 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "no": {
+        "href": "/journeys/J-016/instances/fixture/events/no",
+        "method": "POST"
+      },
+      "yes": {
+        "href": "/journeys/J-016/instances/fixture/events/yes",
+        "method": "POST"
+      }
+    },
+    "context": {
+      "customer": {
+        "address": "Storgatan 1",
+        "city": "Stockholm",
+        "monthlyIncoming": 45000,
+        "occupation": "Graphic designer",
+        "postalCode": "111 22",
+        "purpose": "Receive payments from clients",
+        "sourceOfFunds": "Income from my design business",
+        "taxCountry": "Sweden"
+      },
+      "identity": {
+        "givenName": "Test",
+        "name": "Test Testsson",
+        "personalNumber": "190001010000",
+        "surname": "Testsson"
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "state": "pep",
+    "version": 1,
+    "view": {
+      "component": "Form@3",
+      "props": {
+        "description": "That is someone who has, or has had in the last 18 months, a prominent public role, such as a member of parliament, a judge or an ambassador, or a close family member or associate of such a person.",
+        "secondaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "yes",
+            "label": "Yes, I am"
+          }
+        },
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "no",
+            "label": "No, I am not",
+            "variant": "primary"
+          }
+        },
+        "title": "Are you a politically exposed person?"
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "filled-in",
+    "journey": "J-016",
+    "locale": "en",
+    "state": "pep"
+  }
+}

@@ -1,0 +1,144 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "edit": {
+        "href": "/journeys/J-016/instances/fixture/events/edit",
+        "method": "POST"
+      },
+      "submit": {
+        "href": "/journeys/J-016/instances/fixture/events/submit",
+        "method": "POST"
+      }
+    },
+    "context": {
+      "customer": {
+        "address": "Storgatan 1",
+        "city": "Stockholm",
+        "monthlyIncoming": 45000,
+        "occupation": "Graphic designer",
+        "postalCode": "111 22",
+        "purpose": "Receive payments from clients",
+        "sourceOfFunds": "Income from my design business",
+        "taxCountry": "Sweden"
+      },
+      "identity": {
+        "givenName": "Test",
+        "name": "Test Testsson",
+        "personalNumber": "190001010000",
+        "surname": "Testsson"
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "state": "confirm",
+    "version": 1,
+    "view": {
+      "children": [
+        {
+          "children": [
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "label": "Namn",
+                "value": "identity.name"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "label": "Yrke",
+                "value": "customer.occupation"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "label": "Gatuadress",
+                "value": "customer.address"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "label": "Ort",
+                "value": "customer.city"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "label": "Skatterättslig hemvist",
+                "value": "customer.taxCountry"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "label": "Vad ska kontot användas till?",
+                "value": "customer.purpose"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "currency": "SEK",
+                "format": "currency",
+                "label": "Insättningar per månad, ungefär",
+                "value": "customer.monthlyIncoming"
+              }
+            },
+            {
+              "component": "SummaryItem@1",
+              "props": {
+                "label": "Var kommer pengarna ifrån?",
+                "value": "customer.sourceOfFunds"
+              }
+            }
+          ],
+          "component": "SummaryList@2"
+        }
+      ],
+      "component": "ReviewAndConfirm@2",
+      "props": {
+        "description": "Vi kontrollerar dem mot sanktionslistor innan vi öppnar kontot.",
+        "primaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "submit",
+            "label": "Öppna kontot"
+          }
+        },
+        "secondaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "edit",
+            "label": "Redigera"
+          }
+        },
+        "title": "Kontrollera dina svar"
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "filled-in",
+    "journey": "J-016",
+    "locale": "sv",
+    "state": "confirm"
+  }
+}

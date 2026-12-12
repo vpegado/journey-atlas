@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AML case",
+  "description": "The anti-money-laundering case opened for a flagged payment.",
+  "type": "object",
+  "properties": {
+    "status": {
+      "enum": [
+        "submitted",
+        "reported"
+      ]
+    },
+    "caseId": {
+      "type": "string",
+      "pattern": "^AML-[0-9A-F]{8}$"
+    },
+    "scenario": {
+      "enum": [
+        "auto",
+        "error"
+      ],
+      "description": "For the simulated case service only: set in the initial context"
+    }
+  }
+}

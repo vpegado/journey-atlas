@@ -16,7 +16,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const JOURNEYS = ['J-014', 'J-015'];
+const JOURNEYS = ['J-014', 'J-015', 'J-016', 'J-017'];
 const CHANNELS = ['ios', 'android'];
 const INSTANCE = 'fixture';
 

@@ -1,0 +1,40 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "outcome": "declined",
+    "state": "declined",
+    "version": 1,
+    "view": {
+      "component": "Notice@1",
+      "props": {
+        "message": "We cannot open an account for you. Contact us if you have questions.",
+        "tone": "critical"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "empty",
+    "journey": "J-016",
+    "locale": "en",
+    "state": "declined"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "outcome": "abandoned",
+    "state": "abandoned",
+    "version": 1,
+    "view": null
+  },
+  "request": {
+    "channel": "android",
+    "example": "empty",
+    "journey": "J-016",
+    "locale": "sv",
+    "state": "abandoned"
+  }
+}

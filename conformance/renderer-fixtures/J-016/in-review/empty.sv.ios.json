@@ -1,0 +1,40 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-016",
+    "links": {
+      "history": {
+        "href": "/journeys/J-016/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-016"
+      },
+      "self": {
+        "href": "/journeys/J-016/instances/fixture"
+      }
+    },
+    "outcome": "review",
+    "state": "in-review",
+    "version": 1,
+    "view": {
+      "component": "Notice@1",
+      "props": {
+        "message": "Tack. Vi behöver titta närmare på dina svar och hör av oss inom två arbetsdagar.",
+        "tone": "info"
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "empty",
+    "journey": "J-016",
+    "locale": "sv",
+    "state": "in-review"
+  }
+}

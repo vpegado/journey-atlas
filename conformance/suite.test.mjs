@@ -434,6 +434,102 @@ test('cancelling a BankID order goes back to the device choice', async () => {
   expectProblem(await fire(cancelled.body, 'collect'), 409, 'event-not-allowed');
 });
 
+// J-016: customer due diligence against the simulated screening service.
+const ABOUT = { 'customer.occupation': 'Graphic designer', 'customer.address': 'Storgatan 1', 'customer.postalCode': '111 22', 'customer.city': 'Stockholm', 'customer.taxCountry': 'Sweden' };
+const USAGE = { 'customer.purpose': 'Receive payments from clients', 'customer.monthlyIncoming': 45000, 'customer.sourceOfFunds': 'Income from my business' };
+
+// Starts J-016 and answers every question up to the confirmation.
+async function dueDiligenceToConfirm({ usage = USAGE, pepRole, scenario } = {}) {
+  const s = await start('J-016', scenario ? { screening: { scenario } } : undefined);
+  expectState(s, 201, 'about-you');
+  const usageStep = await fire(s.body, 'next', ABOUT);
+  expectState(usageStep, 200, 'usage');
+  const pep = await fire(usageStep.body, 'next', usage);
+  expectState(pep, 200, 'pep');
+  if (!pepRole) return fire(pep.body, 'no');
+  const details = await fire(pep.body, 'yes');
+  expectState(details, 200, 'pep-details');
+  return fire(details.body, 'next', { 'customer.pepRole': pepRole });
+}
+
+test('customer due diligence: answers that screening clears open the account', async () => {
+  const confirm = await dueDiligenceToConfirm();
+  expectState(confirm, 200, 'confirm');
+  assert.deepEqual(Object.keys(confirm.body.actions).sort(), ['edit', 'submit']);
+  const done = await fire(confirm.body, 'submit');
+  expectState(done, 200, 'approved');
+  assert.equal(done.body.outcome, 'success');
+  assert.equal(done.body.context.screening.status, 'cleared');
+  const history = await call('GET', done.body.links.history.href);
+  assert.deepEqual(history.body.entries.map((e) => e.to), ['about-you', 'usage', 'pep', 'confirm', 'approved']);
+});
+
+test('customer due diligence: a missing answer keeps the step, and Back needs none', async () => {
+  const s = await start('J-016');
+  const { 'customer.city': _, ...noCity } = ABOUT;
+  expectProblem(await fire(s.body, 'next', noCity), 422, 'invalid-input');
+  expectProblem(await fire(s.body, 'next', { ...ABOUT, 'customer.city': ' ' }), 422, 'invalid-input');
+  const usage = await fire(s.body, 'next', ABOUT);
+  expectState(await fire(usage.body, 'back'), 200, 'about-you');
+});
+
+for (const [name, options, state, outcome] of [
+  ['a politically exposed person', { pepRole: 'Member of a municipal council' }, 'in-review', 'review'],
+  ['large monthly payments', { usage: { ...USAGE, 'customer.monthlyIncoming': 300000 } }, 'in-review', 'review'],
+  ['a sanctions list match', { scenario: 'match' }, 'declined', 'declined'],
+]) {
+  test(`customer due diligence: ${name} ends in ${state}`, async () => {
+    const confirm = await dueDiligenceToConfirm(options);
+    expectState(confirm, 200, 'confirm');
+    const done = await fire(confirm.body, 'submit');
+    expectState(done, 200, state);
+    assert.equal(done.body.outcome, outcome);
+  });
+}
+
+test('customer due diligence: a screening service error can be tried again', async () => {
+  const confirm = await dueDiligenceToConfirm({ scenario: 'error' });
+  const failed = await fire(confirm.body, 'submit');
+  expectState(failed, 200, 'screening-failed');
+  expectState(await fire(failed.body, 'retry'), 200, 'confirm');
+});
+
+// J-017: a flagged payment explained, against the simulated case service.
+const TRANSFER = { amount: 180000, date: '2026-12-02', sender: 'Bilhandeln i Norr AB', reference: 'Volvo V60' };
+
+test('source of funds: an explanation is sent and gets a case number', async () => {
+  const s = await start('J-017', { transfer: TRANSFER }, { 'Accept-Language': 'sv' });
+  expectState(s, 201, 'payment');
+  assert.deepEqual(Object.keys(s.body.actions).sort(), ['explain', 'not-mine']);
+  const origin = await fire(s.body, 'explain');
+  expectState(origin, 200, 'origin');
+  expectProblem(await fire(origin.body, 'next', { 'explanation.origin': 'Sale of my car' }), 422, 'invalid-input');
+  const review = await fire(origin.body, 'next', { 'explanation.origin': 'Sale of my car', 'explanation.details': 'Sold to a car dealer' });
+  expectState(review, 200, 'review');
+  const done = await fire(review.body, 'send', {}, { 'Accept-Language': 'sv' });
+  expectState(done, 200, 'submitted');
+  assert.equal(done.body.outcome, 'success');
+  assert.match(done.body.context.amlCase.caseId, /^AML-[0-9A-F]{8}$/);
+  assert.equal(done.body.view.props.message, `Tack. Ditt ärendenummer är ${done.body.context.amlCase.caseId}. Vi hör av oss om vi behöver något mer.`);
+});
+
+test('source of funds: a payment the customer does not recognise is reported', async () => {
+  const s = await start('J-017', { transfer: TRANSFER });
+  const done = await fire(s.body, 'not-mine');
+  expectState(done, 200, 'reported');
+  assert.equal(done.body.outcome, 'reported');
+  assert.equal(done.body.context.amlCase.status, 'reported');
+});
+
+test('source of funds: a case service error can be tried again', async () => {
+  const s = await start('J-017', { transfer: TRANSFER, amlCase: { scenario: 'error' } });
+  const origin = await fire(s.body, 'explain');
+  const review = await fire(origin.body, 'next', { 'explanation.origin': 'An inheritance', 'explanation.details': 'From my aunt' });
+  const failed = await fire(review.body, 'send');
+  expectState(failed, 200, 'send-failed');
+  expectState(await fire(failed.body, 'retry'), 200, 'review');
+});
+
 test('channel variants of copy', async () => {
   const d = await toConfirm(CLIENT, { 'Journey-Channel': 'voice' });
   assert.equal(d.body.view.props.primaryAction.props.label, 'Say send to send the invoice');

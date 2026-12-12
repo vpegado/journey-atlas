@@ -49,7 +49,7 @@ public data class GalleryEntry(val name: String, val step: Step)
 
 /**
  * Every step it is given, drawn with this design system, with the action the last one fired. A
- * gallery app gives it the renderer fixtures, every state of J-014 and J-015.
+ * gallery app gives it the renderer fixtures, every state of J-014 to J-017.
  */
 @Composable
 public fun AtlasGallery(entries: List<GalleryEntry>, modifier: Modifier = Modifier) {

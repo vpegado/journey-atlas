@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/vpegado/journey-atlas/compare/v0.17.0...v0.18.0) (2026-12-12)
+
+
+### Features
+
+* send apps a fallback step they can act on, and pause its timeout ([#37](https://github.com/vpegado/journey-atlas/issues/37)) ([ddcb818](https://github.com/vpegado/journey-atlas/commit/ddcb818cf73a87ff0953957686e26706ace1f090470454e705f034b353ab50e0))
+
 ## [0.17.0](https://github.com/vpegado/journey-atlas/compare/v0.16.0...v0.17.0) (2026-12-12)
 
 

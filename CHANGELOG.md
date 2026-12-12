@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/vpegado/journey-atlas/compare/v0.20.0...v0.21.0) (2026-12-12)
+
+
+### Features
+
+* **journeys:** add KYC and AML example journeys ([#48](https://github.com/vpegado/journey-atlas/issues/48)) ([c011357](https://github.com/vpegado/journey-atlas/commit/c011357cbf9d1d67d59341a9185811f5aa17e5bcbf5da68b17d504b4f122592d))
+
 ## [0.20.0](https://github.com/vpegado/journey-atlas/compare/v0.19.0...v0.20.0) (2026-12-12)
 
 

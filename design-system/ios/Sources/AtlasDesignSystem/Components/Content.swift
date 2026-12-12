@@ -100,22 +100,24 @@
     let props: SummaryItemProps
     let context: RenderContext
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
       let format = props.format.flatMap { ValueFormat(rawValue: $0.rawValue) } ?? .text
       let value = context.formatted(props.value, as: format, currency: props.currency)
-      ViewThatFits(in: .horizontal) {
-        HStack(alignment: .firstTextBaseline, spacing: Atlas.space4) {
-          Text(props.label).font(Atlas.body).foregroundStyle(Atlas.muted)
-          Spacer(minLength: Atlas.space4)
-          Text(value).font(Atlas.label).foregroundStyle(Atlas.text).multilineTextAlignment(.trailing)
-          action
-        }
-        VStack(alignment: .leading, spacing: Atlas.space1) {
-          Text(props.label).font(Atlas.body).foregroundStyle(Atlas.muted)
-          Text(value).font(Atlas.label).foregroundStyle(Atlas.text)
-          action
-        }
+      // Label and value side by side, or stacked at accessibility text sizes. The same views in
+      // either layout, so they keep their identity as the text size changes.
+      let stacked = typeSize.isAccessibilitySize
+      let layout = stacked
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: Atlas.space1))
+        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Atlas.space4))
+      layout {
+        Text(props.label).font(Atlas.body).foregroundStyle(Atlas.muted)
+        if !stacked { Spacer(minLength: Atlas.space4) }
+        Text(value).font(Atlas.label).foregroundStyle(Atlas.text).multilineTextAlignment(stacked ? .leading : .trailing)
+        action
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.vertical, Atlas.space3)
       .accessibilityElement(children: .combine)
     }

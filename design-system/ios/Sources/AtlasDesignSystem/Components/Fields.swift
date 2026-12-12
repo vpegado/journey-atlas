@@ -13,17 +13,23 @@
       let binding = context.binding(props.bind)
       let text = Binding<String>(
         get: { binding.wrappedValue?.string ?? "" },
-        set: { binding.wrappedValue = .string($0) })
+        set: { binding.wrappedValue = .string(Self.oneLine($0)) })
       let required = props.required ?? false
       let error = fieldError(context, bind: props.bind, required: required, showMissing: showMissing)
       FieldFrame(label: props.label, required: required, error: error, language: context.language) {
         if let hint = props.hint { Text(hint).font(Atlas.small).foregroundStyle(Atlas.muted) }
-        TextField("", text: text)
+        // Wraps onto more lines rather than clipping at large text sizes; Return adds no line.
+        TextField("", text: text, axis: .vertical)
           .textFieldStyle(.plain)
           .keyboard(props.inputType ?? .text)
           .atlasInput(invalid: error != nil)
           .fieldAccessibility(label: props.label, required: required, error: error, language: context.language)
       }
+    }
+
+    /// What a person typed, on one line: a field that wraps would otherwise take Return as a new line.
+    static func oneLine(_ text: String) -> String {
+      text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: " ")
     }
   }
 
@@ -150,6 +156,7 @@
     let props: LineItemsProps
     let context: RenderContext
     @Environment(\.atlasShowMissing) private var showMissing
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var rows: [Row]?
 
     struct Row: Identifiable, Equatable {
@@ -182,24 +189,31 @@
       let descriptionLabel = props.descriptionLabel ?? AtlasWords.text(.description, language)
       let amountLabel = props.amountLabel ?? AtlasWords.text(.amount, language)
       let removeLabel = props.removeLabel ?? AtlasWords.text(.remove, language)
-      return HStack(alignment: .bottom, spacing: Atlas.space2) {
+      // A line's fields side by side, or one under the other at accessibility text sizes, where
+      // side by side they would be too narrow to read.
+      let stacked = typeSize.isAccessibilitySize
+      let layout = stacked
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: Atlas.space2))
+        : AnyLayout(HStackLayout(alignment: .bottom, spacing: Atlas.space2))
+      // The column labels are visible text, so VoiceOver can reach them too.
+      return layout {
         VStack(alignment: .leading, spacing: Atlas.space1) {
-          Text(descriptionLabel).font(Atlas.small).foregroundStyle(Atlas.muted).accessibilityHidden(true)
-          TextField("", text: field(rows, index, \.description))
+          Text(descriptionLabel).font(Atlas.small).foregroundStyle(Atlas.muted)
+          TextField("", text: field(rows, index, \.description), axis: .vertical)
             .textFieldStyle(.plain).atlasInput(invalid: false)
-            .accessibilityLabel("\(descriptionLabel), \(index + 1)")
+            .lineAccessibility(label: descriptionLabel, line: index + 1, language: language)
         }
         VStack(alignment: .leading, spacing: Atlas.space1) {
-          Text(props.currency.map { "\(amountLabel) (\($0))" } ?? amountLabel)
-            .font(Atlas.small).foregroundStyle(Atlas.muted).accessibilityHidden(true)
-          TextField("", text: field(rows, index, \.amount))
+          let column = props.currency.map { "\(amountLabel) (\($0))" } ?? amountLabel
+          Text(column).font(Atlas.small).foregroundStyle(Atlas.muted)
+          TextField("", text: field(rows, index, \.amount), axis: .vertical)
             .textFieldStyle(.plain).atlasInput(invalid: false)
             #if os(iOS)
               .keyboardType(.decimalPad)
             #endif
-            .accessibilityLabel("\(amountLabel), \(index + 1)")
+            .lineAccessibility(label: column, line: index + 1, language: language)
         }
-        .frame(maxWidth: 140)
+        .frame(maxWidth: stacked ? .infinity : 140)
         Button {
           var next = rows
           next.remove(at: index)
@@ -218,7 +232,7 @@
         set: { text in
           var next = rows
           guard next.indices.contains(index) else { return }
-          next[index][keyPath: key] = text
+          next[index][keyPath: key] = AtlasTextField.oneLine(text)
           update(next)
         })
     }
@@ -245,6 +259,13 @@
         ])
       }
       context.binding(props.bind).wrappedValue = .array(lines)
+    }
+  }
+  extension View {
+    /// A line's field is named as its column label reads on screen, and says which line it is in
+    /// its hint, so VoiceOver tells lines apart.
+    func lineAccessibility(label: String, line: Int, language: String) -> some View {
+      self.accessibilityLabel(label).accessibilityHint(AtlasWords.text(.line, language).replacingOccurrences(of: "{n}", with: "\(line)"))
     }
   }
 #endif

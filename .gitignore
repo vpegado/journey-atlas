@@ -24,4 +24,12 @@ android-renderer/.gradle/
 android-renderer/**/build/
 design-system/android/build/
 android-renderer/local.properties
+hosts/android/.gradle/
+hosts/android/.kotlin/
+hosts/android/**/build/
+hosts/android/local.properties
 .kotlin/
+
+# The iOS sample app's Xcode project and Info.plist, which XcodeGen makes from project.yml.
+hosts/ios/*.xcodeproj/
+hosts/ios/Sources/Info.plist

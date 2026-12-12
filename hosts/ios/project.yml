@@ -1,0 +1,56 @@
+# The sample app, as an XcodeGen project: run `xcodegen` here to make JourneyAtlasSample.xcodeproj,
+# which is not committed. It uses the renderer and the design system from this repository's
+# Swift package, at the root.
+name: JourneyAtlasSample
+options:
+  bundleIdPrefix: journeyatlas
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+packages:
+  JourneyAtlas:
+    path: ../..
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    CODE_SIGNING_ALLOWED: NO
+targets:
+  JourneyAtlasSample:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      # The renderer fixtures, every state of J-014 and J-015, for the gallery.
+      - path: ../../conformance/renderer-fixtures
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: JourneyAtlas
+        product: JourneyAtlasRenderer
+      - package: JourneyAtlas
+        product: AtlasDesignSystem
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Journey Atlas
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # The sample talks to an engine on the developer's computer over plain HTTP.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+  JourneyAtlasSampleUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: JourneyAtlasSample
+schemes:
+  JourneyAtlasSample:
+    build:
+      targets:
+        JourneyAtlasSample: all
+        JourneyAtlasSampleUITests: [test]
+    test:
+      targets: [JourneyAtlasSampleUITests]

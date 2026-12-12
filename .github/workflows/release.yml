@@ -103,8 +103,10 @@ jobs:
           cp packages/engine-elixir/journey_atlas.tar "upload/journey_atlas-$VERSION.tar"
           cp packages/engine-java/journey-atlas-engine.jar "upload/journey-atlas-engine-$VERSION.jar"
           cp packages/web-renderer/*.tgz "upload/journey-atlas-web-renderer-$VERSION.tgz"
+          cp packages/android-libraries/android-libraries.zip "upload/journey-atlas-android-$VERSION.zip"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             "upload/journey-atlas-engine-node-$VERSION.tgz#Node engine (npm package)" \
             "upload/journey_atlas-$VERSION.tar#Elixir engine (Hex package)" \
             "upload/journey-atlas-engine-$VERSION.jar#Java engine (Maven jar)" \
-            "upload/journey-atlas-web-renderer-$VERSION.tgz#Web renderer (npm package)"
+            "upload/journey-atlas-web-renderer-$VERSION.tgz#Web renderer (npm package)" \
+            "upload/journey-atlas-android-$VERSION.zip#Android renderer and design system (Maven repository)"

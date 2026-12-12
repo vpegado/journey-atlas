@@ -11,6 +11,17 @@ It needs Android 8.0 (API 26) or later, and compiles against API 37.2, which the
 
 ## Using it in an app
 
+Each [release](https://github.com/vpegado/journey-atlas/releases) attaches `journey-atlas-android-<version>.zip`, a Maven repository with three libraries, each with its POM and sources: `journeyatlas:core`, the engine client and model; `journeyatlas:compose`, the Compose views; and `journeyatlas:design-system`, this repository's components. Unzip it into your project and add it as a repository:
+
+```kotlin
+// settings.gradle.kts
+dependencyResolutionManagement {
+    repositories { maven { url = uri("journey-atlas") } }
+}
+// app/build.gradle.kts
+dependencies { implementation("journeyatlas:compose:0.12.0") }
+```
+
 Register a composable for each component your design system has, then show a journey:
 
 ```kotlin

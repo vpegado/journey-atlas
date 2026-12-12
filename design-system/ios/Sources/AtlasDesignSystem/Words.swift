@@ -4,19 +4,19 @@ import Foundation
 /// give: a field's error before the engine sees it, and labels a component falls back on.
 public enum AtlasWords {
   public enum Key: String, Sendable, CaseIterable {
-    case required, invalidAmount, chooseDate, clearDate, description, amount, addLine, remove, requiredMark
+    case required, invalidAmount, chooseDate, clearDate, description, amount, addLine, remove, requiredMark, line
   }
 
   static let texts: [String: [Key: String]] = [
     "en": [
       .required: "Fill in this field.", .invalidAmount: "Enter an amount, such as 1 250.50.",
       .chooseDate: "Choose a date", .clearDate: "Clear", .description: "Description", .amount: "Amount",
-      .addLine: "Add line", .remove: "Remove", .requiredMark: "required",
+      .addLine: "Add line", .remove: "Remove", .requiredMark: "required", .line: "Line {n}",
     ],
     "sv": [
       .required: "Fyll i det här fältet.", .invalidAmount: "Ange ett belopp, till exempel 1 250,50.",
       .chooseDate: "Välj datum", .clearDate: "Rensa", .description: "Beskrivning", .amount: "Belopp",
-      .addLine: "Lägg till rad", .remove: "Ta bort", .requiredMark: "obligatoriskt",
+      .addLine: "Lägg till rad", .remove: "Ta bort", .requiredMark: "obligatoriskt", .line: "Rad {n}",
     ],
   ]
 

@@ -56,7 +56,7 @@ before(async () => {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
-  server = createServer(renderer(`http://localhost:${ENGINE_PORT}`, (l) => logs.push(l), { inspector: true }));
+  server = createServer(renderer(`http://localhost:${ENGINE_PORT}`, (l) => logs.push(l), { inspector: true, editor: true }));
   await new Promise<void>((r) => server.listen(0, r));
   base = `http://localhost:${(server.address() as AddressInfo).port}`;
 });
@@ -320,6 +320,46 @@ test('the inspector shows every state of J-014 to J-017 with the design system, 
 
   // Nothing the inspector does reaches an instance: no transition is recorded.
   assert.equal(existsSync(analytics) ? readFileSync(analytics, 'utf8') : '', before);
+});
+
+test('the editor: J-014 with a changed title validates, previews with the new text, and downloads as that change', async () => {
+  const edit = async (body: unknown) => {
+    const res = await fetch(`${base}/inspector/journeys/J-014/edit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept-Language': 'en' },
+      body: JSON.stringify(body),
+    });
+    assert.equal(res.status, 200);
+    return (await res.json()) as { html: string; draft: unknown; select: string };
+  };
+  const page = await (await fetch(`${base}/inspector/journeys/J-014/edit`)).text();
+  assert.ok(page.includes('id="atlas-draft"'));
+
+  const start = await edit({ select: 'state=add-client' });
+  const changed = await edit({
+    draft: start.draft,
+    select: 'state=add-client',
+    op: { op: 'view.text', state: 'add-client', path: '', prop: 'title', key: 'j014.add-client.title', file: 'copy/catalog.json', 'text.en': 'Who are you sending it to?', 'text.sv': 'Vem är fakturan till?' },
+  });
+  assert.match(changed.html, /Problems \(0\)/);
+  // The preview is drawn by the engine from the draft, with the new text.
+  assert.ok(decode(changed.html).includes('Who are you sending it to?'), 'the preview shows the new title');
+
+  const asked = await edit({ draft: changed.draft, op: { op: 'download', author: 'designer-invoicing', reason: 'A friendlier title' } });
+  const lines = [...decode(asked.html).matchAll(/data-diff="(?:add|remove)">([^<]*)/g)].map((m) => m[1]!.replace(/^([-+])\s+/, '$1 '));
+  // The journey file: the version and a history entry, and nothing else. The catalog: the one title.
+  assert.deepEqual(lines, [
+    '- "version": 10,',
+    '+ "version": 11,',
+    '+ {',
+    '+ "version": 11,',
+    `+ "date": "${new Date().toISOString().slice(0, 10)}",`,
+    '+ "author": "designer-invoicing",',
+    '+ "reason": "A friendlier title"',
+    '+ },',
+    '- "j014.add-client.title": { "en": "Who is the invoice for?", "sv": "Vem är fakturan till?" },',
+    '+ "j014.add-client.title": { "en": "Who are you sending it to?", "sv": "Vem är fakturan till?" },',
+  ]);
 });
 
 test('no rendering warnings for any journey', () => {

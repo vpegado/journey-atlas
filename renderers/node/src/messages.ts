@@ -158,6 +158,12 @@ export const DEFAULT_MESSAGES = {
     'editor.releaseOrder': 'Release order',
     'editor.releaseOrderNote': 'The oldest supported app would get these steps as a fallback. The hosts’ validation refuses them until the apps have the components, or the fallback is accepted in design-system/supported.json.',
     'editor.releaseWarning': '{platform}: {state} needs {components}',
+    'editor.exampleJson': 'Context, as JSON',
+    'editor.newExample': 'Add an example',
+    'editor.stateExamples': 'Examples of this state',
+    'editor.declaredKeys': 'The journey declares these context keys: {keys}',
+    'editor.newJourney': 'New journey',
+    'editor.newJourneyNote': 'A new journey starts with one step and one final state. Its file is new: download it and add it to the repository.',
   },
   sv: {
     journeys: 'Resor',
@@ -314,6 +320,12 @@ export const DEFAULT_MESSAGES = {
     'editor.releaseOrder': 'Releaseordning',
     'editor.releaseOrderNote': 'Den äldsta appen som stöds skulle få de här stegen som reservsteg. Värdarnas validering godtar dem inte förrän apparna har komponenterna, eller reservsteget godkänns i design-system/supported.json.',
     'editor.releaseWarning': '{platform}: {state} behöver {components}',
+    'editor.exampleJson': 'Kontext, som JSON',
+    'editor.newExample': 'Lägg till ett exempel',
+    'editor.stateExamples': 'Exempel för det här tillståndet',
+    'editor.declaredKeys': 'Resan deklarerar de här kontextnycklarna: {keys}',
+    'editor.newJourney': 'Ny resa',
+    'editor.newJourneyNote': 'En ny resa börjar med ett steg och ett sluttillstånd. Filen är ny: ladda ner den och lägg till den i repot.',
   },
 } as const;
 

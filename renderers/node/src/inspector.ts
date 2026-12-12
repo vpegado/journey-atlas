@@ -6,6 +6,7 @@ import type { DefinitionState, DefinitionTransition, DefinitionView, JourneyDefi
 import type { WebMapping } from './mapping.ts';
 import type { MessageKey, Messages } from './messages.ts';
 import type { PageKind } from './pages.ts';
+import { nextJourneyId } from './editor.ts';
 import { flowChart } from './flow.ts';
 import { escapeHtml, renderNode, renderNotice } from './render.ts';
 import type { Json, RenderContext, ViewNode } from './render.ts';
@@ -204,7 +205,11 @@ ${journeys.join('\n')}
         `<td>${rating ? `<span class="inspector-rating" data-rating="${h(rating)}">${h(rating)}</span>` : ''}</td></tr>`;
     });
     const head = ['inspector.journey', 'inspector.version', 'inspector.tier', 'inspector.lifecycle', 'inspector.owner', 'inspector.health'] as const;
-    return ok(shell(t('inspector.title'), locale, `<h1>${h(t('inspector.title'))}</h1>
+    const next = nextJourneyId(journeys.map((j) => j.id));
+    const create = editor
+      ? `\n<p><a class="inspector-edit" href="${h(`${journeyHref(next)}/edit`)}">${h(t('editor.newJourney'))}: ${h(next)}</a></p>`
+      : '';
+    return ok(shell(t('inspector.title'), locale, `<h1>${h(t('inspector.title'))}</h1>${create}
 <table class="inspector-table">
 <thead><tr>${head.map((k) => `<th scope="col">${h(t(k))}</th>`).join('')}</tr></thead>
 <tbody>

@@ -25,8 +25,8 @@ export const DESIGN_SYSTEM: DesignSystem = {
   scripts: ['ds.js'],
 };
 
-export function renderer(engine: string, log?: RendererOptions['log'], { inspector = false } = {}) {
-  return createRenderer({ engine, designSystem: DESIGN_SYSTEM, inspector, ...(log ? { log } : {}) });
+export function renderer(engine: string, log?: RendererOptions['log'], { inspector = false, editor = false } = {}) {
+  return createRenderer({ engine, designSystem: DESIGN_SYSTEM, inspector, editor, ...(log ? { log } : {}) });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -38,10 +38,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1);
   }
   const inspector = process.env.INSPECTOR === 'true';
-  const server = createServer(renderer(engineUrl, undefined, { inspector }));
+  // EDITOR=true offers the journey editor in the inspector; it changes nothing on the server.
+  const editor = inspector && process.env.EDITOR === 'true';
+  const server = createServer(renderer(engineUrl, undefined, { inspector, editor }));
   server.listen(port, () => {
     console.log(`Web renderer on http://localhost:${port}, engine ${engineUrl}`);
-    if (inspector) console.log(`Journey inspector on http://localhost:${port}/inspector/`);
+    if (inspector) console.log(`Journey inspector on http://localhost:${port}/inspector/${editor ? ', with the editor' : ''}`);
   });
   // Change streams stay open until the browser closes them, so close every connection.
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {

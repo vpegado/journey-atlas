@@ -485,6 +485,44 @@ export function apply(journey: JsonObject, o: Operation, actionProps: ActionProp
       [children[index], children[to]] = [children[to]!, children[index]!];
       break;
     }
+    case 'examples.set': {
+      // An example context, the journey's or a state's, written as JSON; renamed from `from` when given.
+      const owner = o.state ? needState(j, o.state) : j;
+      const name = needName(o.name, 'An example');
+      let context: Json;
+      try {
+        context = JSON.parse(o.json?.trim() || '{}') as Json;
+      } catch (e) {
+        throw new OperationRefused(`The example is not JSON: ${(e as Error).message}`);
+      }
+      if (!isObject(context)) throw new OperationRefused('An example is a JSON object of context keys');
+      const examples = isObject(owner.examples) ? owner.examples : {};
+      if (name !== o.from && name in examples) throw new OperationRefused(`There is already an example "${name}"`);
+      // Keep its place when it is renamed or changed; a new one goes last.
+      const entries = Object.entries(examples);
+      const at = o.from ? entries.findIndex(([k]) => k === o.from) : -1;
+      if (at >= 0) entries[at] = [name, context];
+      else entries.push([name, context]);
+      const fresh = !isObject(owner.examples);
+      owner.examples = Object.fromEntries(entries);
+      // A journey's first examples go after its context, where the journey files have them.
+      if (fresh && !o.state && 'context' in owner) {
+        const keys = Object.keys(owner).filter((k) => k !== 'examples');
+        keys.splice(keys.indexOf('context') + 1, 0, 'examples');
+        const ordered = Object.fromEntries(keys.map((k) => [k, owner[k]!]));
+        for (const k of Object.keys(owner)) delete owner[k];
+        Object.assign(owner, ordered);
+      }
+      break;
+    }
+    case 'examples.delete': {
+      const owner = o.state ? needState(j, o.state) : j;
+      if (isObject(owner.examples)) {
+        delete owner.examples[need(o.name, 'An example')];
+        if (!Object.keys(owner.examples).length) delete owner.examples;
+      }
+      break;
+    }
     case 'guard.declare': {
       const name = needName(o.guard, 'A guard');
       if (!isObject(m.guards)) m.guards = {};
@@ -495,6 +533,43 @@ export function apply(journey: JsonObject, o: Operation, actionProps: ActionProp
       throw new OperationRefused(`Unknown operation "${o.op}"`);
   }
   return { journey: j, notes };
+}
+
+/**
+ * A new journey: one step and one final state, the least that validates once its copy has text. Its
+ * version is 0, so its first download is version 1 with its first history entry.
+ */
+export function newJourney({ id, name, schema }: { id: string; name: string; schema: string | null }): JsonObject {
+  const prefix = id.toLowerCase().replace(/-/g, '');
+  return {
+    ...(schema ? { $schema: schema } : {}),
+    id,
+    name,
+    version: 0,
+    tier: 'supporting',
+    lifecycle: 'define',
+    persona: '',
+    goal: '',
+    trio: { owner: '', ux: '', engineering: '' },
+    channels: ['web'],
+    locales: ['en'],
+    context: {},
+    stages: [
+      { id: 'start', states: ['start'] },
+      { id: 'done', states: ['done'] },
+    ],
+    machine: {
+      initial: 'start',
+      states: {
+        start: {
+          view: { component: 'Notice@1', props: { tone: 'info', message: { key: `${prefix}.start.message` }, action: { component: 'Button', props: { label: { key: `${prefix}.start.next` }, action: 'next' } } } },
+          on: { next: 'done' },
+        },
+        done: { type: 'final', outcome: 'success' },
+      },
+    },
+    history: [],
+  };
 }
 
 /** The draft as it is downloaded: a new history entry at the top, and the version one up. */

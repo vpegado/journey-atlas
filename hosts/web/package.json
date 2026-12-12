@@ -10,7 +10,7 @@
   "scripts": {
     "build:design-system": "npm --prefix ../../design-system/web run build",
     "start": "node --conditions=source src/main.ts",
-    "dev": "INSPECTOR=true node --conditions=source --watch-path=src --watch-path=../../renderers/node/src --watch-path=../../renderers/node/public --watch-path=../../design-system/web/src/mapping.ts src/main.ts",
+    "dev": "INSPECTOR=true EDITOR=true node --conditions=source --watch-path=src --watch-path=../../renderers/node/src --watch-path=../../renderers/node/public --watch-path=../../design-system/web/src/mapping.ts src/main.ts",
     "typecheck": "tsc -p .",
     "test": "node --conditions=source --test --test-concurrency=1"
   },

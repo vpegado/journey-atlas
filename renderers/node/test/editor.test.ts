@@ -6,9 +6,9 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { apply, forDownload, hashText, journeyText, lineDiff, OperationRefused, referencesTo, startDraft } from '../src/draft.ts';
+import { apply, forDownload, hashText, journeyText, lineDiff, newJourney, OperationRefused, referencesTo, startDraft } from '../src/draft.ts';
 import type { JsonObject } from '../src/draft.ts';
-import { stateOfError, toDefinition } from '../src/editor.ts';
+import { nextJourneyId, stateOfError, toDefinition } from '../src/editor.ts';
 import { catalogOf, Components, keysIn } from '../src/editor-view.ts';
 import type { ComponentSchema } from '../src/engine.ts';
 import { createRenderer, EngineClient } from '../src/index.ts';
@@ -187,6 +187,38 @@ test('the schemas by name and major version, and the copy keys a journey uses', 
   assert.deepEqual(keysIn(j014()).get('common.save'), ['add-client']);
   const catalog = catalogOf([{ path: 'a.json', text: '{"k": {"en": "A"}, "j": {"en": "J"}}' }, { path: 'b.json', text: '{"k": {"en": "B"}}' }], { n: { file: 'a.json', entry: { en: 'N' } } });
   assert.deepEqual([...catalog].map(([k, c]) => `${k}:${c.file}:${c.entry.en}`).sort(), ['j:a.json:J', 'k:b.json:B', 'n:a.json:N']);
+});
+
+test('examples are added, changed in place, renamed and removed, the journey\'s and a state\'s', () => {
+  assert.throws(() => apply(j014(), { op: 'examples.set', state: '', name: 'empty', json: '{}' }), /already an example "empty"/);
+  let j = apply(j014(), { op: 'examples.set', state: '', name: 'spare', json: '{}' }).journey;
+  assert.deepEqual(Object.keys(j.examples as JsonObject), ['filled-in', 'empty', 'spare']);
+  // Changed and renamed in place.
+  j = apply(j, { op: 'examples.set', state: '', from: 'filled-in', name: 'kim', json: '{ "client": { "name": "Kim" } }' }).journey;
+  assert.deepEqual(Object.keys(j.examples as JsonObject), ['kim', 'empty', 'spare']);
+  assert.deepEqual((j.examples as JsonObject).kim, { client: { name: 'Kim' } });
+  assert.throws(() => apply(j, { op: 'examples.set', state: '', name: 'x', json: '[1]' }), /JSON object/);
+  assert.throws(() => apply(j, { op: 'examples.set', state: '', name: 'x', json: '{' }), /not JSON/);
+  j = apply(j, { op: 'examples.set', state: 'send-failed', name: 'down', json: '{}' }).journey;
+  assert.deepEqual(statesOf(j)['send-failed']!.examples, { down: {} });
+  j = apply(j, { op: 'examples.delete', state: 'send-failed', name: 'down' }).journey;
+  assert.equal(statesOf(j)['send-failed']!.examples, undefined);
+  // A journey's first examples go after its context.
+  const bare = j014();
+  delete bare.examples;
+  const keys = Object.keys(apply(bare, { op: 'examples.set', state: '', name: 'a', json: '{}' }).journey);
+  assert.equal(keys[keys.indexOf('context') + 1], 'examples');
+});
+
+test('a new journey starts from a template, with the next free id', () => {
+  assert.equal(nextJourneyId(['J-014', 'J-017', 'J-015']), 'J-018');
+  assert.equal(nextJourneyId([]), 'J-001');
+  assert.equal(nextJourneyId(['X-9']), 'X-10');
+  const j = newJourney({ id: 'J-018', name: 'New', schema: 'https://atlas.example.com/schemas/journey/1.json' });
+  assert.equal((j.machine as JsonObject).initial, 'start');
+  assert.deepEqual(Object.keys(statesOf(j)), ['start', 'done']);
+  assert.equal(forDownload(j, { author: 'a', reason: 'b', date: '2026-12-12' }).version, 1);
+  assert.equal(formatJson(JSON.parse(formatJson(j))), formatJson(j));
 });
 
 // An engine with J-014's file, copy and authoring, that checks drafts only for targets that are not states.

@@ -71,14 +71,25 @@ public class JourneyRenderer(
     headers: suspend () -> Map<String, String> = { emptyMap() },
     /** The host's HTTP client, such as one with its own interceptors. Made on the first request if not given. */
     http: OkHttpClient? = null,
+    /**
+     * The app and its version, sent as `Journey-Client` so the engine records which apps fall
+     * behind; [appClient] gives the app's package name and version name.
+     */
+    client: String? = null,
 ) {
     /** The last step of each instance this renderer showed, so opening one again shows it at once. */
     public val cache: StepCache = StepCache()
 
     public val client: EngineClient = EngineClient(
-        EngineConfiguration(engine, channel, languages, registry.components, headers),
+        EngineConfiguration(engine, channel, languages, registry.components, headers, client),
         http,
     )
+}
+
+/** The app's package name and version name, such as `com.example.atlas/1.4.0`, for `Journey-Client`. */
+public fun appClient(context: Context): String {
+    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+    return "${context.packageName}/${info.versionName ?: "unknown"}"
 }
 
 /** Starts an instance of a journey, with an optional initial context, and shows it. */

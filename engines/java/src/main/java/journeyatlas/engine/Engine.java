@@ -93,6 +93,10 @@ final class Engine {
     }
 
     Instance start(String journeyId, Object initialContext, String channel) throws SQLException {
+        return start(journeyId, initialContext, channel, null);
+    }
+
+    Instance start(String journeyId, Object initialContext, String channel, String client) throws SQLException {
         Journey journey = journey(journeyId);
         Object ctx = initialContext;
         Map<String, Object> context = checkContext(journey, ctx, "initial context");
@@ -105,8 +109,8 @@ final class Engine {
         RANDOM.nextBytes(bytes);
         Instance instance = new Instance(HexFormat.of().formatHex(bytes), journey.id(), journey.version(), arrived.state(),
                 arrived.context(), 1, initial.fin(), initial.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after(), null);
-        Store.Entry entry = new Store.Entry("start", null, instance.state(), channel, at);
+                timer == null ? null : now + timer.after(), null, null);
+        Store.Entry entry = new Store.Entry("start", null, instance.state(), channel, client, at);
         store.insert(instance, entry);
         emit(journey, instance, entry);
         return instance;
@@ -126,6 +130,11 @@ final class Engine {
     }
 
     Instance fire(String journeyId, String id, String event, Object body, String ifMatch, String channel) throws SQLException {
+        return fire(journeyId, id, event, body, ifMatch, channel, null);
+    }
+
+    Instance fire(String journeyId, String id, String event, Object body, String ifMatch, String channel, String client)
+            throws SQLException {
         journey(journeyId);
         synchronized (lockFor(id)) {
             Instance instance = get(journeyId, id);
@@ -184,7 +193,7 @@ final class Engine {
                 }
             }
             Arrival arrived = arrive(journey, decide(journey, target, context), context);
-            return commit(journey, instance, event, arrived.state(), arrived.context(), channel);
+            return commit(journey, instance, event, arrived.state(), arrived.context(), channel, client);
         }
     }
 
@@ -283,15 +292,15 @@ final class Engine {
     }
 
     private Instance commit(Journey journey, Instance instance, String event, String target, Map<String, Object> context,
-            String channel) throws SQLException {
+            String channel, String client) throws SQLException {
         long now = System.currentTimeMillis();
         String at = Instant.ofEpochMilli(now).toString();
         Journey.State targetState = journey.states().get(target);
         Journey.Timer timer = timerFor(journey, target);
         Instance updated = new Instance(instance.id(), instance.journey(), instance.version(), target, context,
                 instance.etag() + 1, targetState.fin(), targetState.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after(), null);
-        Store.Entry entry = new Store.Entry(event, instance.state(), target, channel, at);
+                timer == null ? null : now + timer.after(), null, null);
+        Store.Entry entry = new Store.Entry(event, instance.state(), target, channel, client, at);
         if (!store.update(updated, instance.etag(), entry)) throw new Problem.PreconditionFailed(store.get(instance.id()));
         emit(journey, updated, entry);
         return updated;
@@ -316,7 +325,7 @@ final class Engine {
                         .ifPresent(t -> {
                             try {
                                 Arrival arrived = arrive(journey, decide(journey, t.target(), instance.context()), instance.context());
-                                commit(journey, instance, t.event(), arrived.state(), arrived.context(), "system");
+                                commit(journey, instance, t.event(), arrived.state(), arrived.context(), "system", null);
                             } catch (SQLException e) {
                                 throw new IllegalStateException(e);
                             } catch (Problem.PreconditionFailed e) {
@@ -445,23 +454,45 @@ final class Engine {
     }
 
     /**
-     * Pauses the instance's timer when it was just answered with a fallback step, and resumes it when
-     * it was answered without one, so updating the app does not abandon the journey. Only the timer
-     * changes: not the version, context or history. A pause lasts at most fallbackPauseMaxMs: the
-     * paused deadline is that much later than the running one, so the sweeper fires it then. A timer
-     * with pausesOnFallback false is left running.
+     * Settles an instance just answered with or without a fallback step. Only the fallback and timer
+     * columns change: not the version, context or history.
+     *
+     * <p>A step that becomes a fallback is marked from now, counted, and recorded as one analytics
+     * event, and its timer pauses, so updating the app does not abandon the journey. A pause lasts at
+     * most fallbackPauseMaxMs: the paused deadline is that much later than the running one, so the
+     * sweeper fires it then. A timer with pausesOnFallback false is left running. A step answered
+     * without a fallback again ends it: its time is added up for health, and the timer resumes with
+     * the time it had left. Another fallback answer while it is one changes nothing.
      */
-    void settleTimer(Instance instance, boolean fallback) throws SQLException {
-        if (instance.fin() || instance.timerEvent() == null || instance.timerDue() == null) return;
+    @SuppressWarnings("unchecked")
+    void settleFallback(Instance instance, Map<String, Object> fallback, String channel, String client) throws SQLException {
+        if (instance.fin()) return;
         long now = System.currentTimeMillis();
-        if (fallback && instance.timerLeft() == null) {
-            boolean pauses = definitionFor(instance).timers().stream()
+        if (fallback != null && instance.fallbackSince() == null) {
+            Journey journey = definitionFor(instance);
+            boolean pauses = instance.timerDue() != null && instance.timerLeft() == null && journey.timers().stream()
                     .anyMatch(t -> t.event().equals(instance.timerEvent()) && t.pausesOnFallback());
-            if (!pauses) return;
-            long left = Math.max(0, instance.timerDue() - now);
-            store.setTimer(instance.id(), instance.etag(), now + options.fallbackPauseMaxMs() + left, left);
-        } else if (!fallback && instance.timerLeft() != null) {
-            store.setTimer(instance.id(), instance.etag(), Math.min(instance.timerDue(), now + instance.timerLeft()), null);
+            Long left = pauses ? Math.max(0, instance.timerDue() - now) : null;
+            Long due = pauses ? now + options.fallbackPauseMaxMs() + left : null;
+            if (!store.startFallback(instance.id(), instance.etag(), now, due, left)) return;
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("name", journey.id() + "." + instance.state() + ".fallback");
+            event.put("journey", journey.id());
+            event.put("journeyVersion", journey.version());
+            event.put("instance", instance.id());
+            event.put("event", "fallback");
+            event.put("state", instance.state());
+            event.put("components", (List<String>) fallback.get("components"));
+            event.put("channel", channel);
+            event.put("client", client);
+            event.put("at", Instant.ofEpochMilli(now).toString());
+            synchronized (this) {
+                options.analytics().accept(event);
+            }
+        } else if (fallback == null && (instance.fallbackSince() != null || instance.timerLeft() != null)) {
+            Long due = instance.timerLeft() != null && instance.timerDue() != null
+                    ? Math.min(instance.timerDue(), now + instance.timerLeft()) : null;
+            store.endFallback(instance.id(), instance.etag(), instance.fallbackSince(), now, due);
         }
     }
 
@@ -529,6 +560,7 @@ final class Engine {
         event.put("to", entry.to());
         event.put("outcome", to.fin() ? to.outcome() : null);
         event.put("channel", entry.channel());
+        event.put("client", entry.client());
         event.put("at", entry.at());
         options.analytics().accept(event);
     }

@@ -87,6 +87,8 @@ export interface Instance {
   timerDue: number | null;
   /** While the timer is paused for a fallback step: the time it had left, in ms. Otherwise null. */
   timerLeft: number | null;
+  /** While the step is a fallback: when it first was, in ms since 1970. Otherwise null. */
+  fallbackSince: number | null;
 }
 
 export interface HistoryEntry {
@@ -94,16 +96,35 @@ export interface HistoryEntry {
   from: string | null;
   to: string;
   channel: string;
+  /** The app and its version from Journey-Client, such as atlas-sample-ios/1.4.0; null without it. */
+  client: string | null;
   at: string;
 }
 
-export interface AnalyticsEvent extends HistoryEntry {
+/** A transition, including the start of an instance and a fired timer. */
+export interface TransitionEvent extends HistoryEntry {
   name: string;
   journey: string;
   journeyVersion: number;
   instance: string;
   outcome: string | null;
 }
+
+/** A step that became a fallback, because the app lacks the components it lists. */
+export interface FallbackEvent {
+  name: string;
+  journey: string;
+  journeyVersion: number;
+  instance: string;
+  event: 'fallback';
+  state: string;
+  components: string[];
+  channel: string;
+  client: string | null;
+  at: string;
+}
+
+export type AnalyticsEvent = TransitionEvent | FallbackEvent;
 
 /** A named rule a transition or decision checks. Pure: it reads only the context. */
 export type Guard = (context: JsonObject) => boolean;

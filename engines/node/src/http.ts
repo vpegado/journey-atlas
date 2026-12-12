@@ -54,6 +54,7 @@ function sendProblem(res: ServerResponse, problem: Problem): void {
 }
 
 const channelOf = (req: IncomingMessage) => (req.headers['journey-channel'] as string | undefined) || 'unknown';
+const clientOf = (req: IncomingMessage) => (req.headers['journey-client'] as string | undefined)?.trim() || null;
 const componentsOf = (req: IncomingMessage) => parseAppComponents(req.headers['journey-components']);
 /** A step's body differs by language, and by the component versions the app said it has. */
 const VARY = 'Accept-Language, Journey-Components';
@@ -83,7 +84,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     const journey = engine.definitionFor(instance);
     const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
     const representation = engine.representation(instance, { locale, channel: channelOf(req), components: componentsOf(req) });
-    await engine.settleTimer(instance, representation.fallback !== undefined);
+    await engine.settleFallback(instance, representation.fallback, { channel: channelOf(req), client: clientOf(req) });
     send(res, status, representation, {
       ETag: etagOf(instance),
       'Content-Language': locale,
@@ -129,7 +130,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
   const startInstance: Handler = async (req, res, [id = '']) => {
     engine.journey(id);
     const body = await readJson(req);
-    const instance = await engine.start(id, body, channelOf(req));
+    const instance = await engine.start(id, body, channelOf(req), clientOf(req));
     await instanceResponse(req, res, instance, 201, { Location: `${basePath}/journeys/${id}/instances/${instance.id}` });
   };
 
@@ -141,7 +142,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     const body = (await readJson(req)) ?? {};
     try {
       const ifMatch = req.headers['if-match'];
-      const instance = await engine.fire(id, iid, event, body, { ...(ifMatch ? { ifMatch } : {}), channel: channelOf(req) });
+      const instance = await engine.fire(id, iid, event, body, { ...(ifMatch ? { ifMatch } : {}), channel: channelOf(req), client: clientOf(req) });
       await instanceResponse(req, res, instance, 200);
     } catch (e) {
       if (e instanceof PreconditionFailed) await instanceResponse(req, res, e.instance, 412);

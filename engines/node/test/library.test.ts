@@ -126,7 +126,7 @@ test('a state loads its providers each time an instance comes to rest in it', as
     const offline = await engine.fire('T-1', other.id, 'save', { name: 'Ana' }, opts);
     assert.equal(offline.state, 'offline');
     assert.equal(offline.context.profile, undefined);
-    assert.deepEqual(events.at(-1)!.to, 'offline');
+    assert.deepEqual((events.at(-1) as { to?: string }).to, 'offline');
     assert.deepEqual((await engine.history('T-1', other.id)).map((e) => e.to), ['edit', 'offline']);
 
     // Coming back to the state loads again.

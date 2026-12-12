@@ -98,6 +98,7 @@ class RequestTest {
         assertEquals("sv-SE, en;q=0.9", r.headers["Accept-Language"])
         assertEquals("android", r.headers["Journey-Channel"])
         assertEquals("Button@1, Form@3", r.headers["Journey-Components"])
+        assertEquals("com.example.atlas/1.4.0", r.headers["Journey-Client"])
         assertEquals("Bearer t", r.headers["Authorization"])
     }
 

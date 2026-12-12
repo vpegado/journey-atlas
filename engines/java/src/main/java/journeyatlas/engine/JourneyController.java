@@ -132,7 +132,7 @@ class JourneyController {
     void startInstance(@PathVariable String id, HttpServletRequest req, HttpServletResponse res) throws Exception {
         checkAccept(req);
         engine.journey(id);
-        Instance instance = engine.start(id, readJson(req), channel(req));
+        Instance instance = engine.start(id, readJson(req), channel(req), client(req));
         res.setHeader("Location", base + "/journeys/" + id + "/instances/" + instance.id());
         sendInstance(req, res, 201, instance);
     }
@@ -170,7 +170,7 @@ class JourneyController {
         Object body = readJson(req);
         try {
             Instance instance = engine.fire(id, iid, event, body == null ? new LinkedHashMap<>() : body,
-                    req.getHeader("If-Match"), channel(req));
+                    req.getHeader("If-Match"), channel(req), client(req));
             sendInstance(req, res, 200, instance);
         } catch (Problem.PreconditionFailed e) {
             sendInstance(req, res, 412, e.instance);
@@ -267,6 +267,12 @@ class JourneyController {
         return Schemas.parseAppComponents(headers == null ? null : String.join(",", java.util.Collections.list(headers)));
     }
 
+    /** The app and its version, from Journey-Client, or null. */
+    private static String client(HttpServletRequest req) {
+        String c = req.getHeader("Journey-Client");
+        return c == null || c.isBlank() ? null : c.trim();
+    }
+
     private static String channel(HttpServletRequest req) {
         String c = req.getHeader("Journey-Channel");
         return c == null || c.isEmpty() ? "unknown" : c;
@@ -279,9 +285,11 @@ class JourneyController {
         res.setHeader("Content-Language", locale);
         res.setHeader("Vary", VARY);
         Map<String, Object> representation = engine.representation(instance, locale, channel(req), components(req));
-        // The instance's timer is paused while it is a fallback step.
+        // A fallback step is recorded once, and pauses the instance's timer.
         try {
-            engine.settleTimer(instance, representation.containsKey("fallback"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> fallback = (Map<String, Object>) representation.get("fallback");
+            engine.settleFallback(instance, fallback, channel(req), client(req));
         } catch (java.sql.SQLException e) {
             throw new IllegalStateException(e);
         }

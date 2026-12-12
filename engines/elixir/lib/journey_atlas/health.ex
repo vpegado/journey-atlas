@@ -133,9 +133,15 @@ defmodule JourneyAtlas.Health do
 
   defp journey_report(journey, rows, coverage, min_sample) do
     own = Enum.filter(rows, &(&1.journey == journey.id))
-    finished = Enum.filter(own, & &1.final)
+    # An instance that ended without success after the app could not draw one of its steps is left
+    # behind by the app, not the journey: it is reported apart, and not rated.
+    shown = Enum.filter(own, &(&1.fallbacks > 0))
+    stranded? = &(&1.fallbacks > 0 and &1.final and &1.outcome != "success")
+    stranded = Enum.filter(shown, stranded?)
+    finished = own |> Enum.reject(stranded?) |> Enum.filter(& &1.final)
     succeeded = Enum.filter(finished, &(&1.outcome == "success"))
-    minutes = Enum.map(succeeded, &((parse_ms(&1.updated_at) - parse_ms(&1.created_at)) / 60_000))
+    # Time spent on a fallback step, waiting for the app to update, is not the journey's.
+    minutes = Enum.map(succeeded, &((parse_ms(&1.updated_at) - parse_ms(&1.created_at) - &1.fallback_ms) / 60_000))
 
     all = transitions(journey)
     seen = for {j, v, edge} <- coverage, j == journey.id, v == journey.version, into: MapSet.new(), do: edge
@@ -189,7 +195,7 @@ defmodule JourneyAtlas.Health do
       own
       |> Enum.group_by(& &1.channel)
       |> Enum.map(fn {channel, rs} ->
-        done = Enum.filter(rs, & &1.final)
+        done = rs |> Enum.reject(stranded?) |> Enum.filter(& &1.final)
 
         %{
           "channel" => channel,
@@ -209,7 +215,8 @@ defmodule JourneyAtlas.Health do
       "rated" => length(ratings),
       "dimensions" => dimensions,
       "untested" => untested,
-      "channels" => channels
+      "channels" => channels,
+      "fallbacks" => %{"instances" => length(shown), "stranded" => length(stranded)}
     }
   end
 
@@ -305,7 +312,14 @@ defmodule JourneyAtlas.Health do
               "#{esc(c["channel"])} #{c["started"]} started, #{c["finished"]} finished, #{c["succeeded"]} succeeded"
             end) <> "</td></tr>"
 
-    "<tbody>\n#{head}\n#{dims}\n#{untested}#{channels}\n</tbody>"
+    fallbacks =
+      if j["fallbacks"]["instances"] == 0,
+        do: "",
+        else:
+          ~s(<tr><td></td><td colspan="6">Fallbacks: #{j["fallbacks"]["instances"]} shown a step the app could not draw, ) <>
+            "#{j["fallbacks"]["stranded"]} of them ended without success and are not rated</td></tr>"
+
+    "<tbody>\n#{head}\n#{dims}\n#{untested}#{channels}#{fallbacks}\n</tbody>"
   end
 
   defp css(status), do: String.replace(status, " ", "-")

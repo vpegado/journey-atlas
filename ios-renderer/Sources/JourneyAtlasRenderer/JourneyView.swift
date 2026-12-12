@@ -24,11 +24,13 @@
       messages: Messages = Messages(),
       channel: String = "ios",
       languages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
+      client: String? = EngineConfiguration.appClient,
       headers: @escaping @Sendable () async -> [String: String] = { [:] },
       transport: HTTPTransport = URLSessionTransport()
     ) {
       let configuration = EngineConfiguration(
-        engine: engine, channel: channel, languages: languages, components: registry.components, headers: headers)
+        engine: engine, channel: channel, languages: languages, components: registry.components, client: client,
+        headers: headers)
       self.client = EngineClient(configuration: configuration, transport: transport)
       self.appStore = AppStore(transport: transport)
       self.registry = registry

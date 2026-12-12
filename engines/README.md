@@ -174,12 +174,15 @@ While a step is a fallback, the instance's timer is paused, so updating the app 
 - **Limit.** A pause lasts at most `FALLBACK_PAUSE_MAX_MS`, after which the timer runs again with the time it had left, so an instance whose person never updates still ends.
 - **Opting out.** A timer with `"pausesOnFallback": false` runs on. It is for a deadline outside the journey, such as J-015's BankID order, which expires on its own.
 
+A fallback is recorded once, not on every read: a step that becomes one writes a single [analytics event](#analytics), and the time until it is drawn normally again, or the instance moves on, is kept for [health](#health-dashboard). Two answers at once record it once.
+
 A preview shows a fallback the same way, with its actions, since it has no instance or timer.
 
 ### Copy
 
 - **Locale.** `Accept-Language` entries are tried in weight order. Each tries an exact match among the journey's `locales`, then its language alone (`sv-SE` → `sv`). If none match, `DEFAULT_LOCALE` is used if the journey supports it, else the journey's first locale.
 - **Channel.** The optional `Journey-Channel` header names the requesting channel, such as `web`, `ios` or `voice`. A catalog entry's `variants.<channel>.<locale>` wins over its base text. The channel is also recorded on history entries and analytics events; without the header it is `unknown`.
+- **Client.** The optional `Journey-Client` header names the app and its version, such as `com.example.atlas/1.4.0`. It changes nothing about the answer. It is recorded as `client` on history entries and analytics events, so it is known which apps fall behind; without the header, and for a timer, it is `null`.
 - **Fallback.** A key missing in the chosen locale falls back to the default locale, then to the key itself.
 - **Arguments.** A text prop is `{ "key": …, "args": { "name": "context.path" } }`. Arguments are read from the context by path.
 - **Messages.** An ICU MessageFormat subset: `{name}`, `{name, plural, =N {…} one {…} other {…}}` with `#`, and `{name, select, a {…} other {…}}`, nested freely. The plural category is `one` when the number is exactly 1, otherwise `other`, which is correct for English, Swedish and other Germanic languages. Apostrophes are literal. An argument that is missing stays as `{name}`.
@@ -194,7 +197,7 @@ A preview shows a fallback the same way, with its actions, since it has no insta
 | `GET /journeys/{id}/instances/{iid}` | Representation |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Applies an event, as above |
 | `GET /journeys/{id}/instances/{iid}/changes` | The instance's versions as they change, as server-sent events. See below |
-| `GET /journeys/{id}/instances/{iid}/history` | `{ "entries": [ { "seq", "event", "from", "to", "channel", "at" } ] }`, starting with `start`. An entry's `seq` is the version its transition produced, so `start` is 1 |
+| `GET /journeys/{id}/instances/{iid}/history` | `{ "entries": [ { "seq", "event", "from", "to", "channel", "client", "at" } ] }`, starting with `start`. An entry's `seq` is the version its transition produced, so `start` is 1 |
 | `GET /health` | The health dashboard: an HTML table, or JSON for `Accept: application/json`. See below |
 | `GET /journeys/{id}/definition` | The journey file, with every transition in object form. Only with `INSPECTOR`; see below |
 | `POST /journeys/{id}/states/{state}/preview` | A state drawn on a given context, without an instance. Only with `INSPECTOR`; see below |
@@ -255,12 +258,13 @@ The metric catalogue:
 | Dimension | Metric | Better | Value |
 | --- | --- | --- | --- |
 | `effectiveness` | `success_rate` | higher | Of the journey's instances created in the period that are in a final state, the share with outcome `success`. Counts: `started`, `finished`, `succeeded` |
-| `efficiency` | `median_minutes_to_final` | lower | The median of `updated_at − created_at` in minutes, over the instances created in the period with outcome `success`. Counts: `succeeded` |
+| `efficiency` | `median_minutes_to_final` | lower | The median of `updated_at − created_at`, less the time a step was a fallback, in minutes, over the instances created in the period with outcome `success`. Counts: `succeeded` |
 | `satisfaction` | `task_csat` | higher | Not collected: always `null` |
 | `coverage` | `transitions_tested` | higher | The share of the journey's transitions that appear in `COVERAGE_FILES` for its current version. Counts: `tested`, `total` |
 | `inclusion` | `max_completion_gap_between_groups` | lower | Not collected: always `null` |
 
 - **Instances** count from the database, across all versions of the journey. Each is grouped by the channel of its `start` history entry.
+- **Fallbacks.** An instance that was shown a [fallback step](#fallback-steps) and then ended without success was left behind by the app, not the journey: it counts as `started` but not as `finished`, here or in `channels`. `fallbacks` counts, among the instances created in the period, those shown a fallback (`instances`) and those left behind (`stranded`).
 - **Transitions** are what analytics records: `(from, event, to)`, where `to` is the state the instance rests in. They are the start, `(null, "start", initial)`, and for every state that is neither final nor a decision state, every event of its `on`, of `anyState` and every timer, to its `target` and its `onError`. A decision state stands for every state its `always` entries can lead to, followed through further decisions, and a state with `onLoadError` stands for itself and that state.
 - **Rating.** A value at or better than `green` is green, at or better than `amber` is amber, and otherwise red. A dimension is `"no data"` when its value is `null` or the journey has no `health` block, and `"too few"` when it is effectiveness or efficiency and fewer than `min` instances finished.
 
@@ -274,7 +278,8 @@ The metric catalogue:
         "value": 0.6666666666666666, "status": "red", "counts": { "tested": 8, "total": 12 } }
     ],
     "untested": [ { "from": "add-client", "event": "timeout", "to": "abandoned" } ],
-    "channels": [ { "channel": "web", "started": 6, "finished": 1, "succeeded": 1 } ] } ] }
+    "channels": [ { "channel": "web", "started": 6, "finished": 1, "succeeded": 1 } ],
+    "fallbacks": { "instances": 0, "stranded": 0 } } ] }
 ```
 
 Journeys are sorted by id and dimensions are in the order of the table. `untested` is sorted by `from` (the start first), `event` and `to`, and is empty when coverage has no data. `channels` is sorted by `started`, most first, then by name.
@@ -288,10 +293,18 @@ One JSON line per transition, including the start of an instance and fired timer
 ```json
 { "name": "J-014.confirm-details.send", "journey": "J-014", "journeyVersion": 7, "instance": "…",
   "event": "send", "from": "confirm-details", "to": "invoice-sent", "outcome": "success",
-  "channel": "web", "at": "2026-12-09T10:00:00.000Z" }
+  "channel": "ios", "client": "com.example.atlas/1.4.0", "at": "2026-12-09T10:00:00.000Z" }
 ```
 
-`outcome` is `null` unless `to` is a final state.
+`outcome` is `null` unless `to` is a final state, and `client` is `null` without `Journey-Client`.
+
+And one when a step becomes a [fallback](#fallback-steps), with the components the app lacked. It is not a transition, so it has `state` instead of `from` and `to`, and coverage ignores it:
+
+```json
+{ "name": "J-014.confirm-details.fallback", "journey": "J-014", "journeyVersion": 7, "instance": "…",
+  "event": "fallback", "state": "confirm-details", "components": ["Form@4"],
+  "channel": "ios", "client": "com.example.atlas/1.3.0", "at": "2026-12-09T10:00:00.000Z" }
+```
 
 ### Calling other services
 

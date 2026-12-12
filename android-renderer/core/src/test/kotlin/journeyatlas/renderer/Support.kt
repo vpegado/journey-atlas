@@ -73,6 +73,7 @@ class Routes : Dispatcher() {
                 languages = { languages },
                 components = listOf("Button@1", "Form@3"),
                 headers = { mapOf("Authorization" to "Bearer t") },
+                client = "com.example.atlas/1.4.0",
             ),
         )
     }

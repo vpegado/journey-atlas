@@ -77,7 +77,7 @@ The engine sends a [fallback step](../engines/README.md#fallback-steps) when the
 
 `JourneyView` holds a `JourneyModel`, which does what the web renderer's server and `journey.js` do together:
 
-- **Requests** carry `Accept: application/vnd.journey-atlas+json; version=1`, `Accept-Language` from the user's languages, `Journey-Channel: ios`, `Journey-Components` from the registry, and the host's headers. Events send field values as JSON with the step's `ETag` in `If-Match`.
+- **Requests** carry `Accept: application/vnd.journey-atlas+json; version=1`, `Accept-Language` from the user's languages, `Journey-Channel: ios`, `Journey-Components` from the registry, `Journey-Client` with the app's bundle ID and version (or the renderer's `client`), and the host's headers. Events send field values as JSON with the step's `ETag` in `If-Match`.
 - **One step on screen.** A new state replaces the step; the same state again, such as a waiting step with a new status, is updated in place. Values typed into fields last until the step changes.
 - **A tap during a request** is sent once the step is updated, if the action is still offered; an automatic action is dropped.
 - **Other devices and windows.** While the journey is on screen and the app is active, the view follows the instance's [change stream](../engines/README.md#changes), and fetches the step when the stream is ahead. A fetch that finds the version on screen changes nothing.

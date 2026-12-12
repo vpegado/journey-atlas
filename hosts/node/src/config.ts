@@ -19,6 +19,8 @@ export interface Config {
   defaultLocale: string;
   coverageFiles: string[];
   inspector: boolean;
+  /** The oldest supported apps, which validation checks the journeys against. */
+  supportedApps: string;
   /** Node only: how many processes serve requests. */
   workers: number;
 }
@@ -41,6 +43,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     defaultLocale: env.DEFAULT_LOCALE ?? 'en',
     coverageFiles: list(env.COVERAGE_FILES ?? 'conformance/coverage.ndjson'),
     inspector: env.INSPECTOR === 'true',
+    supportedApps: fromRoot(env.SUPPORTED_APPS ?? 'design-system/supported.json'),
     workers: Math.max(1, Number(env.WORKERS ?? availableParallelism())),
   };
 }

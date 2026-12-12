@@ -228,6 +228,32 @@ public final class JourneyAtlas implements AutoCloseable {
             return compile().errors();
         }
 
+        /** A step an app cannot draw, even with every downgrade: the components it lacks after fitting. */
+        public record Unreachable(String journey, String state, List<String> components) {}
+
+        /**
+         * The steps an app with these components, such as "Button@1", would get as a fallback, sorted by
+         * journey and state. Only journeys that list the channel are checked. Hosts use it to keep a
+         * journey from reaching apps that cannot draw it; the definitions must validate.
+         */
+        public List<Unreachable> unreachable(String channel, List<String> components) {
+            Compiled c = compile();
+            Map<String, java.util.Set<Integer>> app = Schemas.parseAppComponents(String.join(",", components));
+            if (app == null) app = Map.of();
+            List<Unreachable> out = new ArrayList<>();
+            for (String id : c.journeys().keySet().stream().sorted().toList()) {
+                Journey journey = c.journeys().get(id);
+                if (!journey.channels().contains(channel)) continue;
+                for (String name : journey.states().keySet().stream().sorted().toList()) {
+                    Map<String, Object> view = journey.states().get(name).view();
+                    if (view == null) continue;
+                    List<String> lacking = c.schemas().missing(c.schemas().fit(view, app), app);
+                    if (!lacking.isEmpty()) out.add(new Unreachable(id, name, lacking));
+                }
+            }
+            return out;
+        }
+
         /** The ids of the journeys that compile, sorted. */
         public List<String> journeyIds() {
             return compile().journeys().keySet().stream().sorted().toList();

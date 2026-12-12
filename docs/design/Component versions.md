@@ -106,8 +106,8 @@ Negotiation only covers major versions, so a minor version must not break any ap
 
 ## Checked in CI
 
-- **The oldest supported app.** `design-system/supported.json` lists, per platform, the components of the oldest app version still supported. The renderer fixtures gain a second set, drawn with that list as `Journey-Components`. The native contract tests draw it with a registry limited to that list, and expect no fallback where a downgrade exists.
-- **Release order.** A journey that uses a major version the oldest supported app cannot reach, by a downgrade, fails the host's validation (`npm run validate`, `mix atlas.validate`, `--validate`) in CI, with the steps it affects. The journey can wait for the apps, or the change can declare that the fallback is accepted for that step.
+- **The oldest supported app.** `design-system/supported.json` lists, per platform, the components of the oldest app version still supported. The renderer fixtures gain a second set, drawn with that list as `Journey-Components`, kept under `oldest/` only where it differs from the first. The design system's tests on each platform check that every step of a journey offered there names only those components, or is an accepted fallback.
+- **Release order.** A journey that uses a major version the oldest supported app cannot reach, by a downgrade, fails the host's validation (`npm run validate`, `mix atlas.validate`, `--validate`) in CI, with the steps it affects. The journey can wait for the apps, or `supported.json` can accept the fallback for that step, with why. Only journeys that list the platform in `channels` are checked. The engines give hosts the steps an app cannot reach, as `unreachable` in their libraries.
 - **Conformance.** A test component with three kept majors and their downgrades, in `conformance/`, covers each rule above on all three engines.
 
 ## Delivery

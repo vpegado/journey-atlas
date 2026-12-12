@@ -26,6 +26,8 @@ Each file has the `request` it was made for, the response `headers` (`Content-La
 RENDERER_FIXTURES=write conformance/run.sh node
 ```
 
+Each step of a journey offered on iOS or Android is drawn a second time for the oldest supported app on that platform, with the components in [`design-system/supported.json`](../design-system/supported.json) as `Journey-Components`. Where that differs, as after a downgrade, the file is kept under `oldest/` at the same path, with `"components": "oldest"` in its `request`. A step that app would get as a fallback fails the check, unless `supported.json` accepts it; see [Release order](../design-system/README.md#release-order).
+
 ## Conformance journeys
 
 [`journeys/J-900.json`](journeys/J-900.json) exists only for these tests: it has a two-second timeout and messages that use ICU `plural` and `select`. Its copy is in [`copy.json`](copy.json). The suite also uses it for [fallback steps](../engines/README.md#fallback-steps): an app that sends only `Notice@1` lacks the `Button` inside it, and the runner sets `FALLBACK_PAUSE_MAX_MS` to 4 seconds, so the tests can see a paused timer resume and a pause end. [`journeys/J-905.json`](journeys/J-905.json) is the same journey with `"pausesOnFallback": false`. With `Journey-Client`, the suite checks that a fallback is one analytics event until the step is drawn again, and the health test sends five J-901 instances through a fallback to check they are counted apart.

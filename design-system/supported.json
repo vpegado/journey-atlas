@@ -1,0 +1,14 @@
+{
+  "description": "The oldest app version still supported on each platform, and the components it can draw. Hosts' validation fails on a journey step those apps would get as a fallback, unless accepted below. Changed by hand: see docs/design/Component versions.md.",
+  "platforms": {
+    "ios": {
+      "oldest": "1.0.0",
+      "components": ["Button@1", "Confirmation@1", "DateField@2", "Form@3", "LineItems@1", "MoneyField@1", "Notice@1", "QrCode@1", "ReviewAndConfirm@2", "SummaryItem@1", "SummaryList@2", "TextField@2", "Waiting@1"]
+    },
+    "android": {
+      "oldest": "1.0.0",
+      "components": ["Button@1", "Confirmation@1", "DateField@2", "Form@3", "LineItems@1", "MoneyField@1", "Notice@1", "QrCode@1", "ReviewAndConfirm@2", "SummaryItem@1", "SummaryList@2", "TextField@2", "Waiting@1"]
+    }
+  },
+  "accepted": {}
+}

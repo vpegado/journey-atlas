@@ -21,7 +21,9 @@ record Config(
         long fallbackPauseMaxMs,
         String defaultLocale,
         List<Path> coverageFiles,
-        boolean inspector) {
+        boolean inspector,
+        /** The oldest supported apps, which validation checks the journeys against. */
+        Path supportedApps) {
 
     static Config load(Map<String, String> env) {
         Path root = findRoot();
@@ -40,7 +42,8 @@ record Config(
                 Long.parseLong(env.getOrDefault("FALLBACK_PAUSE_MAX_MS", String.valueOf(30L * 24 * 3600 * 1000))),
                 env.getOrDefault("DEFAULT_LOCALE", "en"),
                 list(root, env.getOrDefault("COVERAGE_FILES", "conformance/coverage.ndjson")),
-                "true".equals(env.get("INSPECTOR")));
+                "true".equals(env.get("INSPECTOR")),
+                root.resolve(env.getOrDefault("SUPPORTED_APPS", "design-system/supported.json")));
     }
 
     private static List<Path> list(Path root, String value) {

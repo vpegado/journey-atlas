@@ -139,9 +139,22 @@ cd android-renderer && ./gradlew :design-system:testDebugUnitTest verifyPaparazz
    `npm run schema-changes` compares the schemas with `origin/main`, or the commit you give it, and fails on a change that needs a major version but has none; CI runs it on every pull request. Every enum prop names a `fallback`, one of its values, which the tests check. A major change needs a pattern impact check on every journey that uses the component.
 2. Update the element in `web/src/components/` and its entry in `web/src/mapping.ts`.
 3. Update the SwiftUI view in `ios/Sources/AtlasDesignSystem/Components/`, the Compose view in `android/src/main/kotlin/journeyatlas/designsystem/`, and their entry in `native-mapping.json`. A new major version is registered next to the old one, so apps keep drawing journeys that use either. The previous version's schema is kept too, renamed to `<Component>@<major>.json`, such as `Form@3.json`, so engines still accept journeys and apps that use it; the tests check the name and that it is below the current version. The new major declares a `downgrade` to the previous one, props renamed, dropped or mapped, so engines can draw a step in the old version for apps that only have that; or `"downgrade": { "none": "<why>" }` when it cannot be written, and the schema change check refuses a new major with neither. Retiring the old version later is a decision made by hand, by deleting the file.
-4. Run `npm run docs`, `npm run native`, `npm test`, both platforms' tests, and the [conformance suite](../conformance/) for each engine, since the engines validate journeys against the schemas. Record the snapshots again if a component looks different on purpose.
+4. If a journey on iOS or Android uses the new major, the oldest supported app cannot draw it until it has it, unless the downgrade reaches it: see [Release order](#release-order).
+5. Run `npm run docs`, `npm run native`, `npm test`, both platforms' tests, and the [conformance suite](../conformance/) for each engine, since the engines validate journeys against the schemas. Record the snapshots again if a component looks different on purpose.
 
 A new component follows the same steps, plus a new schema file, an element registered in `web/src/index.ts`, a view in each platform's registry, and an example in the gallery. The tests fail until the schema, mapping, element and both registries agree.
+
+## Release order
+
+[`supported.json`](supported.json) lists, for iOS and Android, the oldest app version still supported and every component and major version it can draw. It is changed by hand, when that app changes or stops being supported; a test checks it names only versions that are current or kept.
+
+Each host's validation (`npm run validate`, `mix atlas.validate`, `--validate`), which CI runs, fails on a step of a journey offered on that platform that the oldest app would get as a [fallback](../engines/README.md#fallback-steps), even with every downgrade, and names the step and the components it lacks. Either the journey waits until the apps have them and `supported.json` moves on, or the fallback is accepted for that step, with why:
+
+```json
+"accepted": { "J-014.confirm-details": "Shown on the web until the apps reach 1.3" }
+```
+
+The [renderer fixtures](../conformance/README.md#renderer-fixtures) are drawn again for the oldest apps, and both platforms' tests check that those apps can draw every step of their journeys.
 
 ## Open items
 

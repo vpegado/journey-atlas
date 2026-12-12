@@ -41,7 +41,7 @@ import Testing
     var seen = Set<String>()
     let files = FileManager.default.enumerator(at: Self.fixtures, includingPropertiesForKeys: nil)!
       .compactMap { $0 as? URL }.filter { $0.lastPathComponent.hasSuffix(".ios.json") }
-    #expect(files.count == 78)
+    #expect(files.filter { !$0.path.contains("/oldest/") }.count == 78)
     for url in files {
       let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
       let view = (json["representation"] as! [String: Any])["view"] as Any
@@ -66,6 +66,49 @@ import Testing
     #expect(field.inputType == .text)
     // Known values are read as themselves.
     #expect(try d.decode(ButtonProps.self, from: Data(#"{"label":"Delete","action":"delete","variant":"danger"}"#.utf8)).variant == .danger)
+  }
+
+  /// The oldest supported iOS app, with only the components in design-system/supported.json, draws
+  /// every step of the journeys offered on iOS: as the engines draw it for that app, under oldest/
+  /// when that differs, each step names only those components, or is an accepted fallback.
+  @Test func theOldestSupportedAppDrawsEveryStepOfItsJourneys() throws {
+    let repo = Self.fixtures.deletingLastPathComponent().deletingLastPathComponent()
+    func object(_ path: String) throws -> [String: Any] {
+      try JSONSerialization.jsonObject(with: Data(contentsOf: repo.appendingPathComponent(path))) as! [String: Any]
+    }
+    let supported = try object("design-system/supported.json")
+    let app = (supported["platforms"] as! [String: Any])["ios"] as! [String: Any]
+    let has = Set(app["components"] as! [String])
+    let accepted = (supported["accepted"] as? [String: Any]) ?? [:]
+    let current = Dictionary(uniqueKeysWithValues: atlasComponents.map { ($0.component, $0.major) })
+    func refs(_ v: Any, _ out: inout [String]) {
+      if let a = v as? [Any] { for x in a { refs(x, &out) } }
+      else if let o = v as? [String: Any] {
+        if let c = o["component"] as? String { out.append(c.contains("@") ? c : "\(c)@\(current[c] ?? 0)") }
+        for x in o.values { refs(x, &out) }
+      }
+    }
+    let files = FileManager.default.enumerator(at: Self.fixtures, includingPropertiesForKeys: nil)!
+      .compactMap { $0 as? URL }.filter { $0.lastPathComponent.hasSuffix(".ios.json") && !$0.path.contains("/oldest/") }
+    var checked = 0
+    for url in files {
+      let relative = String(url.path.dropFirst(Self.fixtures.path.count + 1))
+      let parts = relative.split(separator: "/").map(String.init)
+      let channels = try object("journeys/\(parts[0]).json")["channels"] as! [String]
+      guard channels.contains("ios") else { continue }
+      checked += 1
+      let old = Self.fixtures.appendingPathComponent("oldest/\(relative)")
+      let file = FileManager.default.fileExists(atPath: old.path) ? old : url
+      let representation = (try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any])["representation"] as! [String: Any]
+      if representation["fallback"] != nil {
+        #expect(accepted["\(parts[0]).\(parts[1])"] != nil, "\(relative) is a fallback for the oldest app")
+        continue
+      }
+      var found: [String] = []
+      refs(representation["view"] as Any, &found)
+      for ref in found { #expect(has.contains(ref), "\(relative): the oldest supported app cannot draw \(ref)") }
+    }
+    #expect(checked > 0)
   }
 
   @Test func tokensAndComponents() {

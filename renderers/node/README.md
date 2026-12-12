@@ -46,6 +46,7 @@ The handler also works as Express-style middleware: paths that are not the rende
 | `messages` | | More languages, or other text, for the renderer's own messages; see [Messages](#messages) |
 | `journeyList` | `true` | Whether `<basePath>/` lists the engine's journeys, each with a Start button |
 | `inspector` | `false` | Whether to serve the [journey inspector](#journey-inspector) under `<basePath>/inspector/` |
+| `editor` | `false` | With `inspector`, whether to offer the [journey editor](#journey-editor) under `<basePath>/inspector/journeys/{id}/edit` |
 | `log` | `console.log` | Receives one line per request, and warnings about views the mapping cannot show |
 
 ### What the design system provides
@@ -164,6 +165,16 @@ The inspector is a workspace, laid out like a component explorer: a sidebar list
 - **Sidebar.** Links to states keep the preview's language and width, but not its example. With [`public/workspace.js`](public/workspace.js), a search box above the tree finds journeys and states by name: `/` goes to it and Escape clears it.
 - **Panel.** With `workspace.js`, the panel's sections become tabs, which the arrow keys, Home and End move between; the tab chosen last is chosen again on the next state for the rest of the browser session. Without the script, the sections follow one another, each under its heading, and the sidebar lists everything.
 - **Pages** are in the first language of `Accept-Language` the renderer has text in, like the journey list, and styled by `renderer.css` and [`public/inspector.css`](public/inspector.css) from the same `--atlas-*` properties. They load neither the design system nor htmx, only `workspace.js`; only the frame loads the design system. On a narrow window the sidebar sits above the page.
+
+## Journey editor
+
+With `editor: true` as well as `inspector: true`, a journey's page in the inspector has an **Edit** link to `/inspector/journeys/{id}/edit`, where a person changes the journey in the browser and downloads the changed file to put in place of the one in the repository. Nothing on the server changes: the draft lives in the browser, and the change goes through review like any other. It needs the engine's [authoring endpoints](../../engines/README.md#authoring), which come with the engine's inspector option; without them the editor says so. The plan is [Journey editor](../../docs/design/Journey%20editor.md).
+
+- **The draft** is the journey's file, as the engine read it, parsed, plus any copy it adds. [`public/editor.js`](public/editor.js) keeps it in the browser's `localStorage`, so a reload keeps it. The renderer keeps no drafts: each change posts the draft and an operation, such as renaming a state, to the same address, and the renderer applies it with [`src/draft.ts`](src/draft.ts), checks the result with the engine, and answers with the redrawn editor and the new draft. **Download draft** and **Open draft** move a draft between browsers; that file is not one for the repository. When the journey's file has changed since the draft was started, the editor says so and offers to keep the draft or start again.
+- **Operations** keep the journey consistent. Renaming a state renames it in `initial`, the stages, and every transition that leads to it; a state something leads to cannot be deleted, and the editor says from where; renaming an event renames the view's actions that fire it, found through the component schemas' `action` props. A transition with only a target is written as the state's name, as the journey files here write it.
+- **What is shown** follows the address's hash: `#journey` for the record, stages, states, timers and guards; `#state=<name>` for a state's events or branches; `#problems` for the engine's validation errors, each linked to its state; and `#download`. A node on the flow chart, which is drawn from the draft, selects its state, and so does an action in the state's preview, which the engine draws from the draft with its first example.
+- **Download** needs a draft without validation errors, except a guard, side effect or provider the host does not implement yet, which is listed as work for the host. It asks who made the change and why, for a new entry at the top of `history`, raises `version` by one, and shows each file's changes as a line diff before its download link. The files are written in the [canonical JSON layout](src/json-layout.ts), so a file differs from the original only where the draft does.
+- **Pages** are in the language of `Accept-Language`, like the inspector's, and need `editor.js`: without it the editor shows the file as it is and cannot change it.
 
 ## Developing it
 

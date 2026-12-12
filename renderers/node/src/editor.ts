@@ -1,0 +1,376 @@
+// The journey editor: a mode of the inspector at <basePath>/inspector/journeys/{id}/edit, where a
+// person changes a journey in the browser and downloads the changed files. The draft lives in the
+// browser; each change is posted here with the draft, applied by draft.ts, checked by the engine,
+// and answered with the redrawn editor and the new draft. Nothing here changes a file or the engine.
+// See docs/design/Journey editor.md.
+import { apply, forDownload, hashText, journeyText, lineDiff, OperationRefused, startDraft } from './draft.ts';
+import type { ActionProps, DiffLine, Draft, JsonObject, Operation } from './draft.ts';
+import { EngineClient } from './engine.ts';
+import type { AuthoringOptions, DefinitionTransition, JourneyDefinition, SourceFile } from './engine.ts';
+import { flowChart } from './flow.ts';
+import type { WebMapping } from './mapping.ts';
+import type { MessageKey, Messages } from './messages.ts';
+import type { PageKind } from './pages.ts';
+import { escapeHtml, renderNode, renderNotice } from './render.ts';
+import type { Json, RenderContext } from './render.ts';
+
+export interface EditorOptions {
+  engine: EngineClient;
+  base: string;
+  messages: Messages;
+  mapping: WebMapping;
+  page: (title: string, locale: string, body: string, kind?: PageKind) => string;
+  warn: (text: string) => void;
+  /** The inspector's sidebar, with the journey marked. */
+  sidebar: (locale: string, id: string) => Promise<string>;
+  /** Today, as YYYY-MM-DD, for the history entry. For tests. */
+  today?: () => string;
+}
+
+/** What the browser posts: the draft, or none to start from the file, what is shown, and an operation. */
+export interface EditRequest {
+  draft?: Draft | null;
+  select?: string;
+  op?: Operation | null;
+}
+
+/** What the editor answers a post with: the redrawn editor, and the draft to keep. */
+export interface EditAnswer {
+  html: string;
+  draft: Draft;
+  select: string;
+}
+
+export const EDIT = /^\/inspector\/journeys\/([^/]+)\/edit$/;
+
+const h = escapeHtml;
+const isObject = (v: Json | undefined): v is { [key: string]: Json } => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** Only an operation that needs no engine to reject it: the host implements guards, services and providers. */
+const HOST_WORK = /has no implementation in this engine/;
+
+/** The journey file in the definition's form, every transition as an object, for the flow chart. */
+export function toDefinition(journey: JsonObject): JourneyDefinition {
+  const def = structuredClone(journey) as unknown as JourneyDefinition;
+  const asTransition = (t: unknown) => (typeof t === 'string' ? { target: t } : t) as DefinitionTransition;
+  def.machine ??= { initial: '', states: {} } as JourneyDefinition['machine'];
+  def.machine.states ??= {};
+  def.locales ??= [];
+  for (const state of Object.values(def.machine.states)) {
+    if (state.on) state.on = Object.fromEntries(Object.entries(state.on).map(([e, t]) => [e, asTransition(t)]));
+    if (state.always) state.always = state.always.map(asTransition);
+  }
+  if (def.machine.anyState) def.machine.anyState = Object.fromEntries(Object.entries(def.machine.anyState).map(([e, t]) => [e, asTransition(t)]));
+  return def;
+}
+
+/** The state a validation error is about, from its `states.<name>` path, if it names one. */
+export const stateOfError = (error: string): string | null => /\bstates\.([A-Za-z0-9_-]+)/.exec(error)?.[1] ?? null;
+
+export function createEditor({ engine, base, messages, mapping, page, warn, sidebar, today = () => new Date().toISOString().slice(0, 10) }: EditorOptions) {
+  const root = `${base}/inspector`;
+  const enc = encodeURIComponent;
+  const editHref = (id: string) => `${root}/journeys/${enc(id)}/edit`;
+
+  /** The props of each component that name an action, from its schema. */
+  function actionPropsOf(authoring: AuthoringOptions | null): ActionProps {
+    const byName = new Map<string, string[]>();
+    for (const c of authoring?.components ?? []) {
+      const major = c.version.split('.')[0];
+      const props = Object.entries(c.props ?? {}).filter(([, p]) => p.type === 'action').map(([name]) => name);
+      byName.set(`${c.component}@${major}`, props);
+      byName.set(c.component, props);
+    }
+    return (component) => byName.get(component) ?? byName.get(component.split('@')[0]!) ?? ['action'];
+  }
+
+  const copyEntries = (draft: Draft) => Object.fromEntries(Object.entries(draft.copy).map(([k, c]) => [k, c.entry]));
+
+  /** The context a state's preview uses: its own first example, else the journey's, else none. */
+  function contextFor(journey: JsonObject, state: string): { [key: string]: Json } {
+    const s = (journey.machine as JsonObject | undefined)?.states as { [k: string]: JsonObject } | undefined;
+    const own = s?.[state]?.examples;
+    for (const examples of [own, journey.examples]) {
+      if (isObject(examples)) {
+        const first = Object.values(examples)[0];
+        if (isObject(first)) return first;
+      }
+    }
+    return {};
+  }
+
+  /** The preview frame of a state of the draft, as srcdoc, or a notice when it has no view or the draft does not validate. */
+  async function previewFrame(draft: Draft, state: string, acceptLanguage: string | undefined, locale: string): Promise<string> {
+    const t = (key: MessageKey) => messages.text(key, locale);
+    const result = await engine.previewDraft(base, { journey: draft.journey, copy: copyEntries(draft), state, context: contextFor(draft.journey, state) }, acceptLanguage);
+    if (!result) return '';
+    if ('errors' in result) return `<p class="inspector-muted">${h(t('editor.problemsCount').replace('{count}', String(result.errors.length)))}</p>`;
+    const { preview } = result;
+    if (!preview.view) return `<p class="inspector-muted">${h(t('editor.noPreview'))}</p>`;
+    const ctx: RenderContext = { mapping, messages, locale: result.locale, context: preview.context, actions: new Set(Object.keys(preview.actions)), warn };
+    // An action in the preview selects the state it leads to, through the editor page's address.
+    const targets = Object.fromEntries(Object.entries(preview.actions).map(([event, a]) => [event, `#state=${enc(a.target)}`]));
+    const body = `<section id="journey" lang="${h(result.locale)}" data-journey="${h(draft.id)}" data-state="${h(state)}" data-targets="${h(JSON.stringify(targets))}">${renderNode(preview.view, ctx, undefined, ' data-step')}</section>`;
+    const doc = page(state, result.locale, body, 'frame');
+    return `<iframe class="inspector-frame editor-frame" srcdoc="${h(doc)}" title="${h(t('inspector.previewOf').replace('{state}', state))}"></iframe>`;
+  }
+
+  // Small builders for the panel's forms. Every form names its operation; editor.js posts its fields with the draft.
+  const option = (value: string, label: string, selected: boolean) => `<option value="${h(value)}"${selected ? ' selected' : ''}>${h(label)}</option>`;
+  const select = (name: string, values: string[], current: string | undefined, label: string, blank: string | null = null) =>
+    `<label>${h(label)} <select name="${h(name)}">${blank !== null ? option('', blank, !current) : ''}${values.map((v) => option(v, v, v === current)).join('')}</select></label>`;
+  const input = (name: string, value: string, label: string, extra = '') =>
+    `<label>${h(label)} <input name="${h(name)}" value="${h(value)}"${extra}></label>`;
+  const hidden = (fields: Record<string, string>) => Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${h(k)}" value="${h(v)}">`).join('');
+  const form = (op: string, fields: Record<string, string>, inner: string, button: string, cls = '') =>
+    `<form class="editor-form${cls ? ` ${cls}` : ''}" data-op="${h(op)}">${hidden(fields)}${inner}<button type="submit">${h(button)}</button></form>`;
+
+  function journeyTab(draft: Draft, def: JourneyDefinition, t: (k: MessageKey) => string): string {
+    const j = draft.journey;
+    const text = (v: Json | undefined) => (typeof v === 'string' ? v : Array.isArray(v) ? v.join(', ') : '');
+    const trio = isObject(j.trio) ? j.trio : {};
+    const fields: [string, MessageKey, string][] = [
+      ['name', 'editor.name', text(j.name)],
+      ['goal', 'inspector.goal', text(j.goal)],
+      ['persona', 'inspector.persona', text(j.persona)],
+      ['tier', 'inspector.tier', text(j.tier)],
+      ['lifecycle', 'inspector.lifecycle', text(j.lifecycle)],
+      ['channels', 'inspector.channels', text(j.channels)],
+      ['locales', 'inspector.locales', text(j.locales)],
+      ['trio.owner', 'editor.trio.owner', text(trio.owner)],
+      ['trio.ux', 'editor.trio.ux', text(trio.ux)],
+      ['trio.engineering', 'editor.trio.engineering', text(trio.engineering)],
+    ];
+    const record = fields
+      .map(([field, key, value]) => form('record.set', { field }, input('value', value, t(key), field === 'channels' || field === 'locales' ? ` aria-description="${h(t('editor.list'))}"` : ''), t('editor.save')))
+      .join('\n');
+    const names = Object.keys(def.machine.states);
+    const stages = (def.stages ?? []).map((s) =>
+      `<li><strong>${h(s.id)}</strong>: ${s.states.map((n) => `<a href="#state=${h(enc(n))}">${h(n)}</a>`).join(', ') || h(t('inspector.none'))}
+${form('stage.rename', { stage: s.id }, input('to', s.id, t('editor.newName'), ' required'), t('editor.rename'))}
+${form('stage.delete', { stage: s.id }, '', t('editor.delete'), 'editor-danger')}</li>`).join('\n');
+    const stageIds = (def.stages ?? []).map((s) => s.id);
+    const anyState = Object.entries(def.machine.anyState ?? {}).map(([event, tr]) =>
+      `<li>${form('anyState.set', { event }, `<code>${h(event)}</code> ${select('target', names, tr.target, t('inspector.leadsTo'))} ${input('after', tr.after ?? '', t('editor.after'))}`, t('editor.save'))}
+${form('anyState.delete', { event }, '', t('editor.delete'), 'editor-danger')}</li>`).join('\n');
+    const guards = Object.entries(def.machine.guards ?? {}).map(([g, d]) => `<li><code>${h(g)}</code>: ${h(d)}</li>`).join('');
+    return `<h2>${h(t('editor.record'))}</h2>
+<div class="editor-forms">${record}</div>
+<h2>${h(t('editor.stages'))}</h2>
+<ul class="editor-list">${stages}</ul>
+${form('stage.add', {}, input('stage', '', t('editor.name'), ' required'), t('editor.newStage'))}
+<h2>${h(t('inspector.states'))}</h2>
+<ul class="editor-list">${names.map((n) => `<li><a href="#state=${h(enc(n))}">${h(n)}</a></li>`).join('')}</ul>
+${form('state.add', {}, `${input('name', '', t('editor.name'), ' required')} ${select('kind', ['step', 'decision', 'final'], 'step', t('inspector.kind'))} ${select('stage', stageIds, undefined, t('inspector.stage'), t('inspector.noStage'))} ${input('outcome', '', t('editor.outcome'))}`, t('editor.newState'))}
+<h2>${h(t('inspector.anyState'))}</h2>
+<ul class="editor-list">${anyState}</ul>
+${form('anyState.set', {}, `${input('event', '', t('inspector.event'), ' required')} ${select('target', names, undefined, t('inspector.leadsTo'))} ${input('after', '', t('editor.after'))}`, t('editor.add'))}
+<h2>${h(t('editor.guards'))}</h2>
+<ul class="editor-list">${guards}</ul>
+${form('guard.declare', {}, `${input('guard', '', t('inspector.guard'), ' required')} ${input('description', '', t('editor.description'), ' required')}`, t('editor.declareGuard'))}`;
+  }
+
+  function stateTab(draft: Draft, def: JourneyDefinition, name: string | null, authoring: AuthoringOptions | null, t: (k: MessageKey) => string): string {
+    const s = name ? def.machine.states[name] : undefined;
+    if (!name || !s) return `<p>${h(t('editor.pickState'))}</p>`;
+    const names = Object.keys(def.machine.states);
+    const guards = [...new Set([...Object.keys(def.machine.guards ?? {}), ...(authoring?.guards ?? [])])].sort();
+    const services = authoring?.services ?? [];
+    const stageIds = (def.stages ?? []).map((st) => st.id);
+    const stage = def.stages?.find((st) => st.states.includes(name))?.id;
+    const kind = s.type === 'final' ? 'final' : s.always ? 'decision' : 'step';
+    const head = `<h2>${h(name)} <span class="inspector-tag">${h(t(`inspector.${kind}`))}</span>${def.machine.initial === name ? ` <span class="inspector-tag">${h(t('inspector.initial'))}</span>` : ''}</h2>
+<div class="editor-forms">
+${form('state.rename', { state: name }, input('to', name, t('editor.newName'), ' required'), t('editor.rename'))}
+${form('state.stage', { state: name }, select('stage', stageIds, stage, t('inspector.stage'), t('inspector.noStage')), t('editor.save'))}
+<div class="editor-row">
+${form('state.move', { state: name, direction: 'up' }, '', t('editor.up'))}
+${form('state.move', { state: name, direction: 'down' }, '', t('editor.down'))}
+${def.machine.initial === name ? '' : form('state.initial', { state: name }, '', t('editor.makeInitial'))}
+${form('state.delete', { state: name }, '', t('editor.delete'), 'editor-danger')}
+</div>
+</div>`;
+    if (kind === 'final') {
+      return `${head}\n${form('state.outcome', { state: name }, input('outcome', s.outcome ?? '', t('editor.outcome'), ' required'), t('editor.save'))}`;
+    }
+    const transitionFields = (tr: Partial<DefinitionTransition>) =>
+      `${select('target', names, tr.target, t('inspector.leadsTo'))} ${select('guard', guards, tr.guard ?? undefined, t('inspector.guard'), t('inspector.none'))}`;
+    if (kind === 'decision') {
+      const branches = (s.always ?? []).map((tr, i) =>
+        `<li>${form('branch.set', { state: name, index: String(i) }, transitionFields(tr), t('editor.save'))}
+${form('branch.move', { state: name, index: String(i), direction: 'up' }, '', t('editor.up'))}
+${form('branch.move', { state: name, index: String(i), direction: 'down' }, '', t('editor.down'))}
+${form('branch.delete', { state: name, index: String(i) }, '', t('editor.delete'), 'editor-danger')}</li>`).join('\n');
+      return `${head}
+<h3>${h(t('editor.branches'))}</h3>
+<ol class="editor-list">${branches}</ol>
+${form('branch.set', { state: name, index: '' }, transitionFields({}), t('editor.newBranch'))}`;
+    }
+    const fields = (event: string, tr: Partial<DefinitionTransition>) =>
+      `${input('event', event, t('inspector.event'), ' required')} ${transitionFields(tr)} ${select('invoke', services, tr.invoke ?? undefined, t('inspector.invoke'), t('inspector.none'))} ` +
+      `${select('onError', names, tr.onError ?? undefined, t('inspector.onError'), t('inspector.none'))} ` +
+      `<label><input type="checkbox" name="checkRequired" value="true"${tr.checkRequired === false ? '' : ' checked'}> ${h(t('inspector.checkRequired'))}</label>`;
+    const events = Object.entries(s.on ?? {}).map(([event, tr]) =>
+      `<li>${form('transition.set', { state: name, from: event }, fields(event, tr), t('editor.save'))}
+${form('transition.delete', { state: name, event }, '', t('editor.delete'), 'editor-danger')}</li>`).join('\n');
+    return `${head}
+<h3>${h(t('inspector.waysOut'))}</h3>
+<ul class="editor-list">${events}</ul>
+${form('transition.set', { state: name }, fields('', {}), t('editor.newEvent'))}`;
+  }
+
+  function problemsTab(errors: string[], t: (k: MessageKey) => string): string {
+    if (!errors.length) return `<p class="editor-valid">${h(t('editor.valid'))}</p>`;
+    return `<ul class="editor-problems">${errors.map((e) => {
+      const state = stateOfError(e);
+      return `<li>${h(e)}${state ? ` <a href="#state=${h(enc(state))}">${h(state)}</a>` : ''}</li>`;
+    }).join('')}</ul>`;
+  }
+
+  function diffHtml(before: string, after: string): string {
+    const lines = lineDiff(before, after);
+    return `<pre class="editor-diff"><code>${lines
+      .map((l: DiffLine | null) => (l === null ? '<span class="editor-diff-gap">…</span>' : `<span data-diff="${l.kind === '+' ? 'add' : l.kind === '-' ? 'remove' : 'keep'}">${h(`${l.kind} ${l.text}`)}</span>`))
+      .join('')}</code></pre>`;
+  }
+
+  /** The Download tab: a form for the history entry, then the files with their diffs, once asked for. */
+  function downloadTab(draft: Draft, source: SourceFile, copySources: SourceFile[], errors: string[], prepared: { author: string; reason: string } | null, t: (k: MessageKey) => string): string {
+    const blocking = errors.filter((e) => !HOST_WORK.test(e));
+    const hostWork = errors.filter((e) => HOST_WORK.test(e));
+    if (blocking.length) return `<p>${h(t('editor.blocked'))}</p>\n${problemsTab(blocking, t)}`;
+    const changed = journeyText(draft) !== source.text || Object.keys(draft.copy).length > 0;
+    if (!changed) return `<p>${h(t('editor.noChanges'))}</p>`;
+    const ask = form('download', {}, `${input('author', prepared?.author ?? '', t('editor.author'), ' required')} ${input('reason', prepared?.reason ?? '', t('editor.reason'), ' required size="60"')}`, t('editor.prepare'));
+    const work = hostWork.length ? `<p>${h(t('editor.hostWork'))}</p>\n${problemsTab(hostWork, t)}` : '';
+    if (!prepared) return `${work}\n${ask}`;
+    const journey = forDownload(draft.journey, { ...prepared, date: today() });
+    const files: { path: string; before: string; after: string }[] = [{ path: source.path, before: source.text, after: journeyText({ ...draft, journey }) }];
+    for (const file of copySources) {
+      const entries = Object.entries(draft.copy).filter(([, c]) => c.file === file.path);
+      if (!entries.length) continue;
+      const catalog = JSON.parse(file.text) as JsonObject;
+      for (const [key, c] of entries) catalog[key] = c.entry;
+      files.push({ path: file.path, before: file.text, after: journeyText({ ...draft, journey: catalog }) });
+    }
+    const links = files.map((f) => {
+      const name = f.path.split('/').at(-1)!;
+      return `<li><a class="editor-download" download="${h(name)}" href="data:application/json;charset=utf-8,${h(enc(f.after))}">${h(name)}</a> → <code>${h(f.path)}</code>
+${diffHtml(f.before, f.after)}</li>`;
+    });
+    return `${work}
+${ask}
+<p>${h(t('editor.version').replace('{version}', String(journey.version)))}</p>
+<p>${h(t('editor.whereFiles'))}</p>
+<ul class="editor-files">${links.join('\n')}</ul>
+<p>${h(t('editor.thenRun'))}</p>`;
+  }
+
+  /** The editor's workspace for a draft: the chart and preview, and the panel's tabs. */
+  async function workspace(draft: Draft, select: string, acceptLanguage: string | undefined, locale: string, opts: { notice?: { tone: 'info' | 'critical'; text: string }; prepared?: { author: string; reason: string } | null } = {}): Promise<string> {
+    const t = (key: MessageKey) => messages.text(key, locale);
+    const [source, copySources, authoring, errors] = await Promise.all([
+      engine.source(base, draft.id),
+      engine.copySource(base),
+      engine.authoring(base),
+      engine.validateDraft(base, draft.journey, copyEntries(draft)),
+    ]);
+    const def = toDefinition(draft.journey);
+    const state = select.startsWith('state=') ? decodeURIComponent(select.slice(6)) : null;
+    const shownState = state && def.machine.states[state] ? state : null;
+    const tab = shownState ? 'state' : select === 'problems' || select === 'download' ? select : 'journey';
+    let chart: string;
+    try {
+      chart = flowChart(def, {
+        href: (s) => `#state=${enc(s)}`,
+        title: t('inspector.flowTitle').replace('{journey}', def.name ?? def.id),
+        description: t('inspector.flowDescription'),
+        words: { otherwise: t('inspector.otherwise'), onError: t('inspector.onError').toLowerCase(), onLoadError: t('inspector.onLoadError') },
+      });
+    } catch {
+      chart = '';
+    }
+    const changedOnServer = source && draft.base !== hashText(source.text);
+    const banner = changedOnServer
+      ? `<div class="editor-banner" role="alert"><p>${h(t('editor.changed'))}</p><button type="button" data-editor="keep">${h(t('editor.keep'))}</button> <button type="button" data-editor="restart">${h(t('editor.restart'))}</button> <button type="button" data-editor="save-draft">${h(t('editor.saveDraft'))}</button></div>`
+      : '';
+    const ctx: RenderContext = { mapping: {}, messages, locale, context: {}, actions: new Set() };
+    const notice = opts.notice ? renderNotice(opts.notice.tone, opts.notice.text, ctx) : '';
+    const tabs: [string, string, string][] = [
+      ['journey', t('editor.journeyTab'), journeyTab(draft, def, t)],
+      ['state', t('editor.stateTab'), stateTab(draft, def, shownState, authoring, t)],
+      ['problems', `${t('editor.problems')} (${errors.length})`, problemsTab(errors, t)],
+      ['download', t('editor.download'), source ? downloadTab(draft, source, copySources ?? [], errors, opts.prepared ?? null, t) : ''],
+    ];
+    const tabList = tabs.map(([key, label]) => `<a href="#${key === 'state' && shownState ? `state=${h(enc(shownState))}` : key}" role="tab" aria-selected="${key === tab}">${h(label)}</a>`).join('');
+    const preview = shownState ? await previewFrame(draft, shownState, acceptLanguage, locale) : '';
+    return `${banner}${notice}
+<div class="editor-canvas">
+<figure class="inspector-flow">${chart}</figure>
+${preview ? `<div class="editor-preview"><h2>${h(t('editor.preview'))}</h2>${preview}</div>` : ''}
+</div>
+<div class="editor-panel">
+<nav class="editor-tabs" role="tablist">${tabList}</nav>
+${tabs.map(([key, , content]) => `<section class="editor-tab" data-tab="${key}"${key === tab ? '' : ' hidden'}>\n${content}\n</section>`).join('\n')}
+</div>`;
+  }
+
+  /** `…/edit`: the editor's page, started from the journey's file; editor.js swaps in a stored draft. */
+  async function editPage(id: string, locale: string, acceptLanguage: string | undefined): Promise<{ status: number; html: string }> {
+    const t = (key: MessageKey) => messages.text(key, locale);
+    const source = await engine.source(base, id);
+    const nav = await sidebar(locale, id);
+    const shell = (title: string, main: string) =>
+      page(title, locale, `<div class="atlas-inspector inspector-shell">\n${nav}<main class="inspector-main" data-layout="editor">\n${main}\n</main>\n</div>`, 'editor');
+    if (!source) {
+      const ctx: RenderContext = { mapping: {}, messages, locale, context: {}, actions: new Set() };
+      return { status: 404, html: shell(t('editor.edit'), `<h1>${h(t('editor.edit'))}</h1>\n${renderNotice('critical', t('editor.off'), ctx)}`) };
+    }
+    const draft = startDraft(source.path, source.text);
+    const name = typeof draft.journey.name === 'string' ? draft.journey.name : id;
+    const main = `<div class="inspector-toolbar">
+<div class="inspector-heading"><h1>${h(t('editor.editing').replace('{journey}', name))} <span class="journey-id">${h(id)}</span></h1>
+<p class="inspector-facts">${h(t('editor.draftNote'))}</p></div>
+<div class="editor-actions"><button type="button" data-editor="save-draft">${h(t('editor.saveDraft'))}</button> <label class="editor-open">${h(t('editor.openDraft'))} <input type="file" accept="application/json,.json" data-editor="open-draft"></label> <button type="button" data-editor="restart" class="editor-danger">${h(t('editor.discard'))}</button></div>
+</div>
+<div id="atlas-editor" class="editor-workspace" data-endpoint="${h(editHref(id))}" data-journey="${h(id)}" data-base="${h(draft.base)}">
+${await workspace(draft, 'journey', acceptLanguage, locale)}
+</div>
+<script type="application/json" id="atlas-draft">${JSON.stringify(draft).replace(/</g, '\\u003c')}</script>`;
+    return { status: 200, html: shell(`${t('editor.edit')}: ${name}`, main) };
+  }
+
+  /** A post to `…/edit`: applies the operation to the draft, if any, and redraws. */
+  async function editPost(id: string, request: EditRequest, locale: string, acceptLanguage: string | undefined): Promise<{ status: number; answer: EditAnswer } | null> {
+    const source = await engine.source(base, id);
+    if (!source) return null;
+    let draft = request.draft && request.draft.id === id && isObject(request.draft.journey as Json) ? request.draft : startDraft(source.path, source.text);
+    let select = request.select || 'journey';
+    let notice: { tone: 'info' | 'critical'; text: string } | undefined;
+    let prepared: { author: string; reason: string } | null = null;
+    const op = request.op;
+    if (op?.op === 'rebase') draft = { ...draft, base: hashText(source.text) };
+    else if (op?.op === 'download') {
+      prepared = { author: op.author?.trim() ?? '', reason: op.reason?.trim() ?? '' };
+      if (!prepared.author || !prepared.reason) prepared = null;
+      select = 'download';
+    } else if (op) {
+      try {
+        const authoring = await engine.authoring(base);
+        const result = apply(draft.journey, op, actionPropsOf(authoring));
+        draft = { ...draft, journey: result.journey };
+        if (result.notes.length) notice = { tone: 'info', text: result.notes.join('. ') };
+        // Follow a renamed or new state; leave a deleted one.
+        if (op.op === 'state.rename' && op.to) select = `state=${enc(op.to.trim())}`;
+        if (op.op === 'state.add' && op.name) select = `state=${enc(op.name.trim())}`;
+        if (op.op === 'state.delete') select = 'journey';
+      } catch (e) {
+        if (!(e instanceof OperationRefused)) throw e;
+        notice = { tone: 'critical', text: e.message };
+      }
+    }
+    const html = await workspace(draft, select, acceptLanguage, locale, { ...(notice ? { notice } : {}), prepared });
+    return { status: 200, answer: { html, draft, select } };
+  }
+
+  return { editPage, editPost };
+}

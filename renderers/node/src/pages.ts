@@ -33,7 +33,7 @@ export interface JourneySummary {
 }
 
 /** What a page is for, which decides what it loads; see `page`. */
-export type PageKind = 'step' | 'inspector' | 'frame';
+export type PageKind = 'step' | 'inspector' | 'editor' | 'frame';
 
 /** A script a page loads: an asset name or a URL, as a module unless `module` is false. */
 export type Script = string | { src: string; module?: boolean };
@@ -94,14 +94,16 @@ export function createPages(opts: PagesOptions) {
    * A full HTML document around a body. A `step` page, the default, loads the design system and
    * htmx, and puts the body in `<main>`; an `inspector` page loads neither, only the renderer's
    * styles and the inspector's workspace script, and its body brings its own `<main>`; a `frame`,
-   * a preview in the inspector, loads the design system and inspector.js in place of htmx.
+   * a preview in the inspector, loads the design system and inspector.js in place of htmx; an
+   * `editor` page is an inspector page with the journey editor's script too.
    */
   function page(title: string, locale: string, body: string, kind: PageKind = 'step'): string {
-    const own = kind === 'inspector' ? ['renderer.css', 'inspector.css'] : ['renderer.css'];
-    const styles = [...(kind === 'inspector' ? [] : opts.stylesheets.map(url)), ...own.map((name) => `${base}/assets/renderer/${name}`)]
+    const workspace = kind === 'inspector' || kind === 'editor';
+    const own = workspace ? ['renderer.css', 'inspector.css'] : ['renderer.css'];
+    const styles = [...(workspace ? [] : opts.stylesheets.map(url)), ...own.map((name) => `${base}/assets/renderer/${name}`)]
       .map((href) => `<link rel="stylesheet" href="${attr(href)}">`)
       .join('\n');
-    const designSystem = kind === 'inspector' ? [] : opts.scripts
+    const designSystem = workspace ? [] : opts.scripts
       .map((s) => (typeof s === 'string' ? { src: s, module: true } : s))
       .map((s) => `<script${s.module === false ? '' : ' type="module"'} src="${attr(url(s.src))}"></script>`);
     const renderer =
@@ -113,7 +115,10 @@ export function createPages(opts: PagesOptions) {
           ]
         : kind === 'frame'
           ? [`<script src="${base}/assets/renderer/inspector.js" data-action-event="${attr(actionEvent)}"></script>`]
-          : [`<script src="${base}/assets/renderer/workspace.js" defer></script>`];
+          : [
+              `<script src="${base}/assets/renderer/workspace.js" defer></script>`,
+              ...(kind === 'editor' ? [`<script src="${base}/assets/renderer/editor.js" defer></script>`] : []),
+            ];
     return `<!doctype html>
 <html lang="${attr(locale)}">
 <head>
@@ -124,7 +129,7 @@ ${styles}
 ${[...designSystem, ...renderer].join('\n')}
 </head>
 <body>
-${kind === 'inspector' ? body : `<main>${body}</main>`}
+${workspace ? body : `<main>${body}</main>`}
 </body>
 </html>
 `;

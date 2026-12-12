@@ -40,6 +40,8 @@ A change to the shared contract goes into all three engines and `engines/README.
 
 A change to a journey, its copy or what the engines draw also changes the [renderer fixtures](conformance/README.md#renderer-fixtures): write them again with `RENDERER_FIXTURES=write conformance/run.sh node`, or the conformance suite fails.
 
+Journey files and the copy catalog keep one JSON layout, which the journey editor writes and the renderer's tests check: write it with `node renderers/node/scripts/json-layout.ts --write journeys/*.json copy/catalog.json`.
+
 A journey on iOS or Android must be drawable by the oldest supported app in [`design-system/supported.json`](design-system/supported.json), or the hosts' validation fails: see [Release order](design-system/README.md#release-order).
 
 ## Commits and pull requests

@@ -12,52 +12,19 @@
     "ux": "designer-financial-crime",
     "engineering": "tl-financial-crime"
   },
-  "channels": [
-    "web",
-    "ios",
-    "android"
-  ],
-  "locales": [
-    "en",
-    "sv"
-  ],
+  "channels": ["web", "ios", "android"],
+  "locales": ["en", "sv"],
   "health": {
-    "effectiveness": {
-      "metric": "success_rate",
-      "green": 0.85,
-      "amber": 0.7
-    },
-    "efficiency": {
-      "metric": "median_minutes_to_final",
-      "green": 5,
-      "amber": 10
-    },
-    "satisfaction": {
-      "metric": "task_csat",
-      "green": 4.2,
-      "amber": 3.8
-    },
-    "coverage": {
-      "metric": "transitions_tested",
-      "green": 1.0,
-      "amber": 0.8
-    },
-    "inclusion": {
-      "metric": "max_completion_gap_between_groups",
-      "green": 0.05,
-      "amber": 0.1
-    }
+    "effectiveness": { "metric": "success_rate", "green": 0.85, "amber": 0.7 },
+    "efficiency": { "metric": "median_minutes_to_final", "green": 5, "amber": 10 },
+    "satisfaction": { "metric": "task_csat", "green": 4.2, "amber": 3.8 },
+    "coverage": { "metric": "transitions_tested", "green": 1, "amber": 0.8 },
+    "inclusion": { "metric": "max_completion_gap_between_groups", "green": 0.05, "amber": 0.1 }
   },
   "context": {
-    "transfer": {
-      "$ref": "schemas/context/transfer.json"
-    },
-    "explanation": {
-      "$ref": "schemas/context/explanation.json"
-    },
-    "amlCase": {
-      "$ref": "schemas/context/aml-case.json"
-    }
+    "transfer": { "$ref": "schemas/context/transfer.json" },
+    "explanation": { "$ref": "schemas/context/explanation.json" },
+    "amlCase": { "$ref": "schemas/context/aml-case.json" }
   },
   "examples": {
     "filled-in": {
@@ -75,37 +42,13 @@
     "empty": {}
   },
   "stages": [
-    {
-      "id": "request",
-      "states": [
-        "payment"
-      ]
-    },
-    {
-      "id": "explain",
-      "states": [
-        "origin",
-        "review",
-        "send-failed"
-      ]
-    },
-    {
-      "id": "done",
-      "states": [
-        "submitted",
-        "reported",
-        "expired"
-      ]
-    }
+    { "id": "request", "states": ["payment"] },
+    { "id": "explain", "states": ["origin", "review", "send-failed"] },
+    { "id": "done", "states": ["submitted", "reported", "expired"] }
   ],
   "machine": {
     "initial": "payment",
-    "anyState": {
-      "timeout": {
-        "after": "P14D",
-        "target": "expired"
-      }
-    },
+    "anyState": { "timeout": { "after": "P14D", "target": "expired" } },
     "guards": {
       "explanationIsComplete": "The customer said where the money came from and gave details"
     },
@@ -114,29 +57,15 @@
         "view": {
           "component": "ReviewAndConfirm@2",
           "props": {
-            "title": {
-              "key": "j017.payment.title"
-            },
-            "description": {
-              "key": "j017.payment.description"
-            },
+            "title": { "key": "j017.payment.title" },
+            "description": { "key": "j017.payment.description" },
             "primaryAction": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "j017.payment.explain"
-                },
-                "action": "explain"
-              }
+              "props": { "label": { "key": "j017.payment.explain" }, "action": "explain" }
             },
             "secondaryAction": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "j017.payment.not-mine"
-                },
-                "action": "not-mine"
-              }
+              "props": { "label": { "key": "j017.payment.not-mine" }, "action": "not-mine" }
             }
           },
           "children": [
@@ -146,9 +75,7 @@
                 {
                   "component": "SummaryItem@1",
                   "props": {
-                    "label": {
-                      "key": "j017.summary.amount"
-                    },
+                    "label": { "key": "j017.summary.amount" },
                     "value": "transfer.amount",
                     "format": "currency",
                     "currency": "SEK"
@@ -157,28 +84,19 @@
                 {
                   "component": "SummaryItem@1",
                   "props": {
-                    "label": {
-                      "key": "j017.summary.date"
-                    },
+                    "label": { "key": "j017.summary.date" },
                     "value": "transfer.date",
                     "format": "date"
                   }
                 },
                 {
                   "component": "SummaryItem@1",
-                  "props": {
-                    "label": {
-                      "key": "j017.summary.sender"
-                    },
-                    "value": "transfer.sender"
-                  }
+                  "props": { "label": { "key": "j017.summary.sender" }, "value": "transfer.sender" }
                 },
                 {
                   "component": "SummaryItem@1",
                   "props": {
-                    "label": {
-                      "key": "j017.summary.reference"
-                    },
+                    "label": { "key": "j017.summary.reference" },
                     "value": "transfer.reference"
                   }
                 }
@@ -187,42 +105,23 @@
           ]
         },
         "on": {
-          "explain": {
-            "target": "origin"
-          },
-          "not-mine": {
-            "target": "reported",
-            "invoke": "aml.report"
-          }
+          "explain": { "target": "origin" },
+          "not-mine": { "target": "reported", "invoke": "aml.report" }
         }
       },
       "origin": {
         "view": {
           "component": "Form@3",
           "props": {
-            "title": {
-              "key": "j017.origin.title"
-            },
-            "description": {
-              "key": "j017.origin.description"
-            },
+            "title": { "key": "j017.origin.title" },
+            "description": { "key": "j017.origin.description" },
             "submit": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "common.next"
-                },
-                "action": "next"
-              }
+              "props": { "label": { "key": "common.next" }, "action": "next" }
             },
             "secondaryAction": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "common.back"
-                },
-                "action": "back"
-              }
+              "props": { "label": { "key": "common.back" }, "action": "back" }
             }
           },
           "children": [
@@ -230,12 +129,8 @@
               "component": "TextField@2",
               "props": {
                 "bind": "explanation.origin",
-                "label": {
-                  "key": "j017.origin"
-                },
-                "hint": {
-                  "key": "j017.origin.hint"
-                },
+                "label": { "key": "j017.origin" },
+                "hint": { "key": "j017.origin.hint" },
                 "required": true
               }
             },
@@ -243,52 +138,30 @@
               "component": "TextField@2",
               "props": {
                 "bind": "explanation.details",
-                "label": {
-                  "key": "j017.details"
-                },
-                "hint": {
-                  "key": "j017.details.hint"
-                },
+                "label": { "key": "j017.details" },
+                "hint": { "key": "j017.details.hint" },
                 "required": true
               }
             }
           ]
         },
         "on": {
-          "next": {
-            "target": "review",
-            "guard": "explanationIsComplete"
-          },
-          "back": {
-            "target": "payment",
-            "checkRequired": false
-          }
+          "next": { "target": "review", "guard": "explanationIsComplete" },
+          "back": { "target": "payment", "checkRequired": false }
         }
       },
       "review": {
         "view": {
           "component": "ReviewAndConfirm@2",
           "props": {
-            "title": {
-              "key": "j017.review.title"
-            },
+            "title": { "key": "j017.review.title" },
             "primaryAction": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "j017.review.send"
-                },
-                "action": "send"
-              }
+              "props": { "label": { "key": "j017.review.send" }, "action": "send" }
             },
             "secondaryAction": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "common.edit"
-                },
-                "action": "edit"
-              }
+              "props": { "label": { "key": "common.edit" }, "action": "edit" }
             }
           },
           "children": [
@@ -298,9 +171,7 @@
                 {
                   "component": "SummaryItem@1",
                   "props": {
-                    "label": {
-                      "key": "j017.summary.amount"
-                    },
+                    "label": { "key": "j017.summary.amount" },
                     "value": "transfer.amount",
                     "format": "currency",
                     "currency": "SEK"
@@ -308,30 +179,15 @@
                 },
                 {
                   "component": "SummaryItem@1",
-                  "props": {
-                    "label": {
-                      "key": "j017.summary.sender"
-                    },
-                    "value": "transfer.sender"
-                  }
+                  "props": { "label": { "key": "j017.summary.sender" }, "value": "transfer.sender" }
                 },
                 {
                   "component": "SummaryItem@1",
-                  "props": {
-                    "label": {
-                      "key": "j017.origin"
-                    },
-                    "value": "explanation.origin"
-                  }
+                  "props": { "label": { "key": "j017.origin" }, "value": "explanation.origin" }
                 },
                 {
                   "component": "SummaryItem@1",
-                  "props": {
-                    "label": {
-                      "key": "j017.details"
-                    },
-                    "value": "explanation.details"
-                  }
+                  "props": { "label": { "key": "j017.details" }, "value": "explanation.details" }
                 }
               ]
             }
@@ -344,9 +200,7 @@
             "invoke": "aml.submit",
             "onError": "send-failed"
           },
-          "edit": {
-            "target": "origin"
-          }
+          "edit": { "target": "origin" }
         }
       },
       "send-failed": {
@@ -354,47 +208,24 @@
           "component": "Notice@1",
           "props": {
             "tone": "critical",
-            "message": {
-              "key": "j017.send-failed"
-            },
+            "message": { "key": "j017.send-failed" },
             "action": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "common.retry"
-                },
-                "action": "retry"
-              }
+              "props": { "label": { "key": "common.retry" }, "action": "retry" }
             }
           }
         },
-        "on": {
-          "retry": {
-            "target": "review"
-          }
-        }
+        "on": { "retry": { "target": "review" } }
       },
       "submitted": {
         "type": "final",
         "outcome": "success",
         "view": {
           "component": "Confirmation@1",
-          "props": {
-            "message": {
-              "key": "j017.submitted",
-              "args": {
-                "case": "amlCase.caseId"
-              }
-            }
-          }
+          "props": { "message": { "key": "j017.submitted", "args": { "case": "amlCase.caseId" } } }
         },
         "examples": {
-          "submitted": {
-            "amlCase": {
-              "status": "submitted",
-              "caseId": "AML-3F9A2C71"
-            }
-          }
+          "submitted": { "amlCase": { "status": "submitted", "caseId": "AML-3F9A2C71" } }
         }
       },
       "reported": {
@@ -402,25 +233,16 @@
         "outcome": "reported",
         "view": {
           "component": "Confirmation@1",
-          "props": {
-            "message": {
-              "key": "j017.reported"
-            }
-          }
+          "props": { "message": { "key": "j017.reported" } }
         }
       },
-      "expired": {
-        "type": "final",
-        "outcome": "abandoned"
-      }
+      "expired": { "type": "final", "outcome": "abandoned" }
     }
   },
   "links": {
     "research": [],
     "work": [],
-    "tests": [
-      "conformance/suite.test.mjs"
-    ],
+    "tests": ["conformance/suite.test.mjs"],
     "dashboard": "dashboards/J-017"
   },
   "history": [

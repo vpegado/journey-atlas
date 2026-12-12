@@ -7,57 +7,20 @@
   "lifecycle": "build",
   "persona": "freelancer",
   "goal": "Open a business account to get paid into",
-  "trio": {
-    "owner": "pm-onboarding",
-    "ux": "designer-onboarding",
-    "engineering": "tl-onboarding"
-  },
-  "channels": [
-    "web",
-    "ios",
-    "android"
-  ],
-  "locales": [
-    "en",
-    "sv"
-  ],
+  "trio": { "owner": "pm-onboarding", "ux": "designer-onboarding", "engineering": "tl-onboarding" },
+  "channels": ["web", "ios", "android"],
+  "locales": ["en", "sv"],
   "health": {
-    "effectiveness": {
-      "metric": "success_rate",
-      "green": 0.8,
-      "amber": 0.6
-    },
-    "efficiency": {
-      "metric": "median_minutes_to_final",
-      "green": 8,
-      "amber": 15
-    },
-    "satisfaction": {
-      "metric": "task_csat",
-      "green": 4.2,
-      "amber": 3.8
-    },
-    "coverage": {
-      "metric": "transitions_tested",
-      "green": 1.0,
-      "amber": 0.8
-    },
-    "inclusion": {
-      "metric": "max_completion_gap_between_groups",
-      "green": 0.05,
-      "amber": 0.1
-    }
+    "effectiveness": { "metric": "success_rate", "green": 0.8, "amber": 0.6 },
+    "efficiency": { "metric": "median_minutes_to_final", "green": 8, "amber": 15 },
+    "satisfaction": { "metric": "task_csat", "green": 4.2, "amber": 3.8 },
+    "coverage": { "metric": "transitions_tested", "green": 1, "amber": 0.8 },
+    "inclusion": { "metric": "max_completion_gap_between_groups", "green": 0.05, "amber": 0.1 }
   },
   "context": {
-    "identity": {
-      "$ref": "schemas/context/identity.json"
-    },
-    "customer": {
-      "$ref": "schemas/context/customer.json"
-    },
-    "screening": {
-      "$ref": "schemas/context/screening.json"
-    }
+    "identity": { "$ref": "schemas/context/identity.json" },
+    "customer": { "$ref": "schemas/context/customer.json" },
+    "screening": { "$ref": "schemas/context/screening.json" }
   },
   "examples": {
     "filled-in": {
@@ -81,46 +44,14 @@
     "empty": {}
   },
   "stages": [
-    {
-      "id": "about",
-      "states": [
-        "about-you"
-      ]
-    },
-    {
-      "id": "usage",
-      "states": [
-        "usage",
-        "pep",
-        "pep-details"
-      ]
-    },
-    {
-      "id": "check",
-      "states": [
-        "confirm",
-        "check-screening",
-        "screening-failed"
-      ]
-    },
-    {
-      "id": "done",
-      "states": [
-        "approved",
-        "in-review",
-        "declined",
-        "abandoned"
-      ]
-    }
+    { "id": "about", "states": ["about-you"] },
+    { "id": "usage", "states": ["usage", "pep", "pep-details"] },
+    { "id": "check", "states": ["confirm", "check-screening", "screening-failed"] },
+    { "id": "done", "states": ["approved", "in-review", "declined", "abandoned"] }
   ],
   "machine": {
     "initial": "about-you",
-    "anyState": {
-      "timeout": {
-        "after": "P7D",
-        "target": "abandoned"
-      }
-    },
+    "anyState": { "timeout": { "after": "P7D", "target": "abandoned" } },
     "guards": {
       "customerIsComplete": "Occupation, address, postal code, city and country of tax residence are given",
       "usageIsComplete": "Purpose and source of funds are given, and expected monthly payments are zero or more",
@@ -133,20 +64,11 @@
         "view": {
           "component": "Form@3",
           "props": {
-            "title": {
-              "key": "j016.about.title"
-            },
-            "description": {
-              "key": "j016.about.description"
-            },
+            "title": { "key": "j016.about.title" },
+            "description": { "key": "j016.about.description" },
             "submit": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "common.next"
-                },
-                "action": "next"
-              }
+              "props": { "label": { "key": "common.next" }, "action": "next" }
             }
           },
           "children": [
@@ -154,9 +76,7 @@
               "component": "TextField@2",
               "props": {
                 "bind": "customer.occupation",
-                "label": {
-                  "key": "j016.occupation"
-                },
+                "label": { "key": "j016.occupation" },
                 "required": true
               }
             },
@@ -164,9 +84,7 @@
               "component": "TextField@2",
               "props": {
                 "bind": "customer.address",
-                "label": {
-                  "key": "j016.address"
-                },
+                "label": { "key": "j016.address" },
                 "required": true
               }
             },
@@ -174,9 +92,7 @@
               "component": "TextField@2",
               "props": {
                 "bind": "customer.postalCode",
-                "label": {
-                  "key": "j016.postal-code"
-                },
+                "label": { "key": "j016.postal-code" },
                 "required": true
               }
             },
@@ -184,9 +100,7 @@
               "component": "TextField@2",
               "props": {
                 "bind": "customer.city",
-                "label": {
-                  "key": "j016.city"
-                },
+                "label": { "key": "j016.city" },
                 "required": true
               }
             },
@@ -194,51 +108,28 @@
               "component": "TextField@2",
               "props": {
                 "bind": "customer.taxCountry",
-                "label": {
-                  "key": "j016.tax-country"
-                },
-                "hint": {
-                  "key": "j016.tax-country.hint"
-                },
+                "label": { "key": "j016.tax-country" },
+                "hint": { "key": "j016.tax-country.hint" },
                 "required": true
               }
             }
           ]
         },
-        "on": {
-          "next": {
-            "target": "usage",
-            "guard": "customerIsComplete"
-          }
-        }
+        "on": { "next": { "target": "usage", "guard": "customerIsComplete" } }
       },
       "usage": {
         "view": {
           "component": "Form@3",
           "props": {
-            "title": {
-              "key": "j016.usage.title"
-            },
-            "description": {
-              "key": "j016.usage.description"
-            },
+            "title": { "key": "j016.usage.title" },
+            "description": { "key": "j016.usage.description" },
             "submit": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "common.next"
-                },
-                "action": "next"
-              }
+              "props": { "label": { "key": "common.next" }, "action": "next" }
             },
             "secondaryAction": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "common.back"
-                },
-                "action": "back"
-              }
+              "props": { "label": { "key": "common.back" }, "action": "back" }
             }
           },
           "children": [
@@ -246,12 +137,8 @@
               "component": "TextField@2",
               "props": {
                 "bind": "customer.purpose",
-                "label": {
-                  "key": "j016.purpose"
-                },
-                "hint": {
-                  "key": "j016.purpose.hint"
-                },
+                "label": { "key": "j016.purpose" },
+                "hint": { "key": "j016.purpose.hint" },
                 "required": true
               }
             },
@@ -259,9 +146,7 @@
               "component": "MoneyField@1",
               "props": {
                 "bind": "customer.monthlyIncoming",
-                "label": {
-                  "key": "j016.monthly-incoming"
-                },
+                "label": { "key": "j016.monthly-incoming" },
                 "currency": "SEK"
               }
             },
@@ -269,92 +154,48 @@
               "component": "TextField@2",
               "props": {
                 "bind": "customer.sourceOfFunds",
-                "label": {
-                  "key": "j016.source-of-funds"
-                },
-                "hint": {
-                  "key": "j016.source-of-funds.hint"
-                },
+                "label": { "key": "j016.source-of-funds" },
+                "hint": { "key": "j016.source-of-funds.hint" },
                 "required": true
               }
             }
           ]
         },
         "on": {
-          "next": {
-            "target": "pep",
-            "guard": "usageIsComplete"
-          },
-          "back": {
-            "target": "about-you",
-            "checkRequired": false
-          }
+          "next": { "target": "pep", "guard": "usageIsComplete" },
+          "back": { "target": "about-you", "checkRequired": false }
         }
       },
       "pep": {
         "view": {
           "component": "Form@3",
           "props": {
-            "title": {
-              "key": "j016.pep.title"
-            },
-            "description": {
-              "key": "j016.pep.description"
-            },
+            "title": { "key": "j016.pep.title" },
+            "description": { "key": "j016.pep.description" },
             "submit": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "j016.pep.no"
-                },
-                "action": "no",
-                "variant": "primary"
-              }
+              "props": { "label": { "key": "j016.pep.no" }, "action": "no", "variant": "primary" }
             },
             "secondaryAction": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "j016.pep.yes"
-                },
-                "action": "yes"
-              }
+              "props": { "label": { "key": "j016.pep.yes" }, "action": "yes" }
             }
           }
         },
-        "on": {
-          "no": {
-            "target": "confirm"
-          },
-          "yes": {
-            "target": "pep-details"
-          }
-        }
+        "on": { "no": { "target": "confirm" }, "yes": { "target": "pep-details" } }
       },
       "pep-details": {
         "view": {
           "component": "Form@3",
           "props": {
-            "title": {
-              "key": "j016.pep-details.title"
-            },
+            "title": { "key": "j016.pep-details.title" },
             "submit": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "common.next"
-                },
-                "action": "next"
-              }
+              "props": { "label": { "key": "common.next" }, "action": "next" }
             },
             "secondaryAction": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "common.back"
-                },
-                "action": "back"
-              }
+              "props": { "label": { "key": "common.back" }, "action": "back" }
             }
           },
           "children": [
@@ -362,26 +203,16 @@
               "component": "TextField@2",
               "props": {
                 "bind": "customer.pepRole",
-                "label": {
-                  "key": "j016.pep-role"
-                },
-                "hint": {
-                  "key": "j016.pep-role.hint"
-                },
+                "label": { "key": "j016.pep-role" },
+                "hint": { "key": "j016.pep-role.hint" },
                 "required": true
               }
             }
           ]
         },
         "on": {
-          "next": {
-            "target": "confirm",
-            "guard": "pepRoleGiven"
-          },
-          "back": {
-            "target": "pep",
-            "checkRequired": false
-          }
+          "next": { "target": "confirm", "guard": "pepRoleGiven" },
+          "back": { "target": "pep", "checkRequired": false }
         },
         "examples": {
           "pep": {
@@ -409,29 +240,15 @@
         "view": {
           "component": "ReviewAndConfirm@2",
           "props": {
-            "title": {
-              "key": "j016.confirm.title"
-            },
-            "description": {
-              "key": "j016.confirm.description"
-            },
+            "title": { "key": "j016.confirm.title" },
+            "description": { "key": "j016.confirm.description" },
             "primaryAction": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "j016.confirm.submit"
-                },
-                "action": "submit"
-              }
+              "props": { "label": { "key": "j016.confirm.submit" }, "action": "submit" }
             },
             "secondaryAction": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "common.edit"
-                },
-                "action": "edit"
-              }
+              "props": { "label": { "key": "common.edit" }, "action": "edit" }
             }
           },
           "children": [
@@ -440,64 +257,35 @@
               "children": [
                 {
                   "component": "SummaryItem@1",
-                  "props": {
-                    "label": {
-                      "key": "j016.summary.name"
-                    },
-                    "value": "identity.name"
-                  }
+                  "props": { "label": { "key": "j016.summary.name" }, "value": "identity.name" }
+                },
+                {
+                  "component": "SummaryItem@1",
+                  "props": { "label": { "key": "j016.occupation" }, "value": "customer.occupation" }
+                },
+                {
+                  "component": "SummaryItem@1",
+                  "props": { "label": { "key": "j016.address" }, "value": "customer.address" }
+                },
+                {
+                  "component": "SummaryItem@1",
+                  "props": { "label": { "key": "j016.city" }, "value": "customer.city" }
                 },
                 {
                   "component": "SummaryItem@1",
                   "props": {
-                    "label": {
-                      "key": "j016.occupation"
-                    },
-                    "value": "customer.occupation"
-                  }
-                },
-                {
-                  "component": "SummaryItem@1",
-                  "props": {
-                    "label": {
-                      "key": "j016.address"
-                    },
-                    "value": "customer.address"
-                  }
-                },
-                {
-                  "component": "SummaryItem@1",
-                  "props": {
-                    "label": {
-                      "key": "j016.city"
-                    },
-                    "value": "customer.city"
-                  }
-                },
-                {
-                  "component": "SummaryItem@1",
-                  "props": {
-                    "label": {
-                      "key": "j016.tax-country"
-                    },
+                    "label": { "key": "j016.tax-country" },
                     "value": "customer.taxCountry"
                   }
                 },
                 {
                   "component": "SummaryItem@1",
-                  "props": {
-                    "label": {
-                      "key": "j016.purpose"
-                    },
-                    "value": "customer.purpose"
-                  }
+                  "props": { "label": { "key": "j016.purpose" }, "value": "customer.purpose" }
                 },
                 {
                   "component": "SummaryItem@1",
                   "props": {
-                    "label": {
-                      "key": "j016.monthly-incoming"
-                    },
+                    "label": { "key": "j016.monthly-incoming" },
                     "value": "customer.monthlyIncoming",
                     "format": "currency",
                     "currency": "SEK"
@@ -506,9 +294,7 @@
                 {
                   "component": "SummaryItem@1",
                   "props": {
-                    "label": {
-                      "key": "j016.source-of-funds"
-                    },
+                    "label": { "key": "j016.source-of-funds" },
                     "value": "customer.sourceOfFunds"
                   }
                 }
@@ -523,24 +309,14 @@
             "invoke": "kyc.screen",
             "onError": "screening-failed"
           },
-          "edit": {
-            "target": "about-you"
-          }
+          "edit": { "target": "about-you" }
         }
       },
       "check-screening": {
         "always": [
-          {
-            "target": "approved",
-            "guard": "screeningCleared"
-          },
-          {
-            "target": "in-review",
-            "guard": "screeningNeedsReview"
-          },
-          {
-            "target": "declined"
-          }
+          { "target": "approved", "guard": "screeningCleared" },
+          { "target": "in-review", "guard": "screeningNeedsReview" },
+          { "target": "declined" }
         ]
       },
       "screening-failed": {
@@ -548,25 +324,14 @@
           "component": "Notice@1",
           "props": {
             "tone": "critical",
-            "message": {
-              "key": "j016.screening-failed"
-            },
+            "message": { "key": "j016.screening-failed" },
             "action": {
               "component": "Button",
-              "props": {
-                "label": {
-                  "key": "common.retry"
-                },
-                "action": "retry"
-              }
+              "props": { "label": { "key": "common.retry" }, "action": "retry" }
             }
           }
         },
-        "on": {
-          "retry": {
-            "target": "confirm"
-          }
-        }
+        "on": { "retry": { "target": "confirm" } }
       },
       "approved": {
         "type": "final",
@@ -574,23 +339,11 @@
         "view": {
           "component": "Confirmation@1",
           "props": {
-            "message": {
-              "key": "j016.approved",
-              "args": {
-                "name": "identity.givenName"
-              }
-            }
+            "message": { "key": "j016.approved", "args": { "name": "identity.givenName" } }
           }
         },
         "examples": {
-          "approved": {
-            "identity": {
-              "givenName": "Test"
-            },
-            "screening": {
-              "status": "cleared"
-            }
-          }
+          "approved": { "identity": { "givenName": "Test" }, "screening": { "status": "cleared" } }
         }
       },
       "in-review": {
@@ -598,12 +351,7 @@
         "outcome": "review",
         "view": {
           "component": "Notice@1",
-          "props": {
-            "tone": "info",
-            "message": {
-              "key": "j016.in-review"
-            }
-          }
+          "props": { "tone": "info", "message": { "key": "j016.in-review" } }
         }
       },
       "declined": {
@@ -611,26 +359,16 @@
         "outcome": "declined",
         "view": {
           "component": "Notice@1",
-          "props": {
-            "tone": "critical",
-            "message": {
-              "key": "j016.declined"
-            }
-          }
+          "props": { "tone": "critical", "message": { "key": "j016.declined" } }
         }
       },
-      "abandoned": {
-        "type": "final",
-        "outcome": "abandoned"
-      }
+      "abandoned": { "type": "final", "outcome": "abandoned" }
     }
   },
   "links": {
     "research": [],
     "work": [],
-    "tests": [
-      "conformance/suite.test.mjs"
-    ],
+    "tests": ["conformance/suite.test.mjs"],
     "dashboard": "dashboards/J-016"
   },
   "history": [

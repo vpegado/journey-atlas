@@ -1,6 +1,7 @@
 # Builds, tests and packs the three engine libraries and the web renderer, and checks that this
 # repository's hosts still build and run their tests on them, then runs the conformance suite on
-# each engine. Builds and tests the iOS and Android renderer libraries.
+# each engine. Builds and tests the iOS and Android renderer libraries and their sample apps; a
+# pull request skips the iOS jobs when nothing they use changed.
 # Tool versions follow mise.toml; Maven is the one on the runner image, which matches it.
 # The Release workflow also calls it, and attaches the packages it uploads to the release.
 name: Build
@@ -238,8 +239,41 @@ jobs:
           path: ${{ runner.temp }}/package/*.tgz
           if-no-files-found: error
 
+  # A pull request skips the iOS jobs when nothing they build or test changed: they need a macOS
+  # runner, which is scarce and slow. On main, for a release and by hand, everything runs.
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    outputs:
+      ios: ${{ steps.paths.outputs.ios }}
+      ios-sample: ${{ steps.paths.outputs.ios-sample }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            echo "ios-sample=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$BASE"...HEAD)
+          echo "$changed"
+          match() { if grep -qE "$1" <<< "$changed"; then echo true; else echo false; fi; }
+          # The package's tests read the renderer fixtures, supported.json and the journeys.
+          echo "ios=$(match '^(Package\.(swift|resolved)|ios-renderer/|design-system/(ios/|supported\.json)|conformance/renderer-fixtures/|journeys/|\.github/(workflows/build\.yml|scripts/))')" >> "$GITHUB_OUTPUT"
+          # The sample app runs J-014 against the Node host, so the engine, journeys and copy count too.
+          echo "ios-sample=$(match '^(Package\.(swift|resolved)|ios-renderer/|design-system/ios/|hosts/(ios|node)/|engines/node/|journeys/|copy/|schemas/|\.github/(workflows/build\.yml|scripts/))')" >> "$GITHUB_OUTPUT"
+
   ios:
     name: iOS renderer
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -254,35 +288,45 @@ jobs:
       - name: Test
         run: swift test
       # The same tests on an iPhone simulator, where the design system's snapshot tests run too.
-      # An iPhone on the newest iOS runtime. The simulator service sometimes lists no devices at
-      # first, so this asks again a few times.
       - name: Test on iOS
         env:
           # A snapshot that differs is written here, next to the reference it differs from.
           TEST_RUNNER_SNAPSHOT_ARTIFACTS: ${{ runner.temp }}/snapshot-failures
         run: |
-          for attempt in 1 2 3 4 5; do
-            udid=$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
-          runtimes = json.load(sys.stdin)["devices"]
-          ios = sorted((k for k in runtimes if ".iOS-" in k), key=lambda k: [int(p) for p in k.split(".iOS-")[1].split("-")], reverse=True)
-          print(next((d["udid"] for k in ios for d in runtimes[k] if d["name"].startswith("iPhone")), ""))')
-            [ -n "$udid" ] && break
-            sleep 15
-          done
-          if [ -z "$udid" ]; then xcrun simctl list; echo "No iPhone simulator found"; exit 1; fi
-          xcrun simctl list devices | grep "$udid"
-          echo "$udid" > "$RUNNER_TEMP/simulator"
+          udid=$(.github/scripts/ios-simulator.sh)
           xcodebuild test -quiet -scheme JourneyAtlas-Package -destination "id=$udid"
+      # A snapshot that is new or changed fails the test and is recorded: download it from here.
+      - name: Upload snapshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-snapshots
+          path: |
+            design-system/ios/Tests/AtlasDesignSystemTests/__Snapshots__/
+            ${{ runner.temp }}/snapshot-failures/
+          if-no-files-found: ignore
 
-      # The sample app, end to end against the Node host, with the accessibility audit. It runs
-      # even when a snapshot above changed, so one run shows both.
+  # The sample app, end to end against the Node host, with the accessibility audit. A job of its
+  # own, beside the package's tests, so the two run at once.
+  ios-sample:
+    name: iOS sample app
+    needs: changes
+    if: needs.changes.outputs.ios-sample == 'true'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      # Booted now, so it is ready by the time the app is built.
+      - name: Simulator
+        run: |
+          udid=$(.github/scripts/ios-simulator.sh)
+          echo "$udid" > "$RUNNER_TEMP/simulator"
+          xcrun simctl boot "$udid"
       - uses: actions/setup-node@v7
-        if: ${{ !cancelled() }}
         with:
           node-version: 24
       - name: Engine
-        if: ${{ !cancelled() }}
         run: |
           brew install postgresql@18
           pg="$(brew --prefix postgresql@18)/bin"
@@ -296,36 +340,30 @@ jobs:
           for i in $(seq 1 30); do curl -sf -H 'Accept: application/json' localhost:4001/journeys > /dev/null && exit 0; sleep 1; done
           cat "$RUNNER_TEMP/engine.log"; exit 1
       - name: XcodeGen
-        if: ${{ !cancelled() }}
         run: |
           curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
           echo "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec hosts/ios/project.yml
       - name: Sample app
-        if: ${{ !cancelled() }}
         working-directory: hosts/ios
         env:
           TEST_RUNNER_ATLAS_ENGINE: http://localhost:4001/
         run: |
           xcodebuild test -quiet -project JourneyAtlasSample.xcodeproj -scheme JourneyAtlasSample \
             -destination "id=$(cat "$RUNNER_TEMP/simulator")" -resultBundlePath "$RUNNER_TEMP/sample.xcresult"
+      # How long each UI test took, slowest first.
+      - name: Test times
+        if: ${{ !cancelled() }}
+        run: |
+          [ -d "$RUNNER_TEMP/sample.xcresult" ] || exit 0
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/sample.xcresult" | python3 .github/scripts/xcresult-times.py
       - name: Upload the sample app's results
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: ios-sample-results
           path: ${{ runner.temp }}/sample.xcresult
-          if-no-files-found: ignore
-      # A snapshot that is new or changed fails the test and is recorded: download it from here.
-      - name: Upload snapshots
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ios-snapshots
-          path: |
-            design-system/ios/Tests/AtlasDesignSystemTests/__Snapshots__/
-            ${{ runner.temp }}/snapshot-failures/
           if-no-files-found: ignore
 
   android:

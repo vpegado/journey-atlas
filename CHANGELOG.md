@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/vpegado/journey-atlas/compare/v0.15.0...v0.16.0) (2026-12-12)
+
+
+### Features
+
+* **engines:** keep every major version of a component and accept views that use any of them ([#33](https://github.com/vpegado/journey-atlas/issues/33)) ([33b2fe1](https://github.com/vpegado/journey-atlas/commit/33b2fe16de660e9f94df5a9f5216817117d9014f85cde9e13786aba9f6174d3d))
+
 ## [0.15.0](https://github.com/vpegado/journey-atlas/compare/v0.14.0...v0.15.0) (2026-12-12)
 
 

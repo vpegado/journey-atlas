@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/vpegado/journey-atlas/compare/v0.16.0...v0.17.0) (2026-12-12)
+
+
+### Features
+
+* **engines:** draw each step in the component versions the app says it has ([#35](https://github.com/vpegado/journey-atlas/issues/35)) ([94462a3](https://github.com/vpegado/journey-atlas/commit/94462a34021a3b03abed9be891efdd70900ecdf5b58bf31ff9e977309f451d35))
+
 ## [0.16.0](https://github.com/vpegado/journey-atlas/compare/v0.15.0...v0.16.0) (2026-12-12)
 
 

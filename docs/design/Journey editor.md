@@ -2,7 +2,7 @@
 
 [← Overview](Overview.md)
 
-A feature plan: editing in the [journey inspector](Journey%20inspector.md). A designer, writer or engineer changes a journey in the browser, sees each change drawn by the host's design system and on the flow chart as they make it, and downloads the changed journey file, and the copy catalog when its text changed, to put in place of the files in the repository by hand. The change then goes through review like any other. It is the first step towards the [composer](Architecture.md#authoring), which later saves a proposed version for the journey trio to review without a file changing hands.
+Delivered in the five pull requests listed under [Delivery](#delivery); the renderer's [README](../../renderers/node/README.md#journey-editor) describes the editor as built. A feature plan: editing in the [journey inspector](Journey%20inspector.md). A designer, writer or engineer changes a journey in the browser, sees each change drawn by the host's design system and on the flow chart as they make it, and downloads the changed journey file, and the copy catalog when its text changed, to put in place of the files in the repository by hand. The change then goes through review like any other. It is the first step towards the [composer](Architecture.md#authoring), which later saves a proposed version for the journey trio to review without a file changing hands.
 
 ## Goals
 

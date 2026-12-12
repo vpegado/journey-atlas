@@ -3,7 +3,7 @@
 // browser; each change is posted here with the draft, applied by draft.ts, checked by the engine,
 // and answered with the redrawn editor and the new draft. Nothing here changes a file or the engine.
 // See docs/design/Journey editor.md.
-import { apply, forDownload, hashText, journeyText, lineDiff, OperationRefused, startDraft } from './draft.ts';
+import { apply, forDownload, hashText, journeyText, lineDiff, newJourney, OperationRefused, startDraft } from './draft.ts';
 import type { ActionProps, DiffLine, Draft, JsonObject, Operation } from './draft.ts';
 import { EngineClient } from './engine.ts';
 import type { AuthoringOptions, DefinitionTransition, JourneyDefinition, SourceFile } from './engine.ts';
@@ -44,6 +44,20 @@ export interface EditAnswer {
 }
 
 export const EDIT = /^\/inspector\/journeys\/([^/]+)\/edit$/;
+
+/** An id a new journey may have: letters, a dash and digits, such as `J-018`. */
+const NEW_ID = /^[A-Z]+-\d+$/;
+
+/** The next free id after the journeys' own, such as `J-018` after `J-017`, or `J-001` when there are none. */
+export function nextJourneyId(ids: string[]): string {
+  let best: { prefix: string; n: number; width: number } | null = null;
+  for (const id of ids) {
+    const m = /^([A-Z]+-)(\d+)$/.exec(id);
+    if (m && (!best || Number(m[2]) > best.n)) best = { prefix: m[1]!, n: Number(m[2]), width: m[2]!.length };
+  }
+  const { prefix, n, width } = best ?? { prefix: 'J-', n: 0, width: 3 };
+  return `${prefix}${String(n + 1).padStart(width, '0')}`;
+}
 
 const h = escapeHtml;
 const isObject = (v: Json | undefined): v is { [key: string]: Json } => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -126,6 +140,23 @@ export function createEditor({ engine, base, messages, mapping, page, warn, side
   const form = (op: string, fields: Record<string, string>, inner: string, button: string, cls = '') =>
     `<form class="editor-form${cls ? ` ${cls}` : ''}" data-op="${h(op)}">${hidden(fields)}${inner}<button type="submit">${h(button)}</button></form>`;
 
+  /**
+   * Example contexts, the journey's or a state's, each as JSON in a text area, with the context keys the
+   * journey declares as a reminder; the engine's validation refuses a key it does not declare.
+   */
+  function examplesSection(examples: Json | undefined, state: string, declared: string[], t: (k: MessageKey) => string): string {
+    const area = (json: string) =>
+      `<label class="editor-json">${h(t('editor.exampleJson'))} <textarea name="json" rows="${Math.min(12, json.split('\n').length + 1)}" cols="60" spellcheck="false">${h(json)}</textarea></label>`;
+    const items = Object.entries(isObject(examples) ? examples : {}).map(([name, context]) =>
+      `<li>${form('examples.set', { state, from: name }, `${input('name', name, t('editor.name'), ' required')} ${area(JSON.stringify(context, null, 2))}`, t('editor.save'))}
+${form('examples.delete', { state, name }, '', t('editor.delete'), 'editor-danger')}</li>`).join('\n');
+    return `<ul class="editor-list">${items}</ul>
+${form('examples.set', { state }, `${input('name', '', t('editor.name'), ' required')} ${area('{}')}`, t('editor.newExample'))}
+${declared.length ? `<p class="inspector-muted">${h(t('editor.declaredKeys').replace('{keys}', declared.join(', ')))}</p>` : ''}`;
+  }
+
+  const declaredKeys = (draft: Draft) => Object.keys(isObject(draft.journey.context) ? draft.journey.context : {});
+
   function journeyTab(draft: Draft, def: JourneyDefinition, t: (k: MessageKey) => string): string {
     const j = draft.journey;
     const text = (v: Json | undefined) => (typeof v === 'string' ? v : Array.isArray(v) ? v.join(', ') : '');
@@ -168,7 +199,9 @@ ${form('state.add', {}, `${input('name', '', t('editor.name'), ' required')} ${s
 ${form('anyState.set', {}, `${input('event', '', t('inspector.event'), ' required')} ${select('target', names, undefined, t('inspector.leadsTo'))} ${input('after', '', t('editor.after'))}`, t('editor.add'))}
 <h2>${h(t('editor.guards'))}</h2>
 <ul class="editor-list">${guards}</ul>
-${form('guard.declare', {}, `${input('guard', '', t('inspector.guard'), ' required')} ${input('description', '', t('editor.description'), ' required')}`, t('editor.declareGuard'))}`;
+${form('guard.declare', {}, `${input('guard', '', t('inspector.guard'), ' required')} ${input('description', '', t('editor.description'), ' required')}`, t('editor.declareGuard'))}
+<h2>${h(t('inspector.examples'))}</h2>
+${examplesSection(j.examples, '', declaredKeys(draft), t)}`;
   }
 
   /** What a state's view forms need besides the draft: the schemas, the copy, and where else keys are used. */
@@ -205,7 +238,9 @@ ${form('state.delete', { state: name }, '', t('editor.delete'), 'editor-danger')
     const view = `<h3>${h(t('editor.view'))}</h3>
 ${warnings ? `<ul class="editor-problems">${warnings}</ul>` : ''}
 ${viewForms({ journeyId: draft.id, state: name, view: s.view as Json | undefined, components: vc.components, events: Object.keys(s.on ?? {}), catalog: vc.catalog, files: vc.files, locales, usedElsewhere: vc.usedElsewhere, t, form })}
-${keyList(vc.catalog)}`;
+${keyList(vc.catalog)}
+<h3>${h(t('editor.stateExamples'))}</h3>
+${examplesSection((draft.journey.machine as JsonObject & { states: { [k: string]: JsonObject } }).states[name]?.examples, name, declaredKeys(draft), t)}`;
     if (kind === 'final') {
       return `${head}\n${form('state.outcome', { state: name }, input('outcome', s.outcome ?? '', t('editor.outcome'), ' required'), t('editor.save'))}\n${view}`;
     }
@@ -349,12 +384,13 @@ ${ask}
   /** The editor's workspace for a draft: the chart and preview, and the panel's tabs. */
   async function workspace(draft: Draft, select: string, acceptLanguage: string | undefined, locale: string, opts: { notice?: { tone: 'info' | 'critical'; text: string }; prepared?: { author: string; reason: string } | null } = {}): Promise<string> {
     const t = (key: MessageKey) => messages.text(key, locale);
-    const [source, copySources, authoring, errors] = await Promise.all([
-      engine.source(base, draft.id),
+    const [found, copySources, authoring, errors] = await Promise.all([
+      sourceOf(draft.id, acceptLanguage),
       engine.copySource(base),
       engine.authoring(base),
       engine.validateDraft(base, draft.journey, copyEntries(draft)),
     ]);
+    const source = found?.source ?? null;
     const def = toDefinition(draft.journey);
     const state = select.startsWith('state=') ? decodeURIComponent(select.slice(6)) : null;
     const shownState = state && def.machine.states[state] ? state : null;
@@ -402,10 +438,36 @@ ${tabs.map(([key, , content]) => `<section class="editor-tab" data-tab="${key}"$
 </div>`;
   }
 
+  /**
+   * A journey's file, or, for an id the engine does not have, an empty one where a new journey's file
+   * goes: beside the others, which also give its `$schema`. Null when the engine offers no editing.
+   */
+  async function sourceOf(id: string, acceptLanguage: string | undefined): Promise<{ source: SourceFile; template: JsonObject | null } | null> {
+    const source = await engine.source(base, id);
+    if (source) return { source, template: null };
+    if (!NEW_ID.test(id) || !(await engine.authoring(base))) return null;
+    const others = await engine.journeys(base, acceptLanguage).catch(() => []);
+    const sample = others[0] ? await engine.source(base, others[0].id) : null;
+    const dir = sample?.path.includes('/') ? sample.path.slice(0, sample.path.lastIndexOf('/')) : 'journeys';
+    let schema: string | null = null;
+    try {
+      const parsed = sample ? (JSON.parse(sample.text) as JsonObject) : {};
+      schema = typeof parsed.$schema === 'string' ? parsed.$schema : null;
+    } catch {
+      schema = null;
+    }
+    return { source: { path: `${dir}/${id}.json`, text: '' }, template: newJourney({ id, name: id, schema }) };
+  }
+
+  /** A draft from a journey's file, or from the template for a new one. */
+  const draftFrom = ({ source, template }: { source: SourceFile; template: JsonObject | null }): Draft =>
+    template ? { id: String(template.id), path: source.path, base: hashText(''), journey: template, copy: {} } : startDraft(source.path, source.text);
+
   /** `…/edit`: the editor's page, started from the journey's file; editor.js swaps in a stored draft. */
   async function editPage(id: string, locale: string, acceptLanguage: string | undefined): Promise<{ status: number; html: string }> {
     const t = (key: MessageKey) => messages.text(key, locale);
-    const source = await engine.source(base, id);
+    const found = await sourceOf(id, acceptLanguage);
+    const source = found?.source;
     const nav = await sidebar(locale, id);
     const shell = (title: string, main: string) =>
       page(title, locale, `<div class="atlas-inspector inspector-shell">\n${nav}<main class="inspector-main" data-layout="editor">\n${main}\n</main>\n</div>`, 'editor');
@@ -413,11 +475,11 @@ ${tabs.map(([key, , content]) => `<section class="editor-tab" data-tab="${key}"$
       const ctx: RenderContext = { mapping: {}, messages, locale, context: {}, actions: new Set() };
       return { status: 404, html: shell(t('editor.edit'), `<h1>${h(t('editor.edit'))}</h1>\n${renderNotice('critical', t('editor.off'), ctx)}`) };
     }
-    const draft = startDraft(source.path, source.text);
+    const draft = draftFrom(found!);
     const name = typeof draft.journey.name === 'string' ? draft.journey.name : id;
     const main = `<div class="inspector-toolbar">
 <div class="inspector-heading"><h1>${h(t('editor.editing').replace('{journey}', name))} <span class="journey-id">${h(id)}</span></h1>
-<p class="inspector-facts">${h(t('editor.draftNote'))}</p></div>
+<p class="inspector-facts">${h(t('editor.draftNote'))}</p>${found!.template ? `\n<p class="inspector-facts">${h(t('editor.newJourneyNote'))}</p>` : ''}</div>
 <div class="editor-actions"><button type="button" data-editor="save-draft">${h(t('editor.saveDraft'))}</button> <label class="editor-open">${h(t('editor.openDraft'))} <input type="file" accept="application/json,.json" data-editor="open-draft"></label> <button type="button" data-editor="restart" class="editor-danger">${h(t('editor.discard'))}</button></div>
 </div>
 <div id="atlas-editor" class="editor-workspace" data-endpoint="${h(editHref(id))}" data-journey="${h(id)}" data-base="${h(draft.base)}">
@@ -429,9 +491,10 @@ ${await workspace(draft, 'journey', acceptLanguage, locale)}
 
   /** A post to `…/edit`: applies the operation to the draft, if any, and redraws. */
   async function editPost(id: string, request: EditRequest, locale: string, acceptLanguage: string | undefined): Promise<{ status: number; answer: EditAnswer } | null> {
-    const source = await engine.source(base, id);
-    if (!source) return null;
-    let draft = request.draft && request.draft.id === id && isObject(request.draft.journey as Json) ? request.draft : startDraft(source.path, source.text);
+    const found = await sourceOf(id, acceptLanguage);
+    if (!found) return null;
+    const { source } = found;
+    let draft = request.draft && request.draft.id === id && isObject(request.draft.journey as Json) ? request.draft : draftFrom(found);
     let select = request.select || 'journey';
     let notice: { tone: 'info' | 'critical'; text: string } | undefined;
     let prepared: { author: string; reason: string } | null = null;

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.22.0](https://github.com/vpegado/journey-atlas/compare/v0.21.0...v0.22.0) (2026-12-12)
+
+
+### Features
+
+* **engines:** serve journey files, authoring options and draft checks for the journey editor ([#51](https://github.com/vpegado/journey-atlas/issues/51)) ([eb16a89](https://github.com/vpegado/journey-atlas/commit/eb16a892665f89b5d084dff3f6b33b993f1a4ebf9336f54a9d20e5ac89dcfa54))
+* **renderer:** edit a journey's states and transitions in the inspector, and download the file ([#52](https://github.com/vpegado/journey-atlas/issues/52)) ([6c4774a](https://github.com/vpegado/journey-atlas/commit/6c4774ac7198c0c179d33e2d93c65c1185b831eb06cc9d9c77bc2ce64d6908ee))
+* **renderer:** edit examples and start new journeys in the journey editor, on in the web host's dev setup ([#54](https://github.com/vpegado/journey-atlas/issues/54)) ([1f5c301](https://github.com/vpegado/journey-atlas/commit/1f5c301a625380fbf4932aedbef86c51f966d6ac2b67d688aa86ee2a11aae7de))
+* **renderer:** edit views and copy in the journey editor, with release-order warnings ([#53](https://github.com/vpegado/journey-atlas/issues/53)) ([b38ff80](https://github.com/vpegado/journey-atlas/commit/b38ff80e6a5a08a73125e66ec41834d20955214e1af380ea518d48f640b09354))
+
 ## [0.21.0](https://github.com/vpegado/journey-atlas/compare/v0.20.0...v0.21.0) (2026-12-12)
 
 

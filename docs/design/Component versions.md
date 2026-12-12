@@ -76,9 +76,21 @@ A fallback step is part of the representation, not a component, so every app ver
 }
 ```
 
-- **The renderers** draw it with their own messages, in English and Swedish: "This step needs a newer version of the app", with **Update the app**, to a store link the host gives the renderer, and **Continue in the browser**, at the same instance on the web, as the client-side fallback does today. Neither button sends an event.
+- **The renderers** draw it with their own messages, in English and Swedish: "This step needs a newer version of the app", with **Update the app**, to the app's page in its store, and **Continue in the browser**, at the same instance on the web, as the client-side fallback does today. Neither button sends an event.
 - **No actions are offered,** so nothing can be sent from a step the person cannot see. The instance waits, and its change stream still runs: if the person finishes the step in the browser, the app moves on to the next one.
+- **Store links are the renderer's.** The Android renderer opens the app's Google Play page from its own package name. The iOS renderer finds the app's App Store page from its bundle ID with Apple's lookup service, when a fallback is first shown, and keeps it for the session. Hosts set nothing. Where no page is found, such as a build that is not in a store, the button is left out and the browser remains.
+- **The timeout pauses.** While a step is a fallback, the journey's timeout stops running, so updating the app does not abandon the journey. See [Pausing the timeout](#pausing-the-timeout).
 - **The app's own check stays,** as a safety net for a step drawn with a header that did not match what the app has, such as from a cache.
+
+### Pausing the timeout
+
+A journey's timeout, its `anyState` timer such as J-014's 30 days, runs from the last transition. A fallback step pauses it:
+
+- **Pause.** When the engine answers with a fallback step, it stops the instance's timer and keeps the time left. This is a write on a read, but only of the timer: the instance's version, `ETag`, context and history do not change, and a repeated fallback changes nothing more.
+- **Resume.** The timer runs again, with the time it had left, as soon as the instance is drawn without a fallback in any channel, such as in the browser or in the updated app, since the person can then go on. An event resets it as it does today.
+- **A limit.** A pause lasts at most `FALLBACK_PAUSE_MAX`, by default 30 days, after which the timer runs again with the time it had left. An instance whose person never updates still ends.
+- **Per timer.** A timer that stands for a deadline outside the journey sets `"pausesOnFallback": false`. J-015's 10 minutes follow the BankID order's own expiry, which no pause can extend, so J-015 sets it.
+- **In health,** paused time is left out of a step's duration, and an abandonment after a fallback is reported apart from the journey's own.
 
 ## Minor versions stay safe
 
@@ -90,8 +102,8 @@ Negotiation only covers major versions, so a minor version must not break any ap
 ## Knowing who is behind
 
 - **The app says who it is.** The renderers send `Journey-Client: <app>/<version>`, such as `atlas-sample-ios/1.4.0`, from the host's configuration. Engines record it with the channel on history entries and analytics events, as `client`.
-- **Fallbacks are recorded** as analytics events with `event: "fallback"`, the state, the client and the components that caused it. Health leaves them out of a journey's effectiveness and efficiency, and reports them per journey as a count, so a journey whose new step strands old apps shows up.
-- **Retiring a version.** A kept major is retired when the share of requests that need it falls below the support window: see [Open questions](#open-questions). Retiring deletes its schema file and its downgrade, and apps that still need it get the fallback. The apps keep the old views registered until then, as the design system's rules already say.
+- **Fallbacks are recorded** as analytics events with `event: "fallback"`, the state, the client and the components that caused it, once per pause rather than on every read. Health leaves them out of a journey's effectiveness and efficiency, and reports them per journey as a count, so a journey whose new step strands old apps shows up.
+- **Retiring a version is a decision people make,** not a rule the system applies: see [Decisions](#decisions). The share of requests that still need a kept major, from `client` and the fallback events, informs it. Retiring deletes the major's schema file and its downgrade in a pull request, and apps that still need it get the fallback. The apps keep the old views registered until then, as the design system's rules already say.
 
 ## Checked in CI
 
@@ -108,7 +120,7 @@ Each step is one pull request that passes on its own. Steps 1 and 4 matter most 
 | 1 | Enum `fallback` values in the component schemas, decoders that use them on iOS and Android, and the schema change check | `feat(design-system)` | `schemas/`, `design-system/`, `ios-renderer/`, `android-renderer/` |
 | 2 | Previous majors kept as `<Name>@<major>.json` and loaded by every engine; views may name any kept major | `feat(engines)` | `engines/`, `conformance/`, `schemas/` |
 | 3 | `Journey-Components` read by every engine, downgrades declared in schemas and applied per node, `Vary: Journey-Components` | `feat(engines)` | `engines/`, `conformance/`, `schemas/component.schema.json` |
-| 4 | The fallback step: `fallback` in the representation, drawn by both native renderers with the host's store link; the web renderer ignores it, since it never sends the header | `feat(engines)`, `feat(ios)`, `feat(android)` | `engines/`, `conformance/`, `ios-renderer/`, `android-renderer/` |
+| 4 | The fallback step: `fallback` in the representation, the paused timeout with `FALLBACK_PAUSE_MAX` and `pausesOnFallback`, and both native renderers drawing it with their store links; the web renderer ignores it, since it never sends the header | `feat(engines)`, `feat(ios)`, `feat(android)` | `engines/`, `conformance/`, `journeys/J-015.json`, `ios-renderer/`, `android-renderer/` |
 | 5 | `Journey-Client`, the `client` field, fallback events, and fallbacks in health | `feat(engines)` | `engines/`, `conformance/`, both native renderers |
 | 6 | `supported.json`, the second fixture set, the contract tests against it, and the release-order check in host validation | `test(conformance)`, `feat(hosts)` | `design-system/`, `conformance/`, `hosts/` |
 
@@ -121,8 +133,8 @@ None of these is breaking. A request without `Journey-Components` is drawn as to
 - **Design tokens over the API,** so a new colour or size reaches old apps. Tokens are compiled into the apps today, which suits a brand that changes rarely.
 - **Showing reach in the inspector:** which kept majors each journey still depends on, and the share of requests on each.
 
-## Open questions
+## Decisions
 
-1. **What is the support window?** A share of requests, such as 2%, a time, such as six months after the next major, or whichever comes later.
-2. **Should a fallback step pause the journey's timeout?** A person who must update the app may take longer than the step allows.
-3. **Which store links,** per app and platform, and does the host give them to the renderer, or the engine in the fallback?
+- **Retiring a version is managed by hand.** There is no automatic support window: whoever owns the design system decides when a kept major goes, from the data above, and removes it in a pull request. `supported.json`, the oldest supported app, is changed the same way.
+- **A fallback step pauses the journey's timeout,** within a limit, and a timer can opt out: see [Pausing the timeout](#pausing-the-timeout).
+- **Store links are handled by the renderers,** with no setting in the host: see [The fallback step](#the-fallback-step).

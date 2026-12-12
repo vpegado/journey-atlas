@@ -1,6 +1,6 @@
 # Web host
 
-This repository's web front end on the [web renderer library](../../web-renderer/): it serves journeys from one engine with the [design system](../../design-system/README.md) in [`design-system/web`](../../design-system/web/). It is also an example of a host: a project of your own would give the renderer its own design system instead.
+This repository's web front end on the [web renderer library](../../renderers/node/): it serves journeys from one engine with the [design system](../../design-system/README.md) in [`design-system/web`](../../design-system/web/). It is also an example of a host: a project of your own would give the renderer its own design system instead.
 
 | File | Role |
 | --- | --- |
@@ -12,8 +12,8 @@ Needs Node 24 (see [`mise.toml`](../../mise.toml)) and a running engine.
 
 ```sh
 (cd ../../design-system/web && npm install && npm run build)
-(cd ../../web-renderer && npm install)   # the renderer's own dependencies
-npm install         # links the renderer from web-renderer
+(cd ../../renderers/node && npm install)   # the renderer's own dependencies
+npm install         # links the renderer from renderers/node
 ENGINE_URL=http://localhost:4001 PORT=4000 npm start   # then open http://localhost:4000
 npm run dev         # the same with the inspector, restarting when the renderer's code or the design system mapping changes
 npm run typecheck
@@ -24,7 +24,7 @@ npm test            # end to end against the Node engine; needs it installed (ho
 | --- | --- | --- |
 | `ENGINE_URL` | `http://localhost:4001` | The engine's JSON API; the Node engine's default port |
 | `PORT` | `4000` | The renderer's port |
-| `INSPECTOR` | `false` | `true` serves the [journey inspector](../../web-renderer/README.md#journey-inspector) under `/inspector/`. `npm run dev` sets it |
+| `INSPECTOR` | `false` | `true` serves the [journey inspector](../../renderers/node/README.md#journey-inspector) under `/inspector/`. `npm run dev` sets it |
 
 ## Journey inspector
 

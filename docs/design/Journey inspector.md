@@ -2,7 +2,7 @@
 
 [← Overview](Overview.md)
 
-A feature plan, delivered in v0.8.0: a page in the [web renderer](../../web-renderer/README.md) where a designer, writer or engineer can look through a project's journeys, see every state as the web renderer draws it, and see the whole state machine as a flow chart. It is a first, read-only step towards the composer's channel previews in [Architecture](Architecture.md#authoring), and the "review copy in context in a rendered preview" practice in the [Operating model](Operating%20model.md).
+A feature plan, delivered in v0.8.0: a page in the [web renderer](../../renderers/node/README.md) where a designer, writer or engineer can look through a project's journeys, see every state as the web renderer draws it, and see the whole state machine as a flow chart. It is a first, read-only step towards the composer's channel previews in [Architecture](Architecture.md#authoring), and the "review copy in context in a rendered preview" practice in the [Operating model](Operating%20model.md).
 
 ## Goals
 
@@ -131,13 +131,13 @@ Each step is one pull request that passes on its own. All are merged.
 | --- | --- | --- | --- |
 | 1 | `examples` in journeys: validation of their keys in every engine, examples for J-014 and J-015, conformance tests for invalid examples | `feat(engines)` | `engines/*`, `journeys/`, `conformance/`, `engines/README.md` |
 | 2 | `GET /journeys/{id}/definition` and `POST …/states/{state}/preview` behind `INSPECTOR`, in all three engines, with conformance tests for both, a decision state, an unknown state, an invalid context and the setting off | `feat(engines)` | `engines/*`, `hosts/*` config, `conformance/`, `engines/README.md` |
-| 3 | `EngineClient.definition` and `.preview`; the `inspector` option; the journey list, journey and state pages with the transitions and copy tables, and the frame with `inspector.js` | `feat(renderer)` | `web-renderer/` |
-| 4 | The flow chart with dagre | `feat(renderer)` | `web-renderer/` |
-| 5 | Turn it on in `hosts/web` in development, and document it in both READMEs | `feat(hosts)` | `hosts/web`, `web-renderer/README.md` |
+| 3 | `EngineClient.definition` and `.preview`; the `inspector` option; the journey list, journey and state pages with the transitions and copy tables, and the frame with `inspector.js` | `feat(renderer)` | `renderers/node/` |
+| 4 | The flow chart with dagre | `feat(renderer)` | `renderers/node/` |
+| 5 | Turn it on in `hosts/web` in development, and document it in both READMEs | `feat(hosts)` | `hosts/web`, `renderers/node/README.md` |
 
 The steps were merged as #4, #7, #9, #11 and #13. Two changes followed from the decisions below: examples per state (#15) and the workspace layout (#16).
 
-Steps 1 and 2 add to the contract without changing anything that exists, so they are not breaking. Steps 3 and 4 can be built against the fake engine in `web-renderer/test/fixture.ts` while step 2 is in review.
+Steps 1 and 2 add to the contract without changing anything that exists, so they are not breaking. Steps 3 and 4 can be built against the fake engine in `renderers/node/test/fixture.ts` while step 2 is in review.
 
 ### Tests
 

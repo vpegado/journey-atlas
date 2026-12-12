@@ -17,13 +17,13 @@
         { "type": "json", "path": "hosts/node/package-lock.json", "jsonpath": "$.version" },
         { "type": "json", "path": "hosts/node/package-lock.json", "jsonpath": "$.packages[''].version" },
         { "type": "json", "path": "hosts/node/package-lock.json", "jsonpath": "$.packages['../../engines/node'].version" },
-        { "type": "json", "path": "web-renderer/package.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "web-renderer/package-lock.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "web-renderer/package-lock.json", "jsonpath": "$.packages[''].version" },
+        { "type": "json", "path": "renderers/node/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "renderers/node/package-lock.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "renderers/node/package-lock.json", "jsonpath": "$.packages[''].version" },
         { "type": "json", "path": "hosts/web/package.json", "jsonpath": "$.version" },
         { "type": "json", "path": "hosts/web/package-lock.json", "jsonpath": "$.version" },
         { "type": "json", "path": "hosts/web/package-lock.json", "jsonpath": "$.packages[''].version" },
-        { "type": "json", "path": "hosts/web/package-lock.json", "jsonpath": "$.packages['../../web-renderer'].version" },
+        { "type": "json", "path": "hosts/web/package-lock.json", "jsonpath": "$.packages['../../renderers/node'].version" },
         { "type": "json", "path": "design-system/web/package.json", "jsonpath": "$.version" },
         { "type": "json", "path": "design-system/web/package-lock.json", "jsonpath": "$.version" },
         { "type": "json", "path": "design-system/web/package-lock.json", "jsonpath": "$.packages[''].version" },
@@ -32,7 +32,7 @@
         { "type": "generic", "path": "engines/java/pom.xml" },
         { "type": "generic", "path": "hosts/java/pom.xml" },
         { "type": "generic", "path": "engines/java/README.md" },
-        { "type": "generic", "path": "android-renderer/gradle.properties" }
+        { "type": "generic", "path": "renderers/kotlin/gradle.properties" }
       ]
     }
   }

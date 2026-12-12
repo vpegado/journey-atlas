@@ -1,6 +1,6 @@
 # Android renderer
 
-`journey-atlas-renderer`: serves journeys in Android apps, as a Kotlin library. It reads an engine's JSON API and draws each step with the host app's Compose components, so an app can run any journey without code written for it. Like the [web renderer](../web-renderer/README.md), it holds no journey logic and no design system of its own. The plan it follows is [Native renderers](../docs/design/Native%20renderers.md); the [iOS renderer](../ios-renderer/README.md) works the same way.
+`journey-atlas-renderer`: serves journeys in Android apps, as a Kotlin library. It reads an engine's JSON API and draws each step with the host app's Compose components, so an app can run any journey without code written for it. Like the [web renderer](../node/README.md), it holds no journey logic and no design system of its own. The plan it follows is [Native renderers](../../docs/design/Native%20renderers.md); the [iOS renderer](../swift/README.md) works the same way.
 
 | Module | What it is |
 | --- | --- |
@@ -70,7 +70,7 @@ Journey(
 - **Back.** In a `ModalBottomSheet`, the system back fires the step's `back` action first, and otherwise closes the sheet.
 - **Leaving.** The host decides whether to ask before a sheet closes. The renderer does not ask, since an instance left half-way can be continued.
 
-`ButtonProps` and `FormProps` here are this repository's [generated props](../design-system/README.md#generated-code-for-ios-and-android); any `@Serializable` class works.
+`ButtonProps` and `FormProps` here are this repository's [generated props](../../design-system/README.md#generated-code-for-ios-and-android); any `@Serializable` class works.
 
 ### What a component gets
 
@@ -86,7 +86,7 @@ Each registered composable gets its decoded props and a `RenderScope`:
 | `valueAt(path)`, `formatted(path, format, currency)` | A context value, raw or formatted for the step's language |
 | `headingModifier` | For the step's heading: marks it as one, and takes focus when a new step appears, so TalkBack announces it |
 
-The engine sends a [fallback step](../engines/README.md#fallback-steps) when the app lacks a component the step needs, even after stepping down to older versions. The renderer then says the step needs a newer version of the app, and offers **Update the app**, at the app's Google Play page, and **Continue in the browser**, at the same instance on the web when `webBase` is set. The step has no actions, and the change stream moves the app on if the step is finished in the browser. The Google Play page comes from the app's package name, and is offered only when Google Play installed the app; a debug build or one from elsewhere has none, and the button is left out. The app makes the same check itself, as a safety net: a node whose component or major version the registry has no composable for, or whose props do not decode, shows the same fallback.
+The engine sends a [fallback step](../../engines/README.md#fallback-steps) when the app lacks a component the step needs, even after stepping down to older versions. The renderer then says the step needs a newer version of the app, and offers **Update the app**, at the app's Google Play page, and **Continue in the browser**, at the same instance on the web when `webBase` is set. The step has no actions, and the change stream moves the app on if the step is finished in the browser. The Google Play page comes from the app's package name, and is offered only when Google Play installed the app; a debug build or one from elsewhere has none, and the button is left out. The app makes the same check itself, as a safety net: a node whose component or major version the registry has no composable for, or whose props do not decode, shows the same fallback.
 
 ## How it works
 
@@ -95,21 +95,21 @@ The engine sends a [fallback step](../engines/README.md#fallback-steps) when the
 - **Requests** carry `Accept: application/vnd.journey-atlas+json; version=1`, `Accept-Language` from the device's locales, `Journey-Channel: android`, `Journey-Components` from the registry, `Journey-Client` when the renderer is given a `client` (`appClient(context)` gives the package name and version name), and the host's headers. Events send field values as JSON with the step's `ETag` in `If-Match`.
 - **One step on screen.** A new state replaces the step; the same state again, such as a waiting step with a new status, is updated in place. Values typed into fields last until the step changes.
 - **A tap during a request** is sent once the step is updated, if the action is still offered; an automatic action is dropped.
-- **Other devices and windows.** While the journey is on screen and the app is started, `Journey` follows the instance's [change stream](../engines/README.md#changes), and fetches the step when the stream is ahead. A fetch that finds the version on screen changes nothing.
+- **Other devices and windows.** While the journey is on screen and the app is started, `Journey` follows the instance's [change stream](../../engines/README.md#changes), and fetches the step when the stream is ahead. A fetch that finds the version on screen changes nothing.
 - **Waiting steps** fire their own check at their interval, through the design system's Waiting component. An answer with the same state updates the step in place, so focus stays and TalkBack reads the new message. A check is dropped while a request is in flight or while the engine is unreachable.
 - **Offline.** When a request finds the engine unreachable, a notice says so and the step's actions are disabled. When the device's network comes back, which `Journey` follows with `ConnectivityManager`, it fetches the step at once; any answer from the engine re-enables the actions and takes the notice away. The library declares `ACCESS_NETWORK_STATE` for this, which apps get merged into their manifest.
 - **Coming back to an instance.** The renderer keeps the last step of each instance it showed, in memory, in `JourneyRenderer.cache`. A view that opens the instance again shows that step at once, then fetches the current one.
 - **Back.** The system back fires the step's `back` action when the engine offers one; otherwise it goes to the host, as usual. The instance stays saved either way.
 - **Notices** are live regions, so TalkBack reads them at once.
-- **When an event fails**, the user sees the same as on iOS and the web; see the [iOS renderer](../ios-renderer/README.md#how-it-works) for the table. `Messages` adds languages or changes text.
+- **When an event fails**, the user sees the same as on iOS and the web; see the [iOS renderer](../swift/README.md#how-it-works) for the table. `Messages` adds languages or changes text.
 
 Summaries are formatted with `java.text` and `java.time`, which on Android are backed by ICU, so they match the web's `Intl` output.
 
 ## Developing it
 
 ```sh
-cd android-renderer
+cd renderers/kotlin
 ./gradlew build     # the core's and the views' tests, lint, and the library's jar and AAR
 ```
 
-It needs a JDK and the Android SDK, with `ANDROID_HOME` set; the wrapper fetches Gradle. The tests run on the JVM, with no emulator: the core's against OkHttp's `MockWebServer` and the [renderer fixtures](../conformance/README.md#renderer-fixtures), every state of J-014 and J-015 as the engines draw it.
+It needs a JDK and the Android SDK, with `ANDROID_HOME` set; the wrapper fetches Gradle. The tests run on the JVM, with no emulator: the core's against OkHttp's `MockWebServer` and the [renderer fixtures](../../conformance/README.md#renderer-fixtures), every state of J-014 and J-015 as the engines draw it.

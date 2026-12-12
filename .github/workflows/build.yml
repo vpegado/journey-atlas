@@ -190,23 +190,23 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: |
-            web-renderer/package-lock.json
+            renderers/node/package-lock.json
             design-system/web/package-lock.json
             hosts/web/package-lock.json
             engines/node/package-lock.json
             hosts/node/package-lock.json
 
       - name: Install
-        working-directory: web-renderer
+        working-directory: renderers/node
         run: npm ci
       - name: Typecheck
-        working-directory: web-renderer
+        working-directory: renderers/node
         run: npm run typecheck
       - name: Test
-        working-directory: web-renderer
+        working-directory: renderers/node
         run: npm test
       - name: Pack
-        working-directory: web-renderer
+        working-directory: renderers/node
         run: |
           mkdir -p "$RUNNER_TEMP/package"
           npm pack --pack-destination "$RUNNER_TEMP/package"
@@ -266,9 +266,9 @@ jobs:
           echo "$changed"
           match() { if grep -qE "$1" <<< "$changed"; then echo true; else echo false; fi; }
           # The package's tests read the renderer fixtures, supported.json and the journeys.
-          echo "ios=$(match '^(Package\.(swift|resolved)|ios-renderer/|design-system/(ios/|supported\.json)|conformance/renderer-fixtures/|journeys/|\.github/(workflows/build\.yml|scripts/))')" >> "$GITHUB_OUTPUT"
+          echo "ios=$(match '^(Package\.(swift|resolved)|renderers/swift/|design-system/(ios/|supported\.json)|conformance/renderer-fixtures/|journeys/|\.github/(workflows/build\.yml|scripts/))')" >> "$GITHUB_OUTPUT"
           # The sample app runs J-014 against the Node host, so the engine, journeys and copy count too.
-          echo "ios-sample=$(match '^(Package\.(swift|resolved)|ios-renderer/|design-system/ios/|hosts/(ios|node)/|engines/node/|journeys/|copy/|schemas/|\.github/(workflows/build\.yml|scripts/))')" >> "$GITHUB_OUTPUT"
+          echo "ios-sample=$(match '^(Package\.(swift|resolved)|renderers/swift/|design-system/ios/|hosts/(ios|node)/|engines/node/|journeys/|copy/|schemas/|\.github/(workflows/build\.yml|scripts/))')" >> "$GITHUB_OUTPUT"
 
   ios:
     name: iOS renderer
@@ -384,7 +384,7 @@ jobs:
       # The core's and the Compose views' tests, lint, and the library's jar and AAR, and the
       # design system's tests, with its snapshots checked against src/test/snapshots.
       - name: Build and test
-        working-directory: android-renderer
+        working-directory: renderers/kotlin
         run: ./gradlew build verifyPaparazziDebug
       # The sample app against the Node host: J-014 end to end, and every step's accessibility.
       - uses: actions/setup-node@v7
@@ -414,7 +414,7 @@ jobs:
           exit 1
       # The libraries as a Maven repository, with their POMs and sources, for the release.
       - name: Package
-        working-directory: android-renderer
+        working-directory: renderers/kotlin
         run: |
           ./gradlew publish
           mkdir -p "$RUNNER_TEMP/package"

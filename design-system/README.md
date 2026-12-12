@@ -8,8 +8,8 @@ The components journeys are built from, as described under [Design system and co
 | Meta-schema | [`schemas/component.schema.json`](../schemas/component.schema.json) | The format every component schema follows, as JSON Schema. |
 | Tokens | [`tokens/tokens.json`](tokens/tokens.json) | Every visual decision: color per theme, type, space, radius, focus and motion. |
 | Web | [`web/`](web/) | One Lit custom element per component schema, and the CSS built from the tokens. |
-| iOS | [`ios/`](ios/) | One SwiftUI view per component schema, its registry for the [iOS renderer](../ios-renderer/README.md) and a gallery, as the `AtlasDesignSystem` product of the root `Package.swift`; with the tokens and props generated. |
-| Android | [`android/`](android/) | One Compose view per component schema, its registry for the [Android renderer](../android-renderer/README.md), its theme and a gallery, built with the Android renderer's Gradle build; with the tokens and props generated. |
+| iOS | [`ios/`](ios/) | One SwiftUI view per component schema, its registry for the [iOS renderer](../renderers/swift/README.md) and a gallery, as the `AtlasDesignSystem` product of the root `Package.swift`; with the tokens and props generated. |
+| Android | [`android/`](android/) | One Compose view per component schema, its registry for the [Android renderer](../renderers/kotlin/README.md), its theme and a gallery, built with the Android renderer's Gradle build; with the tokens and props generated. |
 | Reference | [`components.md`](components.md) | Every component and prop, how the web element receives it, and how iOS and Android draw it, generated from the schemas, the web mapping and [`native-mapping.json`](native-mapping.json). |
 
 Every component is drawn on the web, on iOS and on Android, from the same schemas and tokens, as planned in [Native renderers](../docs/design/Native%20renderers.md).
@@ -127,7 +127,7 @@ The gallery takes the steps it shows from the host: the [sample apps](../docs/de
 
 ```sh
 xcodebuild test -scheme JourneyAtlas-Package -destination 'platform=iOS Simulator,name=iPhone 16'   # from the root, on macOS
-cd android-renderer && ./gradlew :design-system:testDebugUnitTest verifyPaparazziDebug
+cd renderers/kotlin && ./gradlew :design-system:testDebugUnitTest verifyPaparazziDebug
 ```
 
 ## Changing a component
@@ -158,4 +158,4 @@ The [renderer fixtures](../conformance/README.md#renderer-fixtures) are drawn ag
 
 ## Open items
 
-- **Messages with numbers and dates.** The [web renderer](../web-renderer/README.md) formats summary values for the locale, but values inside a message are shown as stored until the copy resolver supports ICU `number` and `date` arguments.
+- **Messages with numbers and dates.** The [web renderer](../renderers/node/README.md) formats summary values for the locale, but values inside a message are shown as stored until the copy resolver supports ICU `number` and `date` arguments.

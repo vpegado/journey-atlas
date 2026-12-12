@@ -119,7 +119,7 @@ Each step is one pull request that passes on its own. Steps 1 and 4 matter most 
 | 1 | Enum `fallback` values in the component schemas, the generated iOS and Android decoders that use them, and the schema change check | `feat(design-system)` | `schemas/`, `design-system/`, `.github/` |
 | 2 | Previous majors kept as `<Name>@<major>.json` and loaded by every engine; views may name any kept major | `feat(engines)` | `engines/`, `conformance/`, `schemas/` |
 | 3 | `Journey-Components` read by every engine, downgrades declared in schemas and applied per node, `Vary: Journey-Components` | `feat(engines)` | `engines/`, `conformance/`, `schemas/component.schema.json` |
-| 4 | The fallback step: `fallback` in the representation, the paused timeout with `FALLBACK_PAUSE_MAX_MS` and `pausesOnFallback`, and both native renderers drawing it with their store links; the web renderer ignores it, since it never sends the header | `feat` | `engines/`, `conformance/`, `journeys/J-015.json`, `ios-renderer/`, `android-renderer/` |
+| 4 | The fallback step: `fallback` in the representation, the paused timeout with `FALLBACK_PAUSE_MAX_MS` and `pausesOnFallback`, and both native renderers drawing it with their store links; the web renderer ignores it, since it never sends the header | `feat` | `engines/`, `conformance/`, `journeys/J-015.json`, `renderers/swift/`, `renderers/kotlin/` |
 | 5 | `Journey-Client`, the `client` field, fallback events, and fallbacks in health | `feat(engines)` | `engines/`, `conformance/`, both native renderers |
 | 6 | `supported.json`, the second fixture set, the contract tests against it, and the release-order check in host validation, with `unreachable` in the engines' libraries | `feat` | `design-system/`, `conformance/`, `hosts/` |
 

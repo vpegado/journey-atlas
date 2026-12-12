@@ -1,6 +1,6 @@
 # iOS renderer
 
-`JourneyAtlasRenderer`: serves journeys in iOS apps, as a Swift package. It reads an engine's JSON API and draws each step with the host app's SwiftUI components, so an app can run any journey without code written for it. Like the [web renderer](../web-renderer/README.md), it holds no journey logic and no design system of its own. The plan it follows is [Native renderers](../docs/design/Native%20renderers.md).
+`JourneyAtlasRenderer`: serves journeys in iOS apps, as a Swift package. It reads an engine's JSON API and draws each step with the host app's SwiftUI components, so an app can run any journey without code written for it. Like the [web renderer](../node/README.md), it holds no journey logic and no design system of its own. The plan it follows is [Native renderers](../../docs/design/Native%20renderers.md).
 
 The package's `Package.swift` is at the root of the repository, since SwiftPM looks for one only there.
 
@@ -56,7 +56,7 @@ JourneyView(renderer: renderer, start: "J-014")
 - **Back.** Back belongs to the host, as in a screen of its own: `journey.back()` fires the step's `back` action, or returns false so the sheet can close.
 - **Leaving.** The host decides whether to ask before a sheet closes, for example with `interactiveDismissDisabled` until `onFinish`. The renderer does not ask, since an instance left half-way can be continued.
 
-`ButtonProps` and `FormProps` here are this repository's generated props, in [`AtlasDesignSystem`](../design-system/README.md#generated-code-for-ios-and-android); any `Decodable` type works.
+`ButtonProps` and `FormProps` here are this repository's generated props, in [`AtlasDesignSystem`](../../design-system/README.md#generated-code-for-ios-and-android); any `Decodable` type works.
 
 ### What a component gets
 
@@ -71,7 +71,7 @@ Each registered view gets its decoded props and a `RenderContext`:
 | `binds`, `values` | The fields under this node and their values, for a form's submit |
 | `value(at:)`, `formatted(_:as:currency:)` | A context value, raw or formatted for the step's language |
 
-The engine sends a [fallback step](../engines/README.md#fallback-steps) when the app lacks a component the step needs, even after stepping down to older versions. The renderer then says the step needs a newer version of the app, and offers **Update the app**, at the app's App Store page, and **Continue in the browser**, at the same instance on the web when `webBase` is set. The step has no actions, and the change stream moves the app on if the step is finished in the browser. The renderer finds the App Store page itself, from the app's bundle ID with Apple's lookup service, the first time a fallback is shown, and keeps it; a build that is not in the App Store has none, and the button is left out. The app makes the same check itself, as a safety net: a node whose component or major version the registry has no view for, or whose props do not decode, shows the same fallback.
+The engine sends a [fallback step](../../engines/README.md#fallback-steps) when the app lacks a component the step needs, even after stepping down to older versions. The renderer then says the step needs a newer version of the app, and offers **Update the app**, at the app's App Store page, and **Continue in the browser**, at the same instance on the web when `webBase` is set. The step has no actions, and the change stream moves the app on if the step is finished in the browser. The renderer finds the App Store page itself, from the app's bundle ID with Apple's lookup service, the first time a fallback is shown, and keeps it; a build that is not in the App Store has none, and the button is left out. The app makes the same check itself, as a safety net: a node whose component or major version the registry has no view for, or whose props do not decode, shows the same fallback.
 
 ## How it works
 
@@ -80,7 +80,7 @@ The engine sends a [fallback step](../engines/README.md#fallback-steps) when the
 - **Requests** carry `Accept: application/vnd.journey-atlas+json; version=1`, `Accept-Language` from the user's languages, `Journey-Channel: ios`, `Journey-Components` from the registry, `Journey-Client` with the app's bundle ID and version (or the renderer's `client`), and the host's headers. Events send field values as JSON with the step's `ETag` in `If-Match`.
 - **One step on screen.** A new state replaces the step; the same state again, such as a waiting step with a new status, is updated in place. Values typed into fields last until the step changes.
 - **A tap during a request** is sent once the step is updated, if the action is still offered; an automatic action is dropped.
-- **Other devices and windows.** While the journey is on screen and the app is active, the view follows the instance's [change stream](../engines/README.md#changes), and fetches the step when the stream is ahead. A fetch that finds the version on screen changes nothing.
+- **Other devices and windows.** While the journey is on screen and the app is active, the view follows the instance's [change stream](../../engines/README.md#changes), and fetches the step when the stream is ahead. A fetch that finds the version on screen changes nothing.
 - **Waiting steps** fire their own check at their interval, through the design system's Waiting component. An answer with the same state updates the step in place, so focus stays and the new message is announced. A check is dropped while a request is in flight or while the engine is unreachable.
 - **Offline.** When a request finds the engine unreachable, a notice says so and the step's actions are disabled. When the device's network comes back, which the view follows with `NWPathMonitor`, it fetches the step at once; any answer from the engine re-enables the actions and takes the notice away.
 - **Coming back to an instance.** The renderer keeps the last step of each instance it showed, in memory, in `JourneyRenderer.cache`. A view that opens the instance again shows that step at once, then fetches the current one.
@@ -106,4 +106,4 @@ swift test      # the core's tests, against a fake engine and the renderer fixtu
 xcodebuild build -scheme JourneyAtlas-Package -destination 'generic/platform=iOS Simulator'
 ```
 
-The tests read [`conformance/renderer-fixtures/`](../conformance/README.md#renderer-fixtures): every state of J-014 and J-015 as the engines draw it. On Linux, the SwiftUI target builds empty and the core is tested alone; CI runs everything on macOS.
+The tests read [`conformance/renderer-fixtures/`](../../conformance/README.md#renderer-fixtures): every state of J-014 and J-015 as the engines draw it. On Linux, the SwiftUI target builds empty and the core is tested alone; CI runs everything on macOS.

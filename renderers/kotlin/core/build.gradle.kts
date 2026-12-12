@@ -41,5 +41,5 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
     // The renderer fixtures, drawn by every engine; see conformance/README.md.
-    systemProperty("fixtures", rootDir.resolve("../conformance/renderer-fixtures").absolutePath)
+    systemProperty("fixtures", rootDir.resolve("../../conformance/renderer-fixtures").absolutePath)
 }

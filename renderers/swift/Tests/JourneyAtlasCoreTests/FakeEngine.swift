@@ -61,6 +61,7 @@ final class FakeEngine: HTTPTransport, @unchecked Sendable {
 enum Fixtures {
   static let root = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent()
     .appendingPathComponent("conformance/renderer-fixtures")
 
   struct Fixture {

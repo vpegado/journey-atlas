@@ -20,10 +20,10 @@ bench/results/
 Package.resolved
 
 # Gradle and Android
-android-renderer/.gradle/
-android-renderer/**/build/
+renderers/kotlin/.gradle/
+renderers/kotlin/**/build/
 design-system/android/build/
-android-renderer/local.properties
+renderers/kotlin/local.properties
 hosts/android/.gradle/
 hosts/android/.kotlin/
 hosts/android/**/build/

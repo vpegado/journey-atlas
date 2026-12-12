@@ -1,0 +1,37 @@
+{
+  "id": "J-904",
+  "name": "Conformance: kept major versions",
+  "version": 1,
+  "tier": "supporting",
+  "lifecycle": "operate",
+  "channels": ["web"],
+  "locales": ["en", "sv"],
+  "context": {},
+  "machine": {
+    "initial": "first",
+    "guards": {},
+    "states": {
+      "first": {
+        "view": { "component": "Stamp@1", "props": { "label": { "key": "j904.label" }, "action": "next" } },
+        "on": { "next": "second" }
+      },
+      "second": {
+        "view": { "component": "Stamp@2", "props": { "label": { "key": "j904.label" }, "tone": "bold", "action": "next" } },
+        "on": { "next": "third" }
+      },
+      "third": {
+        "view": { "component": "Stamp@3", "props": { "heading": { "key": "j904.heading" }, "tone": "loud", "action": "next" } },
+        "on": { "next": "latest" }
+      },
+      "latest": {
+        "view": { "component": "Stamp", "props": { "heading": { "key": "j904.heading" }, "action": "next" } },
+        "on": { "next": "done" }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success",
+        "view": { "component": "Confirmation@1", "props": { "message": { "key": "j900.done" } } }
+      }
+    }
+  }
+}

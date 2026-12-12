@@ -20,11 +20,37 @@ interface ComponentSchema {
 }
 
 const metaSchema = JSON.parse(readFileSync(`${SCHEMAS}component.schema.json`, 'utf8')) as object;
+// The current version of each component; versions kept beside it are named such as Form@3.json.
 const schemas = readdirSync(`${SCHEMAS}components`)
-  .filter((f) => f.endsWith('.json'))
+  .filter((f) => f.endsWith('.json') && !f.includes('@'))
   .map((f) => JSON.parse(readFileSync(`${SCHEMAS}components/${f}`, 'utf8')) as ComponentSchema);
 
 const validate = new Ajv2020({ allErrors: true, strict: true }).compile(metaSchema);
+
+// Every schema file, the current versions and those kept beside them, here and in the conformance
+// suite's test components.
+const files = [`${SCHEMAS}components`, fileURLToPath(new URL('../../../conformance/schemas', import.meta.url))].flatMap((dir) =>
+  readdirSync(dir)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => ({ file: f, schema: JSON.parse(readFileSync(`${dir}/${f}`, 'utf8')) as ComponentSchema })),
+);
+
+test('every schema file, current or kept, follows the meta-schema and is named for its version', () => {
+  const current = new Map(files.filter((f) => !f.file.includes('@')).map((f) => [f.schema.component, f.schema]));
+  for (const { file, schema } of files) {
+    assert.ok(validate(schema), `${file}: ${JSON.stringify(validate.errors)}`);
+    const major = Number(schema.version.split('.')[0]);
+    if (!file.includes('@')) {
+      assert.equal(file, `${schema.component}.json`, `${file} holds ${schema.component}`);
+      continue;
+    }
+    assert.equal(file, `${schema.component}@${major}.json`, `${file} holds ${schema.component} ${schema.version}`);
+    const latest = current.get(schema.component);
+    assert.ok(latest, `${file}: a kept version needs the current one, ${schema.component}.json`);
+    assert.ok(major < Number(latest.version.split('.')[0]), `${file}: a kept version is below the current one, ${latest.version}`);
+  }
+  assert.ok(files.some((f) => f.file.includes('@')), 'the conformance suite keeps previous versions of a test component');
+});
 
 test('every component schema follows the meta-schema', () => {
   for (const schema of schemas) assert.ok(validate(schema), `${schema.component}: ${JSON.stringify(validate.errors)}`);
@@ -137,6 +163,13 @@ test('the schema change check refuses what installed apps cannot follow without 
   }
   assert.match(versionProblems([button], [])[0]!, /Button: removed/);
   assert.match(minor(() => {}, '1.3.9')[0]!, /version went down/);
+  // A new major version keeps the previous one beside it, which may later be retired, but not changed
+  // in a way its apps cannot follow.
+  const button2 = { ...structuredClone(button), version: '2.0.0', props: { text: { type: 'text', required: true } } };
+  assert.deepEqual(versionProblems([button], [button2, button]), []);
+  assert.deepEqual(versionProblems([button2, button], [button2]), []);
+  const changedKept = { ...structuredClone(button), version: '1.4.1', props: { label: { type: 'text', required: true } } };
+  assert.match(versionProblems([button2, button], [button2, changedKept]).join(), /Button 1\.4\.1: prop "action" was removed/);
   const form: ComponentSchemaForCheck = { component: 'Form', version: '3.3.0', props: {}, children: { allowed: ['TextField', 'Notice'], max: 5 } };
   const narrowed = { ...form, version: '3.4.0', children: { allowed: ['TextField'], min: 1, max: 3 } };
   assert.equal(versionProblems([form], [narrowed]).length, 3);

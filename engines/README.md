@@ -47,13 +47,15 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - A `load` is not a provider name or a non-empty list of them, or names a provider the engine does not implement. A decision state has `load`. An `onLoadError` names an unknown state, is on a state without `load`, or names a decision state or a state with a `load` of its own.
 - A non-final state has no transitions (a dead end), a final state has transitions, or a state cannot be reached from the initial state.
 - A decision state (one with `always`) also has `on`, a `view` or `type: "final"`, is the initial state, has an entry with `invoke`, or has a guard on its last entry. Decision states that lead to each other through `always` in a loop also fail.
-- A view uses an unknown component or a major version the schema does not have, lacks a required prop, has an unknown prop, a prop of the wrong type, a nested component of the wrong kind, or children that are not allowed or too few.
+- A view uses an unknown component or a major version that is not kept, lacks a required prop, has an unknown prop, a prop of the wrong type, a nested component of the wrong kind, or children that are not allowed or too few.
 - A button's `action` is not a transition of its state.
 - A copy key is missing from the catalog, or, for `golden` and `core` journeys, is missing in any of the journey's locales.
 - `examples`, of the journey or of a state, when present, is not an object of named contexts, or an example is not an object or has a top-level key the journey's `context` does not declare.
 - A state's example has the same name as one of the journey's.
 - An `anyState` timer's `after` is not an ISO 8601 duration made of weeks, days, hours, minutes and seconds.
 - A `health` block, when present, names a dimension other than the five below, a metric that is not in the catalogue or that measures another dimension, has thresholds that are not numbers or are in the wrong order for the metric's direction, or leaves out a dimension.
+
+**Component versions.** The engine keeps every major version of a component it is given: the design system's current schema, such as `Form.json` at 4.0.0, and each previous major version kept beside it, such as `Form@3.json` at 3.2.0, for apps that lag behind. A view's `Form@3` is checked against version 3, and its copy resolved by version 3's props; `Form`, with no version, means the latest kept. Two schemas of a component with the same major version stop the engine. File names do not matter to the engine, only each schema's `component` and `version`.
 
 Every journey version an engine loads is also stored in the database. An instance runs on the version it started on for its whole life, even after the file moves to a newer version.
 

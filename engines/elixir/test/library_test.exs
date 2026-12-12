@@ -105,14 +105,18 @@ defmodule JourneyAtlas.LibraryTest do
 
     bad =
       Fixture.components() ++
-        [%{"component" => "Page", "version" => "2.0.0"}, %{"version" => "1.0.0"}]
+        [%{"component" => "Page", "version" => "1.1.0"}, %{"version" => "1.0.0"}]
 
     assert {:error,
             [
-              "component schema \"Page\": defined twice",
+              "component schema \"Page\": version 1 is defined twice",
               "component schema #4: needs a \"component\" name"
             ]} =
              JourneyAtlas.compile(Keyword.merge(defs, journeys: [], components: bad))
+
+    # Another major version of a component is kept beside it.
+    kept = Fixture.components() ++ [%{"component" => "Page", "version" => "2.0.0"}]
+    assert {:ok, _} = JourneyAtlas.compile(Keyword.merge(defs, journeys: [], components: kept))
   end
 
   test "an engine whose journeys do not validate does not start", %{state: state} do

@@ -80,8 +80,10 @@ test('validation: providers, onLoadError and the host design system', () => {
   // Views are checked against the host's components, not this repository's.
   const unknown = errorsFor((j) => void ((j.machine.states.done.view as JsonObject).component = 'Confirmation@1'));
   assert.match(unknown.join(), /unknown component "Confirmation"/);
-  const badSchemas = compile({ ...defs, journeys: [], components: [...components, { component: 'Page', version: '2.0.0' }, { version: '1.0.0' }] }).errors;
-  assert.deepEqual(badSchemas, ['component schema "Page": defined twice', 'component schema #4: needs a "component" name']);
+  const badSchemas = compile({ ...defs, journeys: [], components: [...components, { component: 'Page', version: '1.1.0' }, { version: '1.0.0' }] }).errors;
+  assert.deepEqual(badSchemas, ['component schema "Page": version 1 is defined twice', 'component schema #4: needs a "component" name']);
+  // Another major version of a component is kept beside it.
+  assert.deepEqual(compile({ ...defs, journeys: [], components: [...components, { component: 'Page', version: '2.0.0' }] }).errors, []);
 });
 
 test('createEngine refuses journeys that do not validate', async () => {

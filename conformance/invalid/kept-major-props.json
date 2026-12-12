@@ -1,0 +1,41 @@
+{
+  "id": "X-100",
+  "name": "Validation fixture",
+  "version": 1,
+  "tier": "supporting",
+  "locales": [
+    "en",
+    "sv"
+  ],
+  "context": {},
+  "machine": {
+    "initial": "a",
+    "guards": {},
+    "states": {
+      "a": {
+        "view": {
+          "component": "Stamp@1",
+          "props": {
+            "label": {
+              "key": "j904.label"
+            },
+            "heading": {
+              "key": "j904.heading"
+            },
+            "action": "go"
+          }
+        },
+        "on": {
+          "go": {
+            "target": "b"
+          }
+        }
+      },
+      "b": {
+        "type": "final",
+        "outcome": "success"
+      }
+    }
+  },
+  "$expect": "Stamp has no prop \"heading\""
+}

@@ -1,0 +1,10 @@
+{
+  "component": "Stamp",
+  "version": "2.1.0",
+  "description": "A test component for the conformance suite: version 2, kept beside version 3. It added tone.",
+  "props": {
+    "label": { "type": "text", "required": true },
+    "tone": { "type": "string", "enum": ["plain", "bold"], "fallback": "plain" },
+    "action": { "type": "action" }
+  }
+}

@@ -1,7 +1,9 @@
 // Compares the component schemas with those of another commit, by default `origin/main`, and
 // refuses a change that apps already installed, or journeys already written, cannot follow unless
 // it comes with a new major version. A new optional prop, a new enum value where the enum has a
-// fallback, or a new allowed child is a minor change; see the design system's README.
+// fallback, or a new allowed child is a minor change; see the design system's README. A previous
+// major version kept beside the current one, such as `Form@3.json`, is compared with itself, and
+// may be removed: retiring it is a decision people make.
 //
 //   node scripts/schema-changes.ts [<commit>]
 
@@ -65,14 +67,25 @@ export function breakingChanges(before: ComponentSchema, after: ComponentSchema)
   return out;
 }
 
+/**
+ * The schemas by what they are: the current version of each component by its name, such as `Form`,
+ * and each previous major version kept beside it by name and major, such as `Form@3`.
+ */
+function byRole(schemas: ComponentSchema[]): Map<string, ComponentSchema> {
+  const latest = new Map<string, number>();
+  for (const s of schemas) latest.set(s.component, Math.max(latest.get(s.component) ?? 0, parts(s.version)[0]));
+  return new Map(schemas.map((s) => [parts(s.version)[0] === latest.get(s.component) ? s.component : `${s.component}@${parts(s.version)[0]}`, s]));
+}
+
 /** The problems with going from the schemas in `before` to those in `after`, by component. */
 export function versionProblems(before: ComponentSchema[], after: ComponentSchema[]): string[] {
-  const now = new Map(after.map((s) => [s.component, s]));
+  const now = byRole(after);
   const out: string[] = [];
-  for (const old of before) {
-    const schema = now.get(old.component);
+  for (const [role, old] of byRole(before)) {
+    const schema = now.get(role);
     if (!schema) {
-      out.push(`${old.component}: removed, which strands every app and journey that uses it`);
+      // A previous major version may be retired; the current one may not disappear.
+      if (!role.includes('@')) out.push(`${old.component}: removed, which strands every app and journey that uses it`);
       continue;
     }
     const [a, b] = [parts(old.version), parts(schema.version)];

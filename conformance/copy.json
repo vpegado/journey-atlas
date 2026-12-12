@@ -46,5 +46,13 @@
   "j903.back": {
     "en": "Back",
     "sv": "Tillbaka"
+  },
+  "j904.label": {
+    "en": "Stamped with a label",
+    "sv": "Stämplad med en etikett"
+  },
+  "j904.heading": {
+    "en": "Stamped with a heading",
+    "sv": "Stämplad med en rubrik"
   }
 }

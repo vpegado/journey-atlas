@@ -90,10 +90,14 @@ class LibraryTest {
                 .contains("unknown component \"Confirmation\""));
 
         List<Object> bad = new ArrayList<>(Fixture.components());
-        bad.add(Map.of("component", "Page", "version", "2.0.0"));
+        bad.add(Map.of("component", "Page", "version", "1.1.0"));
         bad.add(Map.of("version", "1.0.0"));
-        assertEquals(List.of("component schema \"Page\": defined twice", "component schema #4: needs a \"component\" name"),
+        assertEquals(List.of("component schema \"Page\": version 1 is defined twice", "component schema #4: needs a \"component\" name"),
                 JourneyAtlas.builder().components(bad).validate());
+        // Another major version of a component is kept beside it.
+        List<Object> kept = new ArrayList<>(Fixture.components());
+        kept.add(Map.of("component", "Page", "version", "2.0.0"));
+        assertEquals(List.of(), JourneyAtlas.builder().components(kept).validate());
     }
 
     @Test

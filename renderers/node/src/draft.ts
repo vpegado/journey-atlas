@@ -139,6 +139,56 @@ function renameState(j: JsonObject, from: string, to: string): void {
 /** The props of a component that name an action, from the component schemas: for renaming an event. */
 export type ActionProps = (component: string) => string[];
 
+/** What a component's schema allows, for keeping a view in step when its component changes. */
+export interface ComponentShape {
+  props: string[];
+  /** Whether it may have children. */
+  children: boolean;
+}
+export type ShapeOf = (component: string) => ComponentShape | null;
+
+/**
+ * A node of a state's view, by path from the view: `` for the view itself, then `props/<prop>` for a
+ * nested component and `children/<index>` for a child, joined by `/`, such as `props/submit` or
+ * `children/0/props/action`.
+ */
+function nodeAt(state: JsonObject, path: string, what = 'That part of the view'): JsonObject {
+  let node: Json | undefined = state.view;
+  const parts = path ? path.split('/') : [];
+  for (let i = 0; i < parts.length; i += 2) {
+    if (!isObject(node)) break;
+    const [kind, key] = [parts[i], parts[i + 1]!];
+    node = kind === 'props' && isObject(node.props) ? node.props[key] : kind === 'children' && Array.isArray(node.children) ? node.children[Number(key)] : undefined;
+  }
+  if (!isObject(node) || typeof node.component !== 'string') throw new OperationRefused(`${what} is not there any more`);
+  return node;
+}
+
+/** A child's parent and its index, from the child's path, which ends in `children/<index>`. */
+function childAt(state: JsonObject, path: string): { parent: JsonObject; children: Json[]; index: number } {
+  const m = /^(?:(.*)\/)?children\/(\d+)$/.exec(path);
+  if (!m) throw new OperationRefused('That is not a child');
+  const parent = nodeAt(state, m[1] ?? '');
+  const children = Array.isArray(parent.children) ? parent.children : [];
+  const index = Number(m[2]);
+  if (index >= children.length) throw new OperationRefused('That child is not there any more');
+  return { parent, children, index };
+}
+
+/** A node's props, made when it has none, after its component and before its children as the files write them. */
+function propsOf(node: JsonObject): JsonObject {
+  if (!isObject(node.props)) {
+    const children = node.children;
+    delete node.children;
+    node.props = {};
+    if (children !== undefined) node.children = children;
+  }
+  return node.props as JsonObject;
+}
+
+/** A component's name without its major version: `Form@3` is `Form`. */
+export const baseName = (component: string) => component.split('@')[0]!;
+
 /** Renames an event in a view: every prop that names an action and names this one, nested components included. */
 function renameAction(view: Json | undefined, from: string, to: string, actionProps: ActionProps): void {
   if (!isObject(view) || typeof view.component !== 'string') return;
@@ -166,7 +216,7 @@ const list = (value: string | undefined) => (value ?? '').split(',').map((s) => 
  * Applies an operation to a copy of the journey, and returns it with any notes for the person, such
  * as the props a changed component dropped. Throws OperationRefused when it cannot be applied.
  */
-export function apply(journey: JsonObject, o: Operation, actionProps: ActionProps = () => ['action']): { journey: JsonObject; notes: string[] } {
+export function apply(journey: JsonObject, o: Operation, actionProps: ActionProps = () => ['action'], shapeOf: ShapeOf = () => null): { journey: JsonObject; notes: string[] } {
   const j = clone(journey);
   const notes: string[] = [];
   const m = machine(j);
@@ -348,6 +398,91 @@ export function apply(journey: JsonObject, o: Operation, actionProps: ActionProp
       if (!isObject(m.anyState) || !(event in m.anyState)) throw new OperationRefused(`There is no event "${event}" from any step`);
       delete m.anyState[event];
       if (!Object.keys(m.anyState).length) delete m.anyState;
+      break;
+    }
+    case 'view.component': {
+      // Sets a view's component, or a child's: keeps the props the new one has and drops the rest, with a note.
+      const s = needState(j, o.state);
+      const path = o.path ?? '';
+      const component = o.component?.trim() ?? '';
+      if (!path) {
+        if (!component) {
+          delete s.view;
+          break;
+        }
+        if (!isObject(s.view)) {
+          s.view = { component };
+          break;
+        }
+      }
+      if (!component) throw new OperationRefused('Choose a component');
+      const node = nodeAt(s, path);
+      const shape = shapeOf(component);
+      if (shape && isObject(node.props)) {
+        const dropped = Object.keys(node.props).filter((p) => !shape.props.includes(p));
+        for (const p of dropped) delete node.props[p];
+        if (!Object.keys(node.props).length) delete node.props;
+        if (dropped.length) notes.push(`${component} has no ${dropped.join(', ')}, so ${dropped.length === 1 ? 'it was' : 'they were'} left out`);
+      }
+      if (shape && !shape.children && Array.isArray(node.children) && node.children.length) {
+        notes.push(`${component} has no children, so ${node.children.length} ${node.children.length === 1 ? 'was' : 'were'} left out`);
+        delete node.children;
+      }
+      node.component = component;
+      break;
+    }
+    case 'view.prop': {
+      // Sets a prop of a node, as the kind of value its schema says; empty removes it.
+      const node = nodeAt(needState(j, o.state), o.path ?? '');
+      const prop = need(o.prop, 'A prop');
+      const raw = o.value?.trim() ?? '';
+      const props = propsOf(node);
+      if (!raw) delete props[prop];
+      else if (o.kind === 'text') props[prop] = { key: raw };
+      else if (o.kind === 'number') {
+        const n = Number(raw);
+        if (!Number.isFinite(n)) throw new OperationRefused(`${prop} must be a number`);
+        props[prop] = n;
+      } else if (o.kind === 'boolean') props[prop] = raw === 'true';
+      else props[prop] = raw;
+      // Key order follows the schema's when it is given, so a prop added later does not land last.
+      if (o.order) {
+        const order = o.order.split(',');
+        const sorted = Object.keys(props).sort((a, b) => (order.indexOf(a) + 1 || 1e9) - (order.indexOf(b) + 1 || 1e9));
+        node.props = Object.fromEntries(sorted.map((k) => [k, props[k]!]));
+      }
+      if (!Object.keys(node.props as JsonObject).length) delete node.props;
+      break;
+    }
+    case 'view.nest': {
+      // Puts a component in a prop, such as a form's button, or removes it.
+      const node = nodeAt(needState(j, o.state), o.path ?? '');
+      const prop = need(o.prop, 'A prop');
+      const component = o.component?.trim();
+      propsOf(node);
+      if (component) (node.props as JsonObject)[prop] = { component };
+      else delete (node.props as JsonObject)[prop];
+      if (!Object.keys(node.props as JsonObject).length) delete node.props;
+      break;
+    }
+    case 'view.child.add': {
+      const node = nodeAt(needState(j, o.state), o.path ?? '');
+      const component = need(o.component, 'A component');
+      if (!Array.isArray(node.children)) node.children = [];
+      (node.children as Json[]).push({ component });
+      break;
+    }
+    case 'view.child.delete': {
+      const { parent, children, index } = childAt(needState(j, o.state), o.path ?? '');
+      children.splice(index, 1);
+      if (!children.length) delete parent.children;
+      break;
+    }
+    case 'view.child.move': {
+      const { children, index } = childAt(needState(j, o.state), o.path ?? '');
+      const to = o.direction === 'up' ? index - 1 : index + 1;
+      if (to < 0 || to >= children.length) break;
+      [children[index], children[to]] = [children[to]!, children[index]!];
       break;
     }
     case 'guard.declare': {

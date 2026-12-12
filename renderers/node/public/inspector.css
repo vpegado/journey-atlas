@@ -514,3 +514,8 @@
 .editor-diff-gap { color: var(--atlas-color-text-muted, #666); }
 .editor-workspace > .atlas-notice, .editor-workspace > [role="alert"] { grid-column: 1 / -1; }
 @media (max-width: 60rem) { .editor-workspace { grid-template-columns: 1fr; } .editor-panel { border: 0; padding: 0; } }
+details.editor-text { margin: var(--atlas-space-1, 0.25rem) 0; }
+details.editor-text > summary { cursor: pointer; color: var(--atlas-color-text-muted, #666); }
+fieldset.editor-text { border: var(--atlas-border-width, 1px) solid var(--atlas-color-border, #ccc); border-radius: var(--atlas-radius-sm, 4px); }
+.editor-node { margin: var(--atlas-space-2, 0.5rem) 0; }
+.editor-node > summary { cursor: pointer; }

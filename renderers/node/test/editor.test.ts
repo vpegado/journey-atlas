@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { apply, forDownload, hashText, journeyText, lineDiff, OperationRefused, referencesTo, startDraft } from '../src/draft.ts';
 import type { JsonObject } from '../src/draft.ts';
 import { stateOfError, toDefinition } from '../src/editor.ts';
+import { catalogOf, Components, keysIn } from '../src/editor-view.ts';
+import type { ComponentSchema } from '../src/engine.ts';
 import { createRenderer, EngineClient } from '../src/index.ts';
 import { formatJson } from '../src/json-layout.ts';
 import { DESIGN_SYSTEM } from './fixture.ts';
@@ -128,6 +130,65 @@ test('a validation error points to the state it is about', () => {
   assert.deepEqual(def.machine.states['send-failed']!.on!.retry, { target: 'confirm-details' });
 });
 
+const SCHEMAS = ['Form', 'Button', 'TextField', 'Notice', 'ReviewAndConfirm', 'SummaryList', 'SummaryItem'].map(
+  (name) => JSON.parse(readFileSync(join(ROOT, `schemas/components/${name}.json`), 'utf8')) as ComponentSchema,
+);
+const viewOf = (j: JsonObject, state: string) => statesOf(j)[state]!.view as JsonObject & { props: JsonObject; children: JsonObject[] };
+
+test('a view\'s props are set by kind, in the schema\'s order, and removed when empty', () => {
+  const order = 'title,description,submit,secondaryAction';
+  let j = apply(j014(), { op: 'view.prop', state: 'add-client', path: '', prop: 'description', kind: 'text', value: 'j014.add-client.description', order }).journey;
+  assert.deepEqual(Object.keys(viewOf(j, 'add-client').props), ['title', 'description', 'submit']);
+  assert.deepEqual(viewOf(j, 'add-client').props.description, { key: 'j014.add-client.description' });
+  j = apply(j, { op: 'view.prop', state: 'add-client', path: 'props/submit', prop: 'variant', kind: 'string', value: 'primary' }).journey;
+  assert.equal(((viewOf(j, 'add-client').props.submit as JsonObject).props as JsonObject).variant, 'primary');
+  j = apply(j, { op: 'view.prop', state: 'add-client', path: 'children/0', prop: 'required', kind: 'boolean', value: 'false' }).journey;
+  assert.equal((viewOf(j, 'add-client').children[0]!.props as JsonObject).required, false);
+  j = apply(j, { op: 'view.prop', state: 'add-client', path: '', prop: 'description', kind: 'text', value: '' }).journey;
+  assert.equal(viewOf(j, 'add-client').props.description, undefined);
+  assert.throws(() => apply(j, { op: 'view.prop', state: 'add-client', path: 'children/9', prop: 'x', value: 'y' }), /not there any more/);
+});
+
+test('a view\'s nested components and children are added, moved and removed', () => {
+  let j = apply(j014(), { op: 'view.nest', state: 'add-client', path: '', prop: 'secondaryAction', component: 'Button' }).journey;
+  assert.deepEqual(viewOf(j, 'add-client').props.secondaryAction, { component: 'Button' });
+  j = apply(j, { op: 'view.nest', state: 'add-client', path: '', prop: 'secondaryAction', component: '' }).journey;
+  assert.equal(viewOf(j, 'add-client').props.secondaryAction, undefined);
+  const first = viewOf(j, 'add-client').children[0];
+  j = apply(j, { op: 'view.child.add', state: 'add-client', path: '', component: 'Notice@1' }).journey;
+  const n = viewOf(j, 'add-client').children.length;
+  assert.deepEqual(viewOf(j, 'add-client').children[n - 1], { component: 'Notice@1' });
+  j = apply(j, { op: 'view.child.move', state: 'add-client', path: 'children/0', direction: 'down' }).journey;
+  assert.deepEqual(viewOf(j, 'add-client').children[1], first);
+  j = apply(j, { op: 'view.child.delete', state: 'add-client', path: `children/${n - 1}` }).journey;
+  assert.equal(viewOf(j, 'add-client').children.length, n - 1);
+});
+
+test('changing a component keeps the props the new one has, and says which it left out', () => {
+  const components = new Components(SCHEMAS);
+  const { journey, notes } = apply(j014(), { op: 'view.component', state: 'send-failed', path: '', component: 'Form@3' }, undefined, components.shapeOf);
+  const view = viewOf(journey, 'send-failed');
+  assert.equal(view.component, 'Form@3');
+  assert.ok(notes[0]!.includes('Form@3 has no'), notes.join());
+  assert.ok(!('tone' in (view.props ?? {})));
+  // A state with no view gets one; an empty component removes it.
+  const added = apply(j014(), { op: 'view.component', state: 'abandoned', path: '', component: 'Notice@1' }).journey;
+  assert.deepEqual(viewOf(added, 'abandoned'), { component: 'Notice@1' });
+  assert.equal(viewOf(apply(added, { op: 'view.component', state: 'abandoned', path: '', component: '' }).journey, 'abandoned'), undefined);
+});
+
+test('the schemas by name and major version, and the copy keys a journey uses', () => {
+  const components = new Components(SCHEMAS);
+  assert.equal(components.schemaOf('Form')?.component, 'Form');
+  assert.equal(components.schemaOf('Form@3')?.version.split('.')[0], '3');
+  assert.equal(components.schemaOf('Form@9'), null);
+  assert.deepEqual(components.choices(['Button']), ['Button@1']);
+  assert.deepEqual(components.shapeOf('SummaryItem'), { props: Object.keys(SCHEMAS.find((c) => c.component === 'SummaryItem')!.props!), children: false });
+  assert.deepEqual(keysIn(j014()).get('common.save'), ['add-client']);
+  const catalog = catalogOf([{ path: 'a.json', text: '{"k": {"en": "A"}, "j": {"en": "J"}}' }, { path: 'b.json', text: '{"k": {"en": "B"}}' }], { n: { file: 'a.json', entry: { en: 'N' } } });
+  assert.deepEqual([...catalog].map(([k, c]) => `${k}:${c.file}:${c.entry.en}`).sort(), ['j:a.json:J', 'k:b.json:B', 'n:a.json:N']);
+});
+
 // An engine with J-014's file, copy and authoring, that checks drafts only for targets that are not states.
 function fakeEngine(): EngineClient {
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -137,8 +198,14 @@ function fakeEngine(): EngineClient {
     if (path === '/journeys') return json(200, { journeys: [{ id: 'J-014', name: 'First invoice sent', version: 10 }] });
     if (path === '/journeys/J-014/definition') return json(200, toDefinition(j014()));
     if (path === '/journeys/J-014/source') return json(200, { path: 'journeys/J-014.json', text: J014 });
-    if (path === '/copy/source') return json(200, { files: [{ path: 'copy/catalog.json', text: '{}\n' }] });
-    if (path === '/authoring') return json(200, { components: [], guards: ['clientIsValid'], services: ['invoices.send'], providers: [], contextRefs: [], supported: null });
+    if (path === '/copy/source') return json(200, { files: [{ path: 'copy/catalog.json', text: '{\n  "common.save": { "en": "Save", "sv": "Spara" }\n}\n' }] });
+    if (path === '/authoring') {
+      return json(200, {
+        components: SCHEMAS, guards: ['clientIsValid'], services: ['invoices.send'], providers: [], contextRefs: [],
+        // The oldest iOS app has no Notice: send-failed would be a fallback there.
+        supported: { platforms: { ios: { oldest: '1.0.0', components: ['Form@3', 'Button@1', 'TextField@2', 'ReviewAndConfirm@2', 'SummaryList@2', 'SummaryItem@1'] } } },
+      });
+    }
     const errors = (j: JsonObject) =>
       Object.entries(statesOf(j)).flatMap(([name, s]) =>
         Object.entries(s.on ?? {}).flatMap(([event, t]) => {
@@ -146,7 +213,12 @@ function fakeEngine(): EngineClient {
           return statesOf(j)[target as string] ? [] : [`machine.states.${name}.on.${event}: target "${target}" is not a state`];
         }));
     if (path === '/drafts/validate') return json(200, { errors: errors(body.journey) });
-    if (path === '/drafts/preview') return json(200, { journey: 'J-014', version: 10, state: body.state, view: null, context: {}, actions: {} });
+    if (path === '/drafts/preview') {
+      const components = new Headers(init?.headers).get('journey-components');
+      const view = statesOf(body.journey)[body.state]?.view as JsonObject | undefined;
+      const lacks = components && view && !components.includes(String(view.component)) ? [String(view.component)] : null;
+      return json(200, { journey: 'J-014', version: 10, state: body.state, view: null, context: {}, actions: {}, ...(lacks ? { fallback: { reason: 'update', components: lacks } } : {}) });
+    }
     return json(404, { status: 404 });
   });
 }
@@ -199,6 +271,43 @@ test('an edit session: the page, a change, a refused change, and the download', 
     assert.match(asked.html, /data-diff="remove">- +"version": 10,/);
     // A draft that does not validate cannot be downloaded.
     assert.match((await app.post({ draft: broken.draft, op: { op: 'download', author: 'a', reason: 'b' } })).html, /Fix these problems before downloading/);
+  } finally {
+    app.close();
+  }
+});
+
+test('a text\'s copy: an existing key keeps its file and gains the text typed, and both files download', async () => {
+  const app = await serve();
+  try {
+    const start = await app.post({ select: 'state=add-client' });
+    assert.match(start.html, /data-op="view\.text"/);
+    assert.match(start.html, /This key is also used in|add-client/);
+    const edited = await app.post({
+      draft: start.draft, select: 'state=add-client',
+      op: { op: 'view.text', state: 'add-client', path: 'props/submit', prop: 'label', key: 'common.save', file: 'copy/catalog.json', 'text.en': 'Save client', 'text.sv': 'Spara' },
+    });
+    assert.deepEqual(edited.draft.copy, { 'common.save': { file: 'copy/catalog.json', entry: { en: 'Save client', sv: 'Spara' } } });
+    assert.equal(JSON.stringify(edited.draft.journey), JSON.stringify(start.draft.journey));
+    const refused = await app.post({ draft: start.draft, select: 'state=add-client', op: { op: 'view.text', state: 'add-client', path: '', prop: 'title', key: 'no spaces' } });
+    assert.match(refused.html, /A copy key is letters/);
+    const asked = await app.post({ draft: edited.draft, op: { op: 'download', author: 'a', reason: 'b' } });
+    assert.match(asked.html, /download="catalog\.json"/);
+    assert.match(asked.html.replaceAll('&quot;', '"'), /data-diff="add">\+ [^<]*"common\.save": \{ "en": "Save client", "sv": "Spara" \}/);
+  } finally {
+    app.close();
+  }
+});
+
+test('release order: a step the oldest app on a platform the journey is offered on cannot draw is warned about', async () => {
+  const app = await serve();
+  try {
+    const problems = await app.post({ select: 'problems' });
+    assert.match(problems.html, /ios: send-failed needs Notice@1/);
+    assert.doesNotMatch(problems.html, /ios: add-client/);
+    assert.match((await app.post({ select: 'state=send-failed' })).html, /ios: send-failed needs Notice@1/);
+    // Not offered on iOS: no warning.
+    const webOnly = await app.post({ draft: problems.draft, select: 'problems', op: { op: 'record.set', field: 'channels', value: 'web' } });
+    assert.doesNotMatch(webOnly.html, /needs Notice/);
   } finally {
     app.close();
   }

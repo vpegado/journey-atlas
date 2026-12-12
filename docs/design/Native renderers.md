@@ -2,7 +2,7 @@
 
 [← Overview](Overview.md)
 
-A feature plan: renderer libraries for iOS, in Swift, and Android, in Kotlin, that do for apps what the [web renderer](../../web-renderer/README.md) does for browsers. Each reads an engine's JSON API and draws every step with the host app's own design system, so an app can run any journey without code written for that journey. The plan also covers this repository's own native design system and a sample app on each platform, which the libraries need to be shown working. [Channel renderers](Architecture.md#ios-and-android) in Architecture describes the target; this plan says how to get there from what exists today, and where it differs.
+A feature plan, delivered in v0.13.0: renderer libraries for iOS, in Swift, and Android, in Kotlin, that do for apps what the [web renderer](../../web-renderer/README.md) does for browsers. Each reads an engine's JSON API and draws every step with the host app's own design system, so an app can run any journey without code written for that journey. The plan also covers this repository's own native design system and a sample app on each platform, which the libraries need to be shown working. [Channel renderers](Architecture.md#ios-and-android) in Architecture describes the target; this plan says how to get there from what exists today, and where it differs.
 
 ## Goals
 
@@ -17,7 +17,7 @@ A feature plan: renderer libraries for iOS, in Swift, and Android, in Kotlin, th
 - **Kotlin Multiplatform or Compose Multiplatform.** See [Shared code or not](#shared-code-or-not).
 - **Offline journeys.** Apps show the last step read-only when offline, as Architecture says, but nothing is queued to send later.
 - **Push notifications.** A notification can carry an instance URL, which opens through deep links; sending them belongs to the host.
-- **Version negotiation in the engines.** The `Journey-Components` header from Architecture needs a contract change in all three engines. The libraries send it from the start, so the engines can use it later; see [Later](#later).
+- **Version negotiation in the engines.** The `Journey-Components` header from Architecture needs a contract change in all three engines. The libraries send it from the start, so the engines can use it later; see [Later](#later). It has since been built: see [Component versions](Component%20versions.md).
 - **Opening the BankID app from J-015.** Identifying on the same device needs a component that opens another app with a start token. J-015 stays on the web for now; the pilot journey for both apps is J-014.
 
 ## What exists today
@@ -59,7 +59,8 @@ Every request sends:
 - `Accept: application/vnd.journey-atlas+json; version=1`
 - `Accept-Language` built from the user's preferred languages, in order, with weights
 - `Journey-Channel: ios` or `android`
-- `Journey-Components`, every component and major version in the host's registry, such as `Button@1, ReviewAndConfirm@2`. Engines ignore it today.
+- `Journey-Components`, every component and major version in the host's registry, such as `Button@1, ReviewAndConfirm@2`. Engines draw each step in versions the app has, as [Component versions](Component%20versions.md) describes.
+- `Journey-Client`, the app and its version, such as `com.example.atlas/1.4.0`, so the engines record which apps fall behind; added with [Component versions](Component%20versions.md).
 
 The host can add headers to every request, such as its own `Authorization`, through a function it passes in. The engines have no authentication of their own; the host's gateway or the engine's host project provides it.
 
@@ -190,11 +191,13 @@ Each step is one pull request that passes on its own. The two platforms can be b
 | 5 | Waiting steps, change streams and offline | `feat(ios)`, `feat(android)` | `ios-renderer/`, `android-renderer/` |
 | 6 | Sample apps with J-014 end to end and the accessibility checks; `android` added to J-014's channels; releases attach the Android libraries. The iOS app is an XcodeGen project, so no Xcode project is committed | `feat(hosts)` | `hosts/ios`, `hosts/android`, `journeys/`, `.github/`, `release-please-config.json` |
 
+The steps were merged as #18, #19, #21, #23, #25 and #27. Journeys in a sheet or part of a screen followed from the decisions below (#29).
+
 No step changes the engines' contract, so none is breaking. Steps 3 and 4 can each be built against the fixtures from step 1 without the other: the library with a small test registry, like the web renderer's `acme-*` fixture, and the design system with a renderer stub.
 
 ## Later
 
-- **Version negotiation.** Engines read `Journey-Components` and draw a step with component versions the app knows, or answer with a fallback step, as Architecture describes. Planned in [Component versions](Component%20versions.md).
+- **Version negotiation.** Engines read `Journey-Components` and draw a step with component versions the app knows, or answer with a fallback step, as Architecture describes. Built as [Component versions](Component%20versions.md), in v0.15.0 to v0.20.0.
 - **J-015 on native.** A component that opens the BankID app with the order's start token and returns to the journey, and `ios` and `android` in J-015's channels.
 - **Previews in the apps.** The galleries render any journey's states from the preview endpoint with its examples, which is the inspector's "Other channels" item in [Journey inspector](Journey%20inspector.md#later).
 - **Prefetching** likely next steps, as Architecture's "Speed" convention suggests, once there is data on where steps are slow.

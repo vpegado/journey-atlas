@@ -6,7 +6,7 @@ This repository's own project on the [Java engine library](../../engines/java/):
 | --- | --- |
 | `Config` | Reads the [environment variables](../../engines/README.md#configuration) shared by every engine in this repository |
 | `Handlers` | Guards, side effects and providers for this repository's journeys, as [engines/README.md](../../engines/README.md#guards-and-side-effects-for-j-014) describes them |
-| `Application` | Validates the journeys before Spring starts, so `--validate` needs no server, then defines the `JourneyAtlas` bean that the engine's auto-configuration serves |
+| `Application` | Validates the journeys before Spring starts, and with `--validate` also the [release order](../../design-system/README.md#release-order), so `--validate` needs no server, then defines the `JourneyAtlas` bean that the engine's auto-configuration serves |
 
 ```sh
 (cd ../../engines/java && mvn install)       # the engine, into the local Maven repository

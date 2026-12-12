@@ -17,7 +17,7 @@ Most products are built feature by feature. Product watches roadmaps, design kee
 7. **You can see every state without running the journey.** The [journey inspector](web-renderer/README.md#journey-inspector) shows every state, including rare failure states, with sample data in each language, alongside a flow chart. Each view has its own link, so a review comment can point straight to it.
 8. **It's managed as a portfolio.** Journeys have tiers, owners, versions and a history, so investment decisions can be made across the portfolio: which journeys to grow, fix, hold or retire.
 
-**Where it fits.** It suits products with several channels and languages, many journeys built from similar patterns, or frequent changes to flow and copy. It also suits regulated flows that need consistency and an audit trail, such as the [BankID journey](journeys/J-015.md). It's a poor fit for small single-channel products, or ones whose value is new, highly interactive UI. Today it's a working pilot; the visual journey composer and the native iOS and Android renderers are [planned for later](docs/design/Overview.md#version-one-scope).
+**Where it fits.** It suits products with several channels and languages, many journeys built from similar patterns, or frequent changes to flow and copy. It also suits regulated flows that need consistency and an audit trail, such as the [BankID journey](journeys/J-015.md). It's a poor fit for small single-channel products, or ones whose value is new, highly interactive UI. Today it's a working pilot, with renderers for the web, iOS and Android; the visual journey composer is [planned for later](docs/design/Overview.md#version-one-scope).
 
 ## Contents
 

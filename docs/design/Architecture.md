@@ -338,7 +338,7 @@ fun Render(node: ViewNode, actions: Actions) {
 
 **Conventions**
 
-- **Version negotiation.** Installed apps lag behind the server for months. The app sends the component versions it supports in a `Journey-Components` header. The server renders with versions the app knows, or returns a fallback such as an update prompt or a hand-off to the web through the instance URL.
+- **Version negotiation.** Installed apps lag behind the server for months. The app sends the component versions it supports in a `Journey-Components` header. The server renders with versions the app knows, or returns a fallback such as an update prompt or a hand-off to the web through the instance URL. Built as described in [Component versions](Component%20versions.md).
 - **System back.** The back gesture fires the step's `back` action if one exists. Otherwise the app asks whether to leave; the journey stays saved on the server either way.
 - **Forms.** Field values live in the shell, keyed by each field's `bind` path, and are sent as the event body. Constraints in the props are checked on the device before sending; the server checks again.
 - **Continuity.** The instance URL is registered as a Universal Link and App Link. A link in an email or push notification opens the journey in the app at the step where the user left off.

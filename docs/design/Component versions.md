@@ -2,7 +2,7 @@
 
 [← Overview](Overview.md)
 
-A feature plan: keep apps that lag behind the design system working, by letting engines draw each step with component versions the app knows. Installed apps update weeks or months after a release, and some never do, while journeys and the design system change on the server every day. Version negotiation, under [iOS and Android](Architecture.md#ios-and-android) in Architecture, names the idea; the [native renderers plan](Native%20renderers.md#later) left it for later. This plan says how to build it from what exists today.
+A feature plan, delivered in v0.15.0 to v0.20.0: keep apps that lag behind the design system working, by letting engines draw each step with component versions the app knows. Installed apps update weeks or months after a release, and some never do, while journeys and the design system change on the server every day. Version negotiation, under [iOS and Android](Architecture.md#ios-and-android) in Architecture, names the idea; the [native renderers plan](Native%20renderers.md#later) left it for later. This plan says how to build it from what exists today.
 
 ## Goals
 
@@ -112,16 +112,18 @@ Negotiation only covers major versions, so a minor version must not break any ap
 
 ## Delivery
 
-Each step is one pull request that passes on its own. Steps 1 and 4 matter most before the first store release, since they change what old apps understand.
+Each step is one pull request that passes on its own. Steps 1 and 4 matter most before the first store release, since they change what old apps understand. All are merged.
 
 | # | Change | Scope | Areas |
 | --- | --- | --- | --- |
 | 1 | Enum `fallback` values in the component schemas, the generated iOS and Android decoders that use them, and the schema change check | `feat(design-system)` | `schemas/`, `design-system/`, `.github/` |
 | 2 | Previous majors kept as `<Name>@<major>.json` and loaded by every engine; views may name any kept major | `feat(engines)` | `engines/`, `conformance/`, `schemas/` |
 | 3 | `Journey-Components` read by every engine, downgrades declared in schemas and applied per node, `Vary: Journey-Components` | `feat(engines)` | `engines/`, `conformance/`, `schemas/component.schema.json` |
-| 4 | The fallback step: `fallback` in the representation, the paused timeout with `FALLBACK_PAUSE_MAX_MS` and `pausesOnFallback`, and both native renderers drawing it with their store links; the web renderer ignores it, since it never sends the header | `feat(engines)`, `feat(ios)`, `feat(android)` | `engines/`, `conformance/`, `journeys/J-015.json`, `ios-renderer/`, `android-renderer/` |
+| 4 | The fallback step: `fallback` in the representation, the paused timeout with `FALLBACK_PAUSE_MAX_MS` and `pausesOnFallback`, and both native renderers drawing it with their store links; the web renderer ignores it, since it never sends the header | `feat` | `engines/`, `conformance/`, `journeys/J-015.json`, `ios-renderer/`, `android-renderer/` |
 | 5 | `Journey-Client`, the `client` field, fallback events, and fallbacks in health | `feat(engines)` | `engines/`, `conformance/`, both native renderers |
-| 6 | `supported.json`, the second fixture set, the contract tests against it, and the release-order check in host validation | `test(conformance)`, `feat(hosts)` | `design-system/`, `conformance/`, `hosts/` |
+| 6 | `supported.json`, the second fixture set, the contract tests against it, and the release-order check in host validation, with `unreachable` in the engines' libraries | `feat` | `design-system/`, `conformance/`, `hosts/` |
+
+The steps were merged as #31, #33, #35, #37, #40 and #44, each released on its own, as v0.15.0 to v0.20.0.
 
 None of these is breaking. A request without `Journey-Components` is drawn as today; `fallback` and `client` are new fields; a journey file that is valid today stays valid.
 

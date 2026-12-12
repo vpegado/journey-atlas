@@ -158,5 +158,4 @@ The [renderer fixtures](../conformance/README.md#renderer-fixtures) are drawn ag
 
 ## Open items
 
-- **Native accessibility audits.** The plan's `performAccessibilityAudit()` on iOS and the Accessibility Test Framework's checks on Android need a running app, so they come with the [sample apps](../docs/design/Native%20renderers.md#delivery).
 - **Messages with numbers and dates.** The [web renderer](../web-renderer/README.md) formats summary values for the locale, but values inside a message are shown as stored until the copy resolver supports ICU `number` and `date` arguments.

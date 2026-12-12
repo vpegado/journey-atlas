@@ -8,7 +8,7 @@ This repository's own project on the [Elixir engine library](../../engines/elixi
 | `JourneyAtlasHost.Handlers` | Guards, side effects and providers for this repository's journeys, as [engines/README.md](../../engines/README.md#guards-and-side-effects-for-j-014) describes them |
 | `JourneyAtlasHost` | Reads the journeys, schemas and copy from the repository |
 | `JourneyAtlasHost.Application` | Validates the journeys, then starts the engine and serves it with Bandit |
-| `mix atlas.validate` | Checks journeys, schemas and copy without starting anything, as CI would |
+| `mix atlas.validate` | Checks journeys, schemas, copy and [release order](../../design-system/README.md#release-order) without starting anything, as CI would |
 
 ```sh
 mix deps.get          # the engine comes from engines/elixir as a path dependency

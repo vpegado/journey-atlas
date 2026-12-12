@@ -13,7 +13,7 @@ This repository's own project on the [Node engine library](../../engines/node/):
 npm install         # links the engine from engines/node
 npm start           # http://localhost:4001
 npm run dev         # one process, restarting when the engine, the host, journeys, schemas or copy change
-npm run validate    # check journeys, schemas and copy, as CI would
+npm run validate    # check journeys, schemas, copy and release order, as CI would
 npm run typecheck
 npm test            # the repository's journeys compile
 ```

@@ -7,6 +7,11 @@
 //   BASE_URL=http://localhost:4101 node conformance/renderer-fixtures.mjs write   # write the files again
 //
 // conformance/run.sh runs the check on every engine, so the files also show that the three agree.
+//
+// Each is drawn a second time for the oldest supported app on its platform, with the components
+// in design-system/supported.json as Journey-Components. Where that differs, as after a downgrade,
+// it is kept under oldest/ at the same path; a step that app would get as a fallback is an error,
+// unless supported.json accepts it.
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +27,8 @@ if (!['check', 'write'].includes(mode) || !base) {
   process.exit(2);
 }
 const root = join(dirname(fileURLToPath(import.meta.url)), 'renderer-fixtures');
+const supported = JSON.parse(await readFile(join(dirname(fileURLToPath(import.meta.url)), '../design-system/supported.json'), 'utf8'));
+const unreachable = [];
 
 async function call(path, init = {}) {
   const res = await fetch(base + path, { ...init, headers: { Accept: 'application/json', ...init.headers } });
@@ -84,16 +91,34 @@ async function build() {
       for (const [example, context] of Object.entries(examples)) {
         for (const locale of def.locales) {
           for (const channel of CHANNELS) {
-            const { body: preview, headers } = await call(`/journeys/${id}/states/${encodeURIComponent(name)}/preview`, {
+            const draw = (extra = {}) => call(`/journeys/${id}/states/${encodeURIComponent(name)}/preview`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Accept-Language': locale, 'Journey-Channel': channel },
+              headers: { 'Content-Type': 'application/json', 'Accept-Language': locale, 'Journey-Channel': channel, ...extra },
               body: JSON.stringify(context),
             });
-            files.set(join(id, name, `${example}.${locale}.${channel}.json`), serialise({
+            const path = join(id, name, `${example}.${locale}.${channel}.json`);
+            const { body: preview, headers } = await draw();
+            const plain = representation(preview, preview.links.journey.href);
+            files.set(path, serialise({
               request: { journey: id, state: name, example, locale, channel },
               headers: { 'Content-Language': headers.get('content-language'), ETag: '"v1"' },
-              representation: representation(preview, preview.links.journey.href),
+              representation: plain,
             }));
+            // Only for a journey that reaches apps on this platform, as in the hosts' validation.
+            const oldest = (def.channels ?? []).includes(channel) ? supported.platforms[channel] : undefined;
+            if (!oldest) continue;
+            const { body: old } = await draw({ 'Journey-Components': oldest.components.join(', ') });
+            if (old.fallback && supported.accepted?.[`${id}.${name}`] === undefined) {
+              unreachable.push(`${path}: the oldest supported ${channel} app (${oldest.oldest}) gets a fallback for ${old.fallback.components.join(', ')}`);
+            }
+            const fitted = { ...representation(old, old.links.journey.href), ...(old.fallback ? { fallback: old.fallback } : {}) };
+            if (serialise(fitted) !== serialise(plain)) {
+              files.set(join('oldest', path), serialise({
+                request: { journey: id, state: name, example, locale, channel, components: 'oldest' },
+                headers: { 'Content-Language': headers.get('content-language'), ETag: '"v1"' },
+                representation: fitted,
+              }));
+            }
           }
         }
       }
@@ -115,6 +140,13 @@ async function onDisk(dir = root) {
 }
 
 const files = await build();
+const oldestCount = [...files.keys()].filter((p) => p.startsWith('oldest')).length;
+const oldestNote = `, ${oldestCount} of them for the oldest supported apps`;
+if (unreachable.length) {
+  console.log(`✖ renderer fixtures: ${unreachable.length} steps the oldest supported apps cannot draw`);
+  for (const p of unreachable.slice(0, 20)) console.log(`    ${p}`);
+  process.exitCode = 1;
+}
 
 if (mode === 'write') {
   await rm(root, { recursive: true, force: true });
@@ -122,7 +154,7 @@ if (mode === 'write') {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), text);
   }
-  console.log(`wrote ${files.size} renderer fixtures to ${relative(process.cwd(), root) || '.'}`);
+  console.log(`wrote ${files.size} renderer fixtures${oldestNote} to ${relative(process.cwd(), root) || '.'}`);
 } else {
   const problems = [];
   for (const [path, text] of files) {
@@ -133,7 +165,7 @@ if (mode === 'write') {
   }
   for (const path of await onDisk()) if (!files.has(path)) problems.push(`no longer made ${path}`);
   if (problems.length === 0) {
-    console.log(`✔ renderer fixtures: ${files.size} up to date`);
+    console.log(`✔ renderer fixtures: ${files.size} up to date${oldestNote}`);
   } else {
     console.log(`✖ renderer fixtures: ${problems.length} of ${files.size} differ; run them again with "write"`);
     for (const p of problems.slice(0, 20)) console.log(`    ${p}`);

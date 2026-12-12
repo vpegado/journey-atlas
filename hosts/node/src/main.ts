@@ -8,6 +8,7 @@ import type { Definitions } from '@journey-atlas/engine';
 import { loadConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { guards, providers, services } from './handlers.ts';
+import { readSupported, releaseOrder } from './release-order.ts';
 
 /** Everything the engine checks journeys against, from this repository's files. */
 export function definitions(config: Config): Definitions {
@@ -24,13 +25,19 @@ export function definitions(config: Config): Definitions {
 async function main(): Promise<void> {
   const config = loadConfig();
   const defs = definitions(config);
-  const { journeys, errors } = compile(defs, config);
+  const compiled = compile(defs, config);
+  const { journeys, errors } = compiled;
   if (errors.length) {
     console.error(`Journey validation failed:\n  ${errors.join('\n  ')}`);
     process.exit(1);
   }
   const names = [...journeys.keys()].join(', ');
   if (process.argv.includes('--validate')) {
+    const late = releaseOrder(compiled, readSupported(config.supportedApps));
+    if (late.length) {
+      console.error(`Release order failed:\n  ${late.join('\n  ')}`);
+      process.exit(1);
+    }
     console.log(`${journeys.size} journeys valid: ${names}`);
     return;
   }

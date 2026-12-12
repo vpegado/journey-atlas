@@ -34,6 +34,7 @@ The three hosts in [`hosts/`](../hosts/) read the same environment variables. Pa
 | `DEFAULT_LOCALE` | `en` | Product default locale, used when no requested language is supported |
 | `COVERAGE_FILES` | `conformance/coverage.ndjson` | Colon-separated analytics logs from test runs, for the health dashboard's coverage. Missing files are skipped |
 | `INSPECTOR` | `false` | `true` serves the [inspector](#inspector)'s endpoints |
+| `SUPPORTED_APPS` | `design-system/supported.json` | The oldest supported apps, for the hosts' validation only: a journey step they would get as a [fallback](#fallback-steps) fails it, unless the file accepts it. See [Release order](../design-system/README.md#release-order) |
 
 ## Contract
 

@@ -8,7 +8,7 @@ import { Engine } from './engine.ts';
 import { createHandler } from './http.ts';
 import type { JourneyHandler } from './http.ts';
 import { compileJourney } from './journeys.ts';
-import { Schemas } from './schemas.ts';
+import { parseAppComponents, Schemas } from './schemas.ts';
 import { Store } from './store.ts';
 import type { AnalyticsEvent, Guard, Journey, Json, Provider, Registry, Service } from './types.ts';
 import { isPlainObject } from './util.ts';
@@ -151,6 +151,35 @@ export interface AtlasEngine {
 }
 
 /** Validates the journeys, prepares the database, and returns the engine and its HTTP handler. */
+/** A step an app cannot draw, even with every downgrade: the components it lacks after fitting. */
+export interface Unreachable {
+  journey: string;
+  state: string;
+  components: string[];
+}
+
+/**
+ * The steps of the compiled journeys that an app with these components, such as `Button@1`, would
+ * get as a fallback, sorted by journey and state. Only journeys that list the channel are checked.
+ * Hosts use it to keep a journey from reaching apps that cannot draw it; see "Fitting the view to
+ * the app" in engines/README.md.
+ */
+export function unreachable(compiled: Compiled, channel: string, components: string[]): Unreachable[] {
+  const app = parseAppComponents(components.join(',')) ?? new Map();
+  const out: Unreachable[] = [];
+  for (const id of [...compiled.journeys.keys()].sort()) {
+    const journey = compiled.journeys.get(id)!;
+    if (!journey.channels.includes(channel)) continue;
+    for (const name of Object.keys(journey.states).sort()) {
+      const view = journey.states[name]!.view;
+      if (!view) continue;
+      const lacking = compiled.schemas.missing(compiled.schemas.fit(view, app), app);
+      if (lacking.length) out.push({ journey: id, state: name, components: lacking });
+    }
+  }
+  return out;
+}
+
 export async function createEngine(options: EngineOptions): Promise<AtlasEngine> {
   const logger = options.logger ?? console;
   const { journeys, schemas, copy, registry, errors } = compile(options, options);

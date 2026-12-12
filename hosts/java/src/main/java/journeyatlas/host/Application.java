@@ -50,6 +50,11 @@ public class Application {
             System.exit(1);
         }
         if (List.of(args).contains("--validate")) {
+            List<String> late = ReleaseOrder.check(defs, ReleaseOrder.readSupported(CONFIG.supportedApps()));
+            if (!late.isEmpty()) {
+                System.err.println("Release order failed:\n  " + String.join("\n  ", late));
+                System.exit(1);
+            }
             List<String> ids = defs.journeyIds();
             System.out.println(ids.size() + " journeys valid: " + String.join(", ", ids));
             return;

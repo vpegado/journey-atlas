@@ -24,7 +24,8 @@ defmodule JourneyAtlasHost.Config do
       fallback_pause_max_ms: env_int("FALLBACK_PAUSE_MAX_MS", 30 * 24 * 3600 * 1000),
       default_locale: System.get_env("DEFAULT_LOCALE", "en"),
       coverage_files: env_list("COVERAGE_FILES", "conformance/coverage.ndjson"),
-      inspector: System.get_env("INSPECTOR") == "true"
+      inspector: System.get_env("INSPECTOR") == "true",
+      supported_apps: from_root(System.get_env("SUPPORTED_APPS", "design-system/supported.json"))
     }
   end
 

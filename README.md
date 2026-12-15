@@ -6,6 +6,10 @@ Journey Atlas is a framework for journey portfolio management: it treats the pro
 
 Most products are built feature by feature. Product watches roadmaps, design keeps journey maps that go out of date, and engineering works through tickets. Nobody can say for sure whether onboarding is getting better, or who owns checkout from start to finish. Journey Atlas makes the user journey the thing you build and manage. Each journey is a single versioned file that holds its owner, its state machine and its screens. The screens are made only from your design system's components. An engine runs the journey on whichever stack you use. The web, iOS and Android render it with your own components and no journey-specific code, and every journey has a health score you can track over time. Product, UX and engineering all work from the same journeys. Changes to flow or copy ship from the server with no app release, and apps that haven't updated keep working.
 
+![Identifying with BankID, which goes on to a mailbox, where a message is read and a reply sent](docs/demo/demo.gif)
+
+*Two journeys in the web renderer: identifying with [BankID](journeys/J-015.md), which [goes on to](engines/README.md#going-on-to-another-journey) a [mailbox](journeys/J-018.md) headed with the identified person's name, where a message is read and a reply is sent. Both run against simulated services. Recorded with [`docs/demo/record.mjs`](docs/demo/record.mjs), which records it again with the Node engine and web host running.*
+
 ## What sets it apart
 
 1. **Consistency is built in.** Screens can only use components that pass the design system's checks. Missing fields, unknown components, unreachable states and dead ends fail in CI before any channel builds them.

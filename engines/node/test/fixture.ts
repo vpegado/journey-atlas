@@ -65,6 +65,25 @@ export const order = {
   },
 };
 
+/** Notes kept on one step, then sent on: no side effect and no data to load, so events need no lock. */
+export const notes = {
+  id: 'T-3',
+  name: 'Notes',
+  version: 1,
+  locales: ['en'],
+  context: { name: {} },
+  machine: {
+    initial: 'edit',
+    states: {
+      edit: {
+        view: page('edit.title', { component: 'Field@2', props: { bind: 'name', label: { key: 'name.label' } } }, action('save', 'save'), action('send', 'send')),
+        on: { save: 'edit', send: 'done' },
+      },
+      done: { type: 'final', outcome: 'success', view: page('done.title') },
+    },
+  },
+};
+
 /** Loads a queue position on start, and a receipt when it times out. */
 export const queue = {
   id: 'T-2',

@@ -50,6 +50,8 @@ WITH u AS (
 INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at)
 SELECT id, $5, $10, $11, $12, $13, $15, $14 FROM u`;
 
+// Announces several saves in one statement; see announcement below.
+const NOTIFY = `SELECT pg_notify('${CHANNEL}', p) FROM unnest($1::text[]) AS p`;
 // Only the columns an instance needs, which makes each read cheaper to decode.
 const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since FROM instances WHERE id = $1';
 
@@ -118,6 +120,45 @@ export class Store {
   async get(id: string): Promise<Instance | null> {
     const rows = await this.query<InstanceRow>(this.pool, SELECT, [id]);
     return rows[0] ? fromRow(id, rows[0]) : null;
+  }
+
+  /**
+   * Saves a transition of an instance read without a lock, in one statement, if it is still at
+   * expected: returns false when another process saved one first. Announced once it is saved.
+   */
+  async saveIf(i: Instance, expected: number, h: HistoryEntry): Promise<boolean> {
+    const res = await this.pool.query({
+      name: statementName(UPDATE),
+      text: UPDATE,
+      values: [i.id, expected, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome, i.timerEvent, i.timerDue,
+        h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at)],
+    });
+    if (res.rowCount !== 1) return false;
+    this.announce(`${i.id} ${i.etag}`);
+    return true;
+  }
+
+  // Announcements of saves made outside a transaction: sent one batch at a time, each as one
+  // statement, so under load many saves share a round trip, as in Elixir and Java.
+  private pending: string[] = [];
+  private announcing = false;
+
+  private announce(payload: string): void {
+    this.pending.push(payload);
+    if (!this.announcing) void this.flush();
+  }
+
+  private async flush(): Promise<void> {
+    this.announcing = true;
+    try {
+      while (this.pending.length) {
+        const batch = this.pending;
+        this.pending = [];
+        await this.query(this.pool, NOTIFY, [batch]).catch((e: Error) => console.error('pg_notify failed:', e.message));
+      }
+    } finally {
+      this.announcing = false;
+    }
   }
 
   // Runs work in a transaction that holds the instance's row lock, so an event on the instance

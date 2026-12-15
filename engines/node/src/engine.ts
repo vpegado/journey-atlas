@@ -220,6 +220,20 @@ export class Engine {
   }
 
   // Runs fn after every earlier call for the same instance, so events on one instance apply one at a time.
+  private readonly effectful = new WeakMap<Journey, Set<string>>();
+
+  /** The events that run a side effect in some state of a journey, or from any step. */
+  private sideEffects(journey: Journey): Set<string> {
+    let events = this.effectful.get(journey);
+    if (!events) {
+      events = new Set();
+      for (const state of Object.values(journey.states)) for (const [e, t] of Object.entries(state.on)) if (t.invoke) events.add(e);
+      for (const [e, t] of Object.entries(journey.anyEvents)) if (t.invoke) events.add(e);
+      this.effectful.set(journey, events);
+    }
+    return events;
+  }
+
   private async withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
     const previous = this.locks.get(id) ?? Promise.resolve();
     const run = previous.then(fn, fn);
@@ -290,15 +304,32 @@ export class Engine {
 
   async fire(journeyId: string, id: string, event: string, body: Json, opts: { ifMatch?: string; channel: string; client?: string | null }): Promise<Instance> {
     this.journey(journeyId);
-    // The lock here queues this process's events on the instance; the row lock in the store
-    // queues them against other processes', and holds while a side effect runs, so it runs once.
-    const saved = await this.withLock(id, () =>
-      this.store.locked(id, async (found, save) => this.attempt(this.found(journeyId, id, found), event, body, opts, save)));
+    // The lock here queues this process's events on the instance. Against other processes', an
+    // event that runs no side effect and loads no data is read and saved without a transaction,
+    // in two round trips, and saved only if no other process saved first. Anything else, or one
+    // that lost that race, runs again holding the instance's row lock, which holds while a side
+    // effect runs, so it runs once, and the event applies to the instance as the winner left it.
+    const saved = await this.withLock(id, async () => {
+      // An event with a side effect in the journey's current version goes straight to the lock.
+      if (!this.sideEffects(this.journey(journeyId)).has(event)) {
+        const found = this.found(journeyId, id, await this.store.get(id));
+        try {
+          const save: Save = async (i, h) => {
+            if (!(await this.store.saveIf(i, found.etag, h))) throw new NeedsLock();
+          };
+          return await this.attempt(found, event, body, opts, save, true);
+        } catch (e) {
+          if (!(e instanceof NeedsLock)) throw e;
+        }
+      }
+      return this.store.locked(id, async (locked, save) => this.attempt(this.found(journeyId, id, locked), event, body, opts, save));
+    });
     this.emit(saved.journey, saved.instance, saved.entry);
     return saved.instance;
   }
 
-  private async attempt(instance: Instance, event: string, body: Json, opts: { ifMatch?: string; channel: string; client?: string | null }, save: Save): Promise<Saved> {
+  /** With optimistic, the instance was read without a lock: anything that must run once throws NeedsLock instead. */
+  private async attempt(instance: Instance, event: string, body: Json, opts: { ifMatch?: string; channel: string; client?: string | null }, save: Save, optimistic = false): Promise<Saved> {
     const journey = await this.load(instance);
     if (instance.final) throw new Problem(409, 'journey-finished', 'Journey finished', `The instance ended in "${instance.state}"`);
     if (opts.ifMatch && !etagMatches(opts.ifMatch, instance.etag)) throw new PreconditionFailed(instance);
@@ -334,6 +365,7 @@ export class Engine {
     let context = candidate;
     let firedEvent = event;
     if (tr.invoke) {
+      if (optimistic) throw new NeedsLock();
       try {
         const result = await this.call(this.registry.services[tr.invoke]!, structuredClone(candidate));
         if (result !== undefined) context = deepMerge(candidate, result) as JsonObject;
@@ -343,7 +375,7 @@ export class Engine {
       }
     }
     const [next] = transition(journey.machine, snapshot, { type: firedEvent });
-    const arrived = await this.arrive(journey, this.decide(journey, next.value as string, context), context);
+    const arrived = await this.arrive(journey, this.decide(journey, next.value as string, context), context, optimistic);
     return this.commit(journey, instance, event, arrived.state, arrived.context, opts.channel, opts.client ?? null, save);
   }
 
@@ -362,8 +394,9 @@ export class Engine {
   // Runs the providers of the state the instance comes to rest in, in order, each on the context
   // the previous ones left. If one fails, the instance goes to the state's onLoadError instead,
   // with none of what the providers returned; without one, the transition fails.
-  private async arrive(journey: Journey, name: string, context: JsonObject): Promise<{ state: string; context: JsonObject }> {
+  private async arrive(journey: Journey, name: string, context: JsonObject, optimistic = false): Promise<{ state: string; context: JsonObject }> {
     const state = journey.states[name]!;
+    if (optimistic && state.load.length) throw new NeedsLock();
     let loaded = context;
     for (const provider of state.load) {
       try {
@@ -606,3 +639,6 @@ function etagMatches(header: string, etag: number): boolean {
     .map((s) => s.trim())
     .some((t) => t === '*' || t === `"v${etag}"`);
 }
+
+/** An event read without a lock that must run once, or lost a race with another process: it runs again under the row lock. */
+class NeedsLock extends Error {}

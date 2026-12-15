@@ -315,7 +315,7 @@ public struct SummaryListProps: ComponentProps {
   }
 }
 
-/// TextField 2.3.0: A single line of text, such as a name or an email address.
+/// TextField 2.4.0: A single line of text, such as a name or an email address.
 public struct TextFieldProps: ComponentProps {
   public static let component = "TextField"
   public static let major = 2
@@ -333,12 +333,16 @@ public struct TextFieldProps: ComponentProps {
 
   public let inputType: InputType?
 
-  public init(bind: String, label: String, hint: String? = nil, required: Bool? = nil, inputType: InputType? = nil) {
+  /// Several lines, such as a message. An app that does not have it shows one line.
+  public let multiline: Bool?
+
+  public init(bind: String, label: String, hint: String? = nil, required: Bool? = nil, inputType: InputType? = nil, multiline: Bool? = nil) {
     self.bind = bind
     self.label = label
     self.hint = hint
     self.required = required
     self.inputType = inputType
+    self.multiline = multiline
   }
 
   public enum InputType: String, Decodable, Sendable {

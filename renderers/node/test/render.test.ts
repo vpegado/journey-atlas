@@ -177,3 +177,12 @@ test('a form with no fields shows both its actions', () => {
   );
   assert.ok(html.includes('<acme-button slot="secondary-action" action="this-device" data-action="this-device">This device</acme-button>'));
 });
+
+test('a component whose mapping asks for a wide page says so on a step\'s root, and only there', () => {
+  const mapping = { ...MAPPING, Form: { ...MAPPING.Form!, layout: 'wide' as const } };
+  const view: ViewNode = { component: 'Form@3', props: { title: 'Mail', submit: { component: 'Button', props: { label: 'Save', action: 'save' } } } };
+  const root = renderNode(view, ctx({ mapping }), undefined, ' data-step');
+  assert.match(root, /^<[a-z-]+ data-step data-layout="wide" /);
+  assert.ok(!renderNode(view, ctx({ mapping })).includes('data-layout'));
+  assert.ok(!renderNode(view, ctx(), undefined, ' data-step').includes('data-layout'));
+});

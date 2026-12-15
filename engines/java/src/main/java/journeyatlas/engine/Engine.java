@@ -109,7 +109,7 @@ final class Engine {
         RANDOM.nextBytes(bytes);
         Instance instance = new Instance(HexFormat.of().formatHex(bytes), journey.id(), journey.version(), arrived.state(),
                 arrived.context(), 1, initial.fin(), initial.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after(), null, null);
+                timer == null ? null : now + timer.after(), null, null, null);
         Store.Entry entry = new Store.Entry("start", null, instance.state(), channel, client, at);
         store.insert(instance, entry);
         emit(journey, instance, entry);
@@ -297,13 +297,34 @@ final class Engine {
         String at = Instant.ofEpochMilli(now).toString();
         Journey.State targetState = journey.states().get(target);
         Journey.Timer timer = timerFor(journey, target);
+        Instance.Next next = targetState.then() != null ? startNext(journey, targetState.then(), context, channel, client) : instance.next();
         Instance updated = new Instance(instance.id(), instance.journey(), instance.version(), target, context,
                 instance.etag() + 1, targetState.fin(), targetState.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after(), null, null);
+                timer == null ? null : now + timer.after(), null, null, next);
         Store.Entry entry = new Store.Entry(event, instance.state(), target, channel, client, at);
         if (!store.update(updated, instance.etag(), entry)) throw new Problem.PreconditionFailed(store.get(instance.id()));
         emit(journey, updated, entry);
         return updated;
+    }
+
+    /**
+     * Starts the journey a final state goes on to, with its initial context taken from this one's,
+     * before the transition that ends here is saved; it runs under the instance's lock, so once.
+     * When it cannot start, the instance still ends, without a next one, and the reason is logged.
+     */
+    private Instance.Next startNext(Journey journey, Journey.Then then, Map<String, Object> context, String channel, String client) {
+        Map<String, Object> initial = new LinkedHashMap<>();
+        then.context().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(m -> {
+            Object value = Json.getPath(context, m.getValue());
+            if (value != null) Json.setPath(initial, m.getKey(), Json.deepCopy(value));
+        });
+        try {
+            Instance next = start(then.journey(), initial, channel, client);
+            return new Instance.Next(next.journey(), next.id());
+        } catch (RuntimeException | SQLException e) {
+            log.error("{} could not go on to {}: {}", journey.id(), then.journey(), e.getMessage());
+            return null;
+        }
     }
 
     private static Journey.Timer timerFor(Journey journey, String stateName) {
@@ -386,6 +407,9 @@ final class Engine {
         links.put("self", Map.of("href", base));
         links.put("journey", Map.of("href", options.basePath() + "/journeys/" + journey.id()));
         links.put("history", Map.of("href", base + "/history"));
+        if (instance.next() != null) {
+            links.put("next", Map.of("href", options.basePath() + "/journeys/" + instance.next().journey() + "/instances/" + instance.next().id()));
+        }
         rep.put("links", links);
         return rep;
     }

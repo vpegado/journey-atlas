@@ -91,7 +91,8 @@ export const fieldStyles: CSSResult = css`
     font-weight: var(--ds-font-weight-medium, 500);
     margin-top: var(--ds-space-1, 0.25rem);
   }
-  input {
+  input,
+  textarea {
     font: inherit;
     color: inherit;
     width: 100%;
@@ -102,15 +103,18 @@ export const fieldStyles: CSSResult = css`
     border-radius: var(--ds-radius-md, 8px);
     transition: border-color var(--ds-motion-duration, 120ms);
   }
-  input:hover {
+  input:hover,
+  textarea:hover {
     border-color: var(--ds-color-text, #15181e);
   }
-  input:focus-visible {
+  input:focus-visible,
+  textarea:focus-visible {
     outline: var(--ds-focus-width, 3px) solid var(--ds-color-focus, #2c57cc);
     outline-offset: 0;
     border-color: var(--ds-color-focus, #2c57cc);
   }
-  :host([data-invalid]) input[aria-invalid='true'] {
+  :host([data-invalid]) input[aria-invalid='true'],
+  :host([data-invalid]) textarea[aria-invalid='true'] {
     border-color: var(--ds-color-critical, #b3261e);
     border-width: 2px;
   }
@@ -175,7 +179,7 @@ export abstract class DsField<V> extends LitElement {
   protected abstract formValue(): string | null;
 
   /** The native inputs whose validity this field reports, first one first. */
-  protected abstract controls(): HTMLInputElement[];
+  protected abstract controls(): (HTMLInputElement | HTMLTextAreaElement)[];
 
   get form(): HTMLFormElement | null {
     return this.internals.form;

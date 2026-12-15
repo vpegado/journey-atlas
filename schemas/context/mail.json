@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mail",
+  "description": "A sample mailbox, kept in the instance's context so every engine simulates it alike.",
+  "type": "object",
+  "properties": {
+    "messages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "unread": {
+            "type": "boolean"
+          }
+        }
+      },
+      "description": "Every message, in every folder."
+    },
+    "folder": {
+      "enum": [
+        "inbox",
+        "sent",
+        "archive",
+        "trash"
+      ],
+      "description": "The folder shown, chosen in the sidebar. Inbox by default."
+    },
+    "list": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "unread": {
+            "type": "boolean"
+          }
+        }
+      },
+      "description": "The folder's messages as the message list shows them, newest first."
+    },
+    "unread": {
+      "type": "object",
+      "properties": {
+        "inbox": {
+          "type": "number"
+        },
+        "sent": {
+          "type": "number"
+        },
+        "archive": {
+          "type": "number"
+        },
+        "trash": {
+          "type": "number"
+        }
+      },
+      "description": "Unread messages in each folder."
+    },
+    "open": {
+      "type": "string",
+      "description": "The id of the message opened from the list."
+    },
+    "message": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "unread": {
+          "type": "boolean"
+        }
+      },
+      "description": "The message being read."
+    },
+    "scenario": {
+      "enum": [
+        "ok",
+        "error"
+      ],
+      "description": "For the simulated mail service only: set in the initial context. error makes archiving and deleting fail."
+    },
+    "signedIn": {
+      "enum": [
+        "yes",
+        "no"
+      ],
+      "description": "Whether the mailbox belongs to someone identified, such as by BankID in J-015: yes when identity.name is given."
+    },
+    "draft": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The message being written: to, subject and body. Sending or cancelling clears it.",
+      "properties": {
+        "to": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

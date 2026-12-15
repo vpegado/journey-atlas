@@ -3,6 +3,8 @@ package journeyatlas.host;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,7 +20,7 @@ import journeyatlas.engine.Service;
 import journeyatlas.engine.ServiceException;
 
 /**
- * This repository's guards and side effects, for J-014 to J-017. Journey files refer to them by
+ * This repository's guards and side effects, for J-014 to J-018. Journey files refer to them by
  * name, and validation fails on a name that is missing here. Guards are pure functions of the
  * context.
  */
@@ -27,6 +29,8 @@ final class Handlers {
     // Above this many kronor a month, the simulated screening asks for a person to look.
     private static final double KYC_REVIEW_MONTHLY = 250_000;
     private static final SecureRandom RANDOM = new SecureRandom();
+    // J-018's folders.
+    private static final List<String> MAIL_FOLDERS = List.of("inbox", "sent", "archive", "trash");
 
     private static boolean filled(Map<String, Object> ctx, String path) {
         return Json.getPath(ctx, path) instanceof String s && !s.isBlank();
@@ -48,10 +52,11 @@ final class Handlers {
             Map.entry("pepRoleGiven", ctx -> filled(ctx, "customer.pepRole")),
             Map.entry("screeningCleared", ctx -> "cleared".equals(Json.getPath(ctx, "screening.status"))),
             Map.entry("screeningNeedsReview", ctx -> "review".equals(Json.getPath(ctx, "screening.status"))),
-            Map.entry("explanationIsComplete", ctx -> filled(ctx, "explanation.origin") && filled(ctx, "explanation.details")));
+            Map.entry("explanationIsComplete", ctx -> filled(ctx, "explanation.origin") && filled(ctx, "explanation.details")),
+            Map.entry("draftIsComplete", ctx -> filled(ctx, "mail.draft.to") && filled(ctx, "mail.draft.subject")));
 
     /** Side effects return a result to merge into the context, or throw ServiceException. */
-    static final Map<String, Service> SERVICES = Map.of(
+    private static final Map<String, Service> OTHER_SERVICES = Map.of(
             // Stand-in for the invoicing service.
             "invoices.send", ctx -> {
                 Object email = Json.getPath(ctx, "client.email");
@@ -88,9 +93,80 @@ final class Handlers {
             },
             "aml.report", ctx -> map("amlCase", map("status", "reported")));
 
+    // The simulated mail service, for J-018. See "Guards and side effects for J-018" in engines/README.md.
+    private static final Map<String, Service> MAIL_SERVICES = Map.of(
+            "mail.archive", ctx -> {
+                mailAvailable(ctx);
+                List<Map<String, Object>> messages = mailbox(ctx);
+                opened(ctx, messages).put("folder", "archive");
+                return map("mail", map("messages", messages));
+            },
+            // Moves a message to the trash, or deletes it for good when it is there already.
+            "mail.delete", ctx -> {
+                mailAvailable(ctx);
+                List<Map<String, Object>> messages = mailbox(ctx);
+                Map<String, Object> message = opened(ctx, messages);
+                if ("trash".equals(message.get("folder"))) messages.remove(message);
+                else message.put("folder", "trash");
+                return map("mail", map("messages", messages));
+            },
+            // Files the draft in Sent, from whoever is identified, and shows that folder.
+            "mail.send", ctx -> {
+                mailAvailable(ctx);
+                List<Map<String, Object>> messages = mailbox(ctx);
+                int next = messages.stream().mapToInt(m -> mailNumber(m.get("id"))).max().orElse(0) + 1;
+                messages.add(map("id", "m-" + next, "folder", "sent",
+                        "from", filled(ctx, "identity.name") ? text(ctx, "identity.name") : "Kim Berg",
+                        "to", text(ctx, "mail.draft.to"), "subject", text(ctx, "mail.draft.subject"),
+                        "date", java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString(), "unread", false,
+                        "body", text(ctx, "mail.draft.body")));
+                return map("mail", map("messages", messages, "folder", "sent", "draft", null));
+            },
+            "mail.discard", ctx -> map("mail", map("draft", null)));
+
+    static final Map<String, Service> SERVICES = merged(OTHER_SERVICES, MAIL_SERVICES);
+
+    private static Map<String, Service> merged(Map<String, Service> a, Map<String, Service> b) {
+        Map<String, Service> out = new LinkedHashMap<>(a);
+        out.putAll(b);
+        return Map.copyOf(out);
+    }
+
+    private static int mailNumber(Object id) {
+        try {
+            return id instanceof String s && s.startsWith("m-") ? Integer.parseInt(s.substring(2)) : 0;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static String text(Map<String, Object> ctx, String path) {
+        return Json.getPath(ctx, path) instanceof String s ? s.trim() : "";
+    }
+
     // The simulated BankID service. See "Guards and side effects for J-015" in engines/README.md.
-    /** Context data providers for the conformance suite's J-902. See "Providers for J-902" in engines/README.md. */
+    /**
+     * Context data providers: J-018's mailbox, and the conformance suite's J-902. See "Guards and side
+     * effects for J-018" and "Providers for J-902" in engines/README.md.
+     */
     static final Map<String, Provider> PROVIDERS = Map.of(
+            "mail.mailbox", ctx -> {
+                List<Map<String, Object>> messages = mailbox(ctx);
+                Object chosen = Json.getPath(ctx, "mail.folder");
+                String folder = chosen instanceof String f && MAIL_FOLDERS.contains(f) ? f : "inbox";
+                String signedIn = filled(ctx, "identity.name") ? "yes" : "no";
+                return map("mail", map("messages", messages, "folder", folder, "list", listing(messages, folder), "unread", unreadByFolder(messages),
+                        "signedIn", signedIn));
+            },
+            // Opens the message mail.open names, and marks it read.
+            "mail.message", ctx -> {
+                List<Map<String, Object>> messages = mailbox(ctx);
+                Map<String, Object> message = opened(ctx, messages);
+                message.put("unread", false);
+                Map<String, Object> shown = new LinkedHashMap<>(message);
+                shown.remove("unread");
+                return map("mail", map("messages", messages, "message", shown));
+            },
             "conformance.count", ctx -> {
                 if ("fail-start".equals(ctx.get("mode"))) throw new ServiceException("the count failed");
                 int count = Json.getPath(ctx, "loaded.count") instanceof Number n ? n.intValue() : 0;
@@ -100,6 +176,60 @@ final class Handlers {
                 if ("fail".equals(ctx.get("mode"))) throw new ServiceException("the check failed");
                 return Map.of("loaded", Map.of("checked", true));
             });
+
+    // The simulated mail service, for J-018. See "Guards and side effects for J-018" in engines/README.md.
+    // The mailbox lives in the instance's context, starting from this sample.
+    private static List<Map<String, Object>> sampleMailbox() {
+        return new ArrayList<>(List.of(
+            map("id", "m-1", "folder", "inbox", "from", "Ada Lind", "to", "Kim Berg", "subject", "Lunch on Friday?", "date", "2026-12-14", "unread", true, "body", "Hi Kim,\n\nAre you free for lunch on Friday? The new place on the square has a vegetarian special.\n\nAda"),
+            map("id", "m-2", "folder", "inbox", "from", "Northbank", "to", "Kim Berg", "subject", "Your December statement is ready", "date", "2026-12-12", "unread", true, "body", "Your statement for December is ready to read in the app.\n\nThis message was sent automatically."),
+            map("id", "m-3", "folder", "inbox", "from", "Bo Ek", "to", "Kim Berg", "subject", "Invoice 2026-118 is paid", "date", "2026-12-10", "unread", false, "body", "Thanks, the payment arrived today.\n\nBest regards,\nBo"),
+            map("id", "m-4", "folder", "inbox", "from", "Journey Atlas", "to", "Kim Berg", "subject", "Welcome to your mailbox", "date", "2026-12-01", "unread", false, "body", "Folders are beside your messages. Open a message to read it, then archive or delete it.\n\nThis is a sample mailbox: nothing in it is sent anywhere."),
+            map("id", "m-5", "folder", "sent", "from", "Kim Berg", "to", "Ada Lind", "subject", "Project kick-off", "date", "2026-12-09", "unread", false, "body", "Hi Ada,\n\nThe kick-off is on Monday at 10. I have booked the big room.\n\nKim"),
+            map("id", "m-6", "folder", "sent", "from", "Kim Berg", "to", "Bo Ek", "subject", "Quote for the website", "date", "2026-12-03", "unread", false, "body", "Hi Bo,\n\nHere is the quote we talked about. It is valid until the end of the month.\n\nKim"),
+            map("id", "m-7", "folder", "archive", "from", "City Theatre", "to", "Kim Berg", "subject", "Your tickets for Saturday", "date", "2026-11-20", "unread", false, "body", "Thank you for your order. Your two tickets are attached.\n\nDoors open at 18:30."),
+            map("id", "m-8", "folder", "archive", "from", "Parcel Service", "to", "Kim Berg", "subject", "Your parcel has been delivered", "date", "2026-11-15", "unread", false, "body", "Your parcel was delivered to your mailbox at 14:12."),
+            map("id", "m-9", "folder", "trash", "from", "Prize Desk", "to", "Kim Berg", "subject", "You have won a cruise!", "date", "2026-11-02", "unread", true, "body", "Click here to claim your prize.\n\nThis offer ends today.")));
+    }
+
+    // A copy of the mailbox to change: the context's, or the sample.
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> mailbox(Map<String, Object> ctx) {
+        if (!(Json.getPath(ctx, "mail.messages") instanceof List<?> messages)) return sampleMailbox();
+        List<Map<String, Object>> copy = new ArrayList<>();
+        for (Object m : messages) copy.add(new LinkedHashMap<>((Map<String, Object>) m));
+        return copy;
+    }
+
+    // The message mail.open names, or a failure when there is none.
+    private static Map<String, Object> opened(Map<String, Object> ctx, List<Map<String, Object>> messages) {
+        Object id = Json.getPath(ctx, "mail.open");
+        return messages.stream().filter(m -> m.get("id").equals(id)).findFirst()
+                .orElseThrow(() -> new ServiceException("there is no message \"" + id + "\""));
+    }
+
+    private static void mailAvailable(Map<String, Object> ctx) {
+        if ("error".equals(Json.getPath(ctx, "mail.scenario"))) throw new ServiceException("the mail service did not answer");
+    }
+
+    // A folder's messages as the list shows them: newest first, then by id.
+    private static List<Map<String, Object>> listing(List<Map<String, Object>> messages, String folder) {
+        Comparator<Map<String, Object>> newest = Comparator.comparing((Map<String, Object> m) -> (String) m.get("date")).reversed();
+        return messages.stream()
+                .filter(m -> folder.equals(m.get("folder")))
+                .sorted(newest.thenComparing(m -> (String) m.get("id")))
+                .map(m -> map("id", m.get("id"), "title", "sent".equals(folder) ? m.get("to") : m.get("from"), "subtitle", m.get("subject"),
+                        "text", String.join(" ", ((String) m.get("body")).trim().split("\\s+")), "date", m.get("date"), "unread", m.get("unread")))
+                .toList();
+    }
+
+    private static Map<String, Object> unreadByFolder(List<Map<String, Object>> messages) {
+        Map<String, Object> counts = new LinkedHashMap<>();
+        for (String f : MAIL_FOLDERS) {
+            counts.put(f, messages.stream().filter(m -> f.equals(m.get("folder")) && Boolean.TRUE.equals(m.get("unread"))).count());
+        }
+        return counts;
+    }
 
     private static final String BANKID_KEY = "journey-atlas-bankid-simulator";
     // The "slow" scenario's second poll takes this long, which is longer than any timeout the tests set.

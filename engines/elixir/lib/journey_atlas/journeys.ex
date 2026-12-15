@@ -138,6 +138,7 @@ defmodule JourneyAtlas.Journeys do
           end
 
         {load, on_load_error, errors} = check_load(s, at, id, state_names, providers, errors)
+        {then, errors} = check_then(s, at, id, final, Map.keys(raw["context"] || %{}), errors)
 
         state = %{
           name: name,
@@ -148,7 +149,8 @@ defmodule JourneyAtlas.Journeys do
           always: always,
           inputs: found.inputs,
           load: load,
-          on_load_error: on_load_error
+          on_load_error: on_load_error,
+          then: then
         }
 
         {Map.put(states, name, state), keys ++ found.copy_keys, errors}
@@ -292,6 +294,37 @@ defmodule JourneyAtlas.Journeys do
   defp check_always(_s, _name, _at, _id, _initial, _final, _on, _check, errors), do: {nil, errors}
 
   # Context data providers, run whenever an instance comes to rest in the state.
+  # A final state may go on to another journey, starting it with values from this one's context.
+  defp check_then(s, at, id, final, context_keys, errors) do
+    case Map.fetch(s, "then") do
+      :error ->
+        {nil, errors}
+
+      {:ok, t} ->
+        t = if is_map(t), do: t, else: %{}
+        mapping = if is_map(t["context"]), do: t["context"], else: %{}
+
+        cond do
+          not final ->
+            {nil, ["#{id}: #{at}.then: only a final state can go on to another journey" | errors]}
+
+          not is_binary(t["journey"]) or t["journey"] == "" ->
+            {nil, ["#{id}: #{at}.then.journey: must name a journey" | errors]}
+
+          Map.has_key?(t, "context") and (mapping == %{} or Enum.any?(Map.values(mapping), &(not is_binary(&1)))) ->
+            {nil, ["#{id}: #{at}.then.context: must map context paths of #{t["journey"]} to context paths of this journey" | errors]}
+
+          true ->
+            missing =
+              for from <- Map.values(mapping),
+                  hd(String.split(from, ".")) not in context_keys,
+                  do: "#{id}: #{at}.then.context: \"#{from}\" is not in this journey's context"
+
+            {%{journey: t["journey"], context: mapping}, Enum.reverse(missing) ++ errors}
+        end
+    end
+  end
+
   defp check_load(s, at, id, state_names, providers, errors) do
     {load, errors} =
       case Map.get(s, "load") do
@@ -395,5 +428,21 @@ defmodule JourneyAtlas.Journeys do
       next = Enum.filter(own ++ global, & &1)
       walk(rest ++ next, MapSet.put(reached, name), states, any, timers)
     end
+  end
+
+  @doc "Where a journey's final states go on to: each must be among `journeys`, and take the context it is given."
+  def then_errors(journey, journeys) do
+    for {name, %{then: then}} <- Enum.sort(journey.states),
+        then != nil,
+        error <- then_error(name, then, journeys[then.journey]),
+        do: error
+  end
+
+  defp then_error(name, then, nil), do: ["machine.states.#{name}.then.journey: \"#{then.journey}\" is not a journey"]
+
+  defp then_error(name, then, next) do
+    for to <- Enum.sort(Map.keys(then.context)),
+        hd(String.split(to, ".")) not in next.context_keys,
+        do: "machine.states.#{name}.then.context: \"#{to}\" is not in #{next.id}'s context"
   end
 end

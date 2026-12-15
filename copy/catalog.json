@@ -181,5 +181,38 @@
   "j017.reported": {
     "en": "Thank you for telling us. We will look into the payment and contact you.",
     "sv": "Tack för att du berättade. Vi undersöker betalningen och kontaktar dig."
+  },
+  "j018.title": {
+    "en": "{signedIn, select, yes {Mail for {name}} other {Mail}}",
+    "sv": "{signedIn, select, yes {E-post för {name}} other {E-post}}"
+  },
+  "j018.folders": { "en": "Folders", "sv": "Mappar" },
+  "j018.folder.inbox": { "en": "Inbox", "sv": "Inkorg" },
+  "j018.folder.sent": { "en": "Sent", "sv": "Skickat" },
+  "j018.folder.archive": { "en": "Archive", "sv": "Arkiv" },
+  "j018.folder.trash": { "en": "Trash", "sv": "Papperskorg" },
+  "j018.messages": { "en": "Messages", "sv": "Meddelanden" },
+  "j018.empty": { "en": "No messages here", "sv": "Inga meddelanden här" },
+  "j018.sign-out": { "en": "Sign out", "sv": "Logga ut" },
+  "j018.archive": { "en": "Archive", "sv": "Arkivera" },
+  "j018.delete": { "en": "Delete", "sv": "Radera" },
+  "j018.not-found": {
+    "en": "That message is no longer here.",
+    "sv": "Meddelandet finns inte längre här."
+  },
+  "j018.move-failed": {
+    "en": "The message could not be moved. Try again in a moment.",
+    "sv": "Meddelandet kunde inte flyttas. Försök igen om en stund."
+  },
+  "j018.signed-out": { "en": "You have signed out.", "sv": "Du har loggat ut." },
+  "j018.compose": { "en": "Compose", "sv": "Skriv nytt" },
+  "j018.new-message": { "en": "New message", "sv": "Nytt meddelande" },
+  "j018.to": { "en": "To", "sv": "Till" },
+  "j018.subject": { "en": "Subject", "sv": "Ämne" },
+  "j018.body": { "en": "Message", "sv": "Meddelande" },
+  "j018.send": { "en": "Send", "sv": "Skicka" },
+  "j018.send-failed": {
+    "en": "The message could not be sent. It is still here, so you can try again.",
+    "sv": "Meddelandet kunde inte skickas. Det finns kvar, så att du kan försöka igen."
   }
 }

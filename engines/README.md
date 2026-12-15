@@ -48,6 +48,7 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - An `invoke` names a side effect the engine does not implement.
 - A `load` is not a provider name or a non-empty list of them, or names a provider the engine does not implement. A decision state has `load`. An `onLoadError` names an unknown state, is on a state without `load`, or names a decision state or a state with a `load` of its own.
 - A non-final state has no transitions (a dead end), a final state has transitions, or a state cannot be reached from the initial state.
+- A `then` is on a state that is not final, names a journey that is not loaded, or maps from a path whose first key is not in this journey's `context`, or to one whose first key is not in the next journey's. A draft in the [journey editor](#authoring) may go on to a loaded journey or to itself.
 - A decision state (one with `always`) also has `on`, a `view` or `type: "final"`, is the initial state, has an entry with `invoke`, or has a guard on its last entry. Decision states that lead to each other through `always` in a loop also fail.
 - A view uses an unknown component or a major version that is not kept, lacks a required prop, has an unknown prop, a prop of the wrong type, a nested component of the wrong kind, or children that are not allowed or too few.
 - A button's `action` is not a transition of its state.
@@ -147,7 +148,7 @@ The response is the new state's representation.
 | `fallback` | Only when the app cannot draw the step: `{ "reason": "update", "components": ["Form@4"] }`, with `view` `null`. See [Fallback steps](#fallback-steps) |
 | `context` | The instance's context |
 | `actions` | Available transitions, each `{ "method": "POST", "href": … }` |
-| `links` | `self`, `journey` and `history` |
+| `links` | `self`, `journey` and `history`, and `next` once the instance has [gone on to another journey](#going-on-to-another-journey) |
 
 An action is listed when its guard passes on the current context. If the current view has input fields, a guarded action is listed anyway, because the submitted values decide the guard, and it is checked again when the event arrives. Final states and fallback steps have no actions.
 
@@ -423,6 +424,23 @@ If a provider fails, the instance goes to the state's `onLoadError` instead, and
 
 The transition is still one history entry and one analytics event. Its `to` is the state the instance rests in, which is the `onLoadError` state after a failure, and the health dashboard counts that edge as one of the journey's transitions.
 
+### Going on to another journey
+
+A final state can name a journey the instance goes on to, with `then`, and what to start it with: `context` maps paths in the next journey's initial context to paths in this one's. A path with no value is left out.
+
+```json
+"identified": {
+  "type": "final",
+  "outcome": "success",
+  "view": { "component": "Confirmation@1", "props": { "message": { "key": "j015.identified" } } },
+  "then": { "journey": "J-018", "context": { "identity": "identity" } }
+}
+```
+
+When a transition ends in that state, the engine starts the next journey as `POST /journeys/{id}/instances` would, with the same channel and `Journey-Client`, and then saves the transition with a link to it: the representation's `links.next` is the new instance's URL from then on. It is started while the ending instance is locked, so once, and only the next journey's own initial context is taken from the ending one, so nothing else crosses over. If the next journey cannot start, such as when its initial state's provider fails, the instance still ends, without `links.next`, and the engine logs why.
+
+The next instance is a journey of its own: its history starts with `start`, its health counts it as started, and the ending journey's outcome stays its own. A renderer that is shown an instance with `links.next` takes the person there.
+
 ### Providers for J-902
 
 J-902, in [`conformance/journeys`](../conformance/journeys/J-902.json), checks loading. Its initial context may set `mode`, which the `unavailable` step's field can change.
@@ -482,3 +500,17 @@ J-016 screens a new customer's answers against a simulated sanctions and PEP scr
 | `kyc.screen` | Follows `screening.scenario`, which only the initial context can set, `auto` by default. `error` fails, as when the service cannot be reached. `match` returns `{ "screening": { "status": "match" } }`. `auto` returns `"review"` when `customer.pepRole` is given or `customer.monthlyIncoming` is more than 250000, and `"cleared"` otherwise |
 | `aml.submit` | Fails when `amlCase.scenario`, which only the initial context can set, is `error`. Otherwise returns `{ "amlCase": { "status": "submitted", "caseId" } }`, where `caseId` is `AML-` and eight random uppercase hex digits |
 | `aml.report` | Returns `{ "amlCase": { "status": "reported" } }` |
+
+### Guards and side effects for J-018
+
+J-018 is a mailbox against a simulated mail service. The mailbox is in the instance's context, in `mail.messages`: every message, as `{ "id", "folder", "from", "to", "subject", "date", "unread", "body" }`, where `folder` is `inbox`, `sent`, `archive` or `trash`. When the context has no `mail.messages` array, the providers and side effects start from the same sample mailbox of nine messages, written out in each host: `m-1` to `m-4` in the inbox, `m-1` and `m-2` unread; `m-5` and `m-6` sent; `m-7` and `m-8` archived; and `m-9`, unread, in the trash. The message being acted on is the one whose `id` is `mail.open`.
+
+| Name | Rule |
+| --- | --- |
+| `mail.mailbox` | The folder is `mail.folder` when it is one of the four, and `inbox` otherwise. Returns `{ "mail": { "messages", "folder", "list", "unread", "signedIn" } }`. `list` is the folder's messages, newest `date` first and then by `id`, each as `{ "id", "title", "subtitle", "text", "date", "unread" }`: `title` is `to` in `sent` and `from` elsewhere, `subtitle` is `subject`, and `text` is `body` with each run of spaces and line breaks made one space, and none at either end. `unread` counts the unread messages in each of the four folders. `signedIn` is `yes` when `identity.name` is given, as when J-015 hands over who was identified, and `no` otherwise |
+| `mail.message` | Fails when no message is `mail.open`. Otherwise marks it read, and returns `messages` and `message`: the message without `unread` |
+| `mail.archive` | Fails when `mail.scenario`, which only the initial context can set, is `error`, or when no message is `mail.open`. Otherwise moves it to `archive`, where it stays if it is there already, and returns `messages` |
+| `mail.delete` | Fails as `mail.archive` does. Otherwise moves the message to `trash`, or removes it when it is there already, and returns `messages` |
+| `draftIsComplete` | `mail.draft.to` and `mail.draft.subject` are filled |
+| `mail.send` | Fails when `mail.scenario` is `error`. Otherwise adds a message to `sent`: its `id` is `m-` and one more than the highest number among the ids, `from` is `identity.name` when it is filled and `Kim Berg` otherwise, `to`, `subject` and `body` are `mail.draft`'s, each without spaces at either end and empty when missing, `date` is today's in UTC, and `unread` is `false`. Returns `messages`, `folder` `sent` and `draft` `null` |
+| `mail.discard` | Returns `draft` `null` |

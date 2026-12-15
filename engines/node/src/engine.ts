@@ -4,7 +4,7 @@ import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
 import type { AppComponents, Schemas } from './schemas.ts';
 import type { Save, StoredEntry, Store } from './store.ts';
-import type { AnalyticsEvent, FallbackEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, Service, Transition, ViewNode } from './types.ts';
+import type { AnalyticsEvent, FallbackEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, Service, Then, Transition, ViewNode } from './types.ts';
 import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
 
 
@@ -76,7 +76,7 @@ export interface Representation {
   fallback?: Fallback;
   context: JsonObject;
   actions: Record<string, { method: 'POST'; href: string }>;
-  links: Record<'self' | 'journey' | 'history', { href: string }>;
+  links: Record<'self' | 'journey' | 'history', { href: string }> & { next?: { href: string } };
 }
 
 /** Where a transition leads, and whether its guard holds on the context given. */
@@ -246,6 +246,26 @@ export class Engine {
     }
   }
 
+  /**
+   * Starts the journey a final state goes on to, with its initial context taken from this one's,
+   * before the transition that ends here is saved; it runs under the instance's row lock, so once.
+   * When it cannot start, the instance still ends, without a next one, and the host hears why.
+   */
+  private async startNext(journey: Journey, then: Then, context: JsonObject, channel: string, client: string | null): Promise<Instance['next']> {
+    const initial: JsonObject = {};
+    for (const [to, from] of Object.entries(then.context)) {
+      const value = getPath(context, from);
+      if (value !== undefined) setPath(initial, to, value);
+    }
+    try {
+      const next = await this.start(then.journey, initial, channel, client);
+      return { journey: next.journey, id: next.id };
+    } catch (e) {
+      this.onError(e, `${journey.id} could not go on to ${then.journey}`);
+      return null;
+    }
+  }
+
   // The timer of a state just entered, which also ends any fallback.
   private timerFor(journey: Journey, stateName: string, now: number): Pick<Instance, 'timerEvent' | 'timerDue' | 'timerLeft' | 'fallbackSince'> {
     if (journey.states[stateName]!.final || journey.timers.length === 0) return { timerEvent: null, timerDue: null, timerLeft: null, fallbackSince: null };
@@ -270,6 +290,7 @@ export class Engine {
       final: initial.final,
       outcome: initial.outcome,
       ...this.timerFor(journey, arrived.state, now),
+      next: null,
     };
     const entry: HistoryEntry = { event: 'start', from: null, to: instance.state, channel, client, at };
     await this.store.insert(instance, entry);
@@ -376,6 +397,7 @@ export class Engine {
     }
     const [next] = transition(journey.machine, snapshot, { type: firedEvent });
     const arrived = await this.arrive(journey, this.decide(journey, next.value as string, context), context, optimistic);
+    if (optimistic && journey.states[arrived.state]!.then) throw new NeedsLock();
     return this.commit(journey, instance, event, arrived.state, arrived.context, opts.channel, opts.client ?? null, save);
   }
 
@@ -442,6 +464,7 @@ export class Engine {
       final: targetState.final,
       outcome: targetState.outcome,
       ...this.timerFor(journey, target, now),
+      next: targetState.then ? await this.startNext(journey, targetState.then, context, channel, client) : instance.next,
     };
     const entry: HistoryEntry = { event, from: instance.state, to: target, channel, client, at };
     await save(updated, entry);
@@ -520,6 +543,7 @@ export class Engine {
         self: { href: base },
         journey: { href: `${this.basePath}/journeys/${journey.id}` },
         history: { href: `${base}/history` },
+        ...(instance.next ? { next: { href: `${this.basePath}/journeys/${instance.next.journey}/instances/${instance.next.id}` } } : {}),
       },
     };
   }

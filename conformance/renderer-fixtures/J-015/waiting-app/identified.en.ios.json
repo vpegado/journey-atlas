@@ -42,7 +42,7 @@
       }
     },
     "state": "waiting-app",
-    "version": 1,
+    "version": 2,
     "view": {
       "component": "Waiting@1",
       "props": {

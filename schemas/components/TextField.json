@@ -1,6 +1,6 @@
 {
   "component": "TextField",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "A single line of text, such as a name or an email address.",
   "input": {
     "type": "string"
@@ -29,6 +29,10 @@
         "url"
       ],
       "fallback": "text"
+    },
+    "multiline": {
+      "type": "boolean",
+      "description": "Several lines, such as a message. An app that does not have it shows one line."
     }
   }
 }

@@ -84,6 +84,12 @@ final class Authoring {
         JourneyCompiler.Result result = new JourneyCompiler(schemas, copy, registry).compile(journey);
         List<String> errors = new ArrayList<>(copy.errors);
         errors.addAll(result.errors());
+        if (result.journey() != null) {
+            // A draft may go on to a loaded journey, or to itself.
+            Map<String, Journey> with = new java.util.LinkedHashMap<>(journeys);
+            with.put(result.journey().id(), result.journey());
+            errors.addAll(JourneyCompiler.thenErrors(result.journey(), with));
+        }
         if (!errors.isEmpty() || result.journey() == null) return new Draft(null, null, errors);
         return new Draft(result.journey(), copy, List.of());
     }

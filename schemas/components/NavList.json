@@ -1,0 +1,31 @@
+{
+  "component": "NavList",
+  "version": "1.0.0",
+  "description": "A list of places to go, such as folders, one of them current. Choosing one sends its action with the item's value in bind.",
+  "input": {
+    "type": "string"
+  },
+  "props": {
+    "bind": {
+      "type": "string",
+      "required": true,
+      "description": "The context path of the current item's value, and where a chosen item's value is written."
+    },
+    "label": {
+      "type": "text",
+      "required": true,
+      "description": "What the list is, for screen readers, such as Folders."
+    },
+    "action": {
+      "type": "action",
+      "required": true,
+      "description": "The action choosing an item sends."
+    }
+  },
+  "children": {
+    "allowed": [
+      "NavItem"
+    ],
+    "min": 1
+  }
+}

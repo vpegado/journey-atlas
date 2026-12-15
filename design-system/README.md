@@ -122,7 +122,7 @@ The gallery takes the steps it shows from the host: the [sample apps](../docs/de
 
 ### Tests
 
-- **Contract**: every renderer fixture is drawn with no fallback, and every action the engine offers has a control. Each registry has exactly the components in `native-mapping.json`, at the major versions of the schemas.
+- **Contract**: every renderer fixture is drawn with no fallback, and every action the engine offers has a control. Each registry has exactly the components in `native-mapping.json`, at the major versions of the schemas; a component the mapping leaves out is on the web only.
 - **Snapshots**: one step per state of J-014 and J-015, in light, in dark and at the largest text size. On iOS, [swift-snapshot-testing](https://github.com/pointfreeco/swift-snapshot-testing) draws them on an iPhone simulator, from `xcodebuild test`; a new or changed image is recorded, fails the test, and CI uploads it, so it is reviewed with the change. On Android, [Paparazzi](https://github.com/cashapp/paparazzi) draws them on the JVM: `./gradlew recordPaparazziDebug` records them, and CI runs `verifyPaparazziDebug`.
 
 ```sh
@@ -143,6 +143,8 @@ cd renderers/kotlin && ./gradlew :design-system:testDebugUnitTest verifyPaparazz
 5. Run `npm run docs`, `npm run native`, `npm test`, both platforms' tests, and the [conformance suite](../conformance/) for each engine, since the engines validate journeys against the schemas. Record the snapshots again if a component looks different on purpose.
 
 A new component follows the same steps, plus a new schema file, an element registered in `web/src/index.ts`, a view in each platform's registry, and an example in the gallery. The tests fail until the schema, mapping, element and both registries agree.
+
+A new component can start on the web only, as `SplitView`, `NavList`, `NavItem`, `ItemList` and `Article` have for [J-018](../journeys/J-018.md): leave it out of `native-mapping.json`. `npm run native` then leaves it out of the generated props and `atlasComponents`, so apps neither decode it nor name it in `Journey-Components`, and the engine sends them a [fallback step](../engines/README.md#fallback-steps) for a step that uses it. `components.md` says it is not drawn yet on iOS and Android. A journey that uses one should list only `web` in its channels until both platforms draw it, or the hosts' [release order](#release-order) check holds its steps back.
 
 ## Release order
 

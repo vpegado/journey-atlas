@@ -5,7 +5,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadSchemas } from './docs.ts';
+import { loadNativeMapping, loadSchemas } from './docs.ts';
 import type { Prop, Schema } from './docs.ts';
 import { loadTokens } from './tokens.ts';
 
@@ -198,8 +198,18 @@ function about(f: Field): string | undefined {
   return [kind, f.prop.description].filter(Boolean).join(' ') || undefined;
 }
 
+/**
+ * The components the apps draw: those native-mapping.json lists. The others are only on the web
+ * for now, so the apps neither decode them nor name them in Journey-Components, and the engine
+ * sends an app a fallback for a step that uses one.
+ */
+export function nativeSchemas(): Schema[] {
+  const native = loadNativeMapping();
+  return loadSchemas().filter((s) => Object.hasOwn(native, s.component));
+}
+
 function swiftProps(): string {
-  const schemas = loadSchemas();
+  const schemas = nativeSchemas();
   const lines = [
     header('schemas/components'),
     '',
@@ -262,7 +272,7 @@ function swiftProps(): string {
 }
 
 function kotlinProps(): string {
-  const schemas = loadSchemas();
+  const schemas = nativeSchemas();
   const lines = [
     header('schemas/components'),
     '',

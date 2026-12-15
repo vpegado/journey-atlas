@@ -16,6 +16,10 @@ main {
   margin: 0 auto;
   padding: var(--atlas-space-6, 2rem) var(--atlas-space-5, 1.5rem);
 }
+/* A step whose root element asks for room, such as a sidebar beside a list, gets a wider page. */
+main:has([data-step][data-layout='wide']) {
+  max-width: calc(var(--atlas-wide-width, 72rem) + 2 * var(--atlas-space-5, 1.5rem));
+}
 #journey {
   display: flex;
   flex-direction: column;

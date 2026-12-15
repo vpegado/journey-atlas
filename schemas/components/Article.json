@@ -1,0 +1,31 @@
+{
+  "component": "Article",
+  "version": "1.0.0",
+  "description": "One item read in full, such as a message: a heading, who it is from, when, and its text, with buttons for what can be done with it.",
+  "props": {
+    "title": {
+      "type": "string",
+      "required": true,
+      "description": "Context path of the heading, such as a message's subject."
+    },
+    "byline": {
+      "type": "string",
+      "description": "Context path of who it is from."
+    },
+    "date": {
+      "type": "string",
+      "description": "Context path of when it was written, as YYYY-MM-DD or an ISO 8601 time."
+    },
+    "body": {
+      "type": "string",
+      "required": true,
+      "description": "Context path of its text. Blank lines are kept as paragraph breaks."
+    }
+  },
+  "children": {
+    "allowed": [
+      "Button"
+    ],
+    "min": 0
+  }
+}

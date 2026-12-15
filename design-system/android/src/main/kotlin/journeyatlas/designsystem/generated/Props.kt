@@ -259,7 +259,7 @@ public class SummaryListProps {
     }
 }
 
-/** TextField 2.3.0: A single line of text, such as a name or an email address. */
+/** TextField 2.4.0: A single line of text, such as a name or an email address. */
 @Serializable
 public data class TextFieldProps(
     /** The context path the field's value is written to, and its key in the event's body. */
@@ -270,6 +270,8 @@ public data class TextFieldProps(
     val hint: String? = null,
     val required: Boolean? = null,
     val inputType: InputType? = null,
+    /** Several lines, such as a message. An app that does not have it shows one line. */
+    val multiline: Boolean? = null,
 ) {
     /** A value from a newer version of the schema reads as [Text]. */
     @Serializable(with = InputType.Serializer::class)

@@ -130,9 +130,28 @@ final class JourneyCompiler {
                 if (onLoadError == null || !stateNames.contains(onLoadError)) err.add(at + ".onLoadError: \"" + s.get("onLoadError") + "\" is not a state");
                 if (!s.containsKey("load")) err.add(at + ".onLoadError: only a state with \"load\" can have onLoadError");
             }
+            // A final state may go on to another journey, starting it with values from this one's context.
+            Journey.Then then = null;
+            if (s.containsKey("then")) {
+                Map<String, Object> t = Json.objOrEmpty(s.get("then"));
+                Map<String, Object> mapping = Json.objOrEmpty(t.get("context"));
+                if (!fin) err.add(at + ".then: only a final state can go on to another journey");
+                else if (!(t.get("journey") instanceof String nj) || nj.isEmpty()) err.add(at + ".then.journey: must name a journey");
+                else if (t.containsKey("context") && (mapping.isEmpty() || mapping.values().stream().anyMatch(v -> !(v instanceof String)))) {
+                    err.add(at + ".then.context: must map context paths of " + nj + " to context paths of this journey");
+                } else {
+                    Set<String> keys = Json.objOrEmpty(raw.get("context")).keySet();
+                    Map<String, String> context = new LinkedHashMap<>();
+                    mapping.forEach((to, from) -> {
+                        if (!keys.contains(((String) from).split("\\.")[0])) err.add(at + ".then.context: \"" + from + "\" is not in this journey's context");
+                        context.put(to, (String) from);
+                    });
+                    then = new Journey.Then(nj, Map.copyOf(context));
+                }
+            }
             Map<String, Object> view = s.get("view") instanceof Map<?, ?> v ? Json.obj(v) : null;
             states.put(name, new Journey.State(name, fin, fin ? (String) s.get("outcome") : null, view, on, always, found.inputs,
-                    load, onLoadError));
+                    load, onLoadError, then));
         });
 
         // Reachability from the initial state; anyState targets are reachable once any non-final state is.
@@ -289,5 +308,23 @@ final class JourneyCompiler {
             err.add(at + ": invoke \"" + invoke + "\" has no implementation in this engine");
         }
         return new Journey.Transition(target, guard, invoke, onError, !Boolean.FALSE.equals(checkRequired));
+    }
+
+    /** Where a journey's final states go on to: each must be among the journeys given, and take the context it is given. */
+    static List<String> thenErrors(Journey journey, Map<String, Journey> journeys) {
+        List<String> errors = new ArrayList<>();
+        journey.states().values().stream().sorted((a, b) -> a.name().compareTo(b.name())).forEach(state -> {
+            if (state.then() == null) return;
+            String at = "machine.states." + state.name() + ".then";
+            Journey next = journeys.get(state.then().journey());
+            if (next == null) {
+                errors.add(at + ".journey: \"" + state.then().journey() + "\" is not a journey");
+                return;
+            }
+            state.then().context().keySet().stream().sorted().forEach(to -> {
+                if (!next.contextKeys().contains(to.split("\\.")[0])) errors.add(at + ".context: \"" + to + "\" is not in " + next.id() + "'s context");
+            });
+        });
+        return errors;
     }
 }

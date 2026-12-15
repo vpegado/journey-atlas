@@ -46,6 +46,11 @@ export class DsForm extends DsStep {
     this.addEventListener('ds-action', (e) => this.onAction(e));
   }
 
+  /** Whether the form sits inside another step, such as a SplitView's main area: its heading is then an h2. */
+  private nested(): boolean {
+    return this.parentElement?.closest('[data-step]') != null;
+  }
+
   /** The fields in this form, in document order. */
   fields(): DsField<unknown>[] {
     return [...this.querySelectorAll('*')].filter((el): el is DsField<unknown> => el instanceof DsField);
@@ -84,7 +89,9 @@ export class DsForm extends DsStep {
 
   override render(): TemplateResult {
     return html`
-      <h1 class="heading" data-heading tabindex="-1">${this.heading}</h1>
+      ${this.nested()
+        ? html`<h2 class="heading" data-heading tabindex="-1">${this.heading}</h2>`
+        : html`<h1 class="heading" data-heading tabindex="-1">${this.heading}</h1>`}
       ${this.description ? html`<p class="description">${this.description}</p>` : ''}
       <div class="fields"><slot></slot></div>
       <div class="actions"><slot name="submit"></slot><slot name="secondary-action"></slot></div>

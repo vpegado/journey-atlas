@@ -302,3 +302,92 @@ test('a QR code without a value shows a labelled placeholder', async () => {
   assert.ok(!shadow(qr).querySelector('svg'));
   assert.equal(shadow(qr).querySelector('[role="img"]')!.getAttribute('aria-label'), 'QR code');
 });
+
+test('a nav list marks the current item and sends a chosen item\'s value', async () => {
+  const seen = actions();
+  const list = await mount(`<ds-nav-list name="mail.folder" value="sent" label="Folders" action="folder">
+    <ds-nav-item value="inbox" count="3">Inbox</ds-nav-item>
+    <ds-nav-item value="sent" count="0">Sent</ds-nav-item>
+  </ds-nav-list>`);
+  const [inbox, sent] = [...list.querySelectorAll('ds-nav-item')];
+  await (inbox as unknown as { updateComplete: Promise<unknown> }).updateComplete;
+  assert.equal(shadow(list).querySelector('nav')!.getAttribute('aria-label'), 'Folders');
+  assert.equal(shadow(sent!).querySelector('button')!.getAttribute('aria-current'), 'page');
+  assert.equal(shadow(inbox!).querySelector('button')!.getAttribute('aria-current'), 'false');
+  // A count shows when above 0.
+  assert.equal(shadow(inbox!).querySelector('.count')!.textContent, '3');
+  assert.equal(shadow(sent!).querySelector('.count'), null);
+  shadow(inbox!).querySelector('button')!.click();
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0]!.detail, { action: 'folder', values: { 'mail.folder': 'inbox' } });
+});
+
+test('an item list shows its items and sends the opened item\'s id', async () => {
+  const seen = actions();
+  const items = [
+    { id: 'm-1', title: 'Ada', subtitle: 'Lunch?', text: 'Are you free on Friday?', date: '2026-12-14', unread: true },
+    { id: 'm-2', title: 'Bo', subtitle: 'Invoice', date: '2026-12-01' },
+    { title: 'no id, left out' },
+  ];
+  const list = await mount(`<ds-item-list lang="en" name="mail.open" value="m-2" label="Messages" action="open"
+    items='${JSON.stringify(items)}'></ds-item-list>`);
+  const buttons = [...shadow(list).querySelectorAll('button')];
+  assert.equal(buttons.length, 2);
+  assert.equal(shadow(list).querySelector('ul')!.getAttribute('aria-label'), 'Messages');
+  // Unread items are bold and say so to screen readers; the one last opened is marked.
+  assert.ok(buttons[0]!.classList.contains('unread'));
+  assert.match(buttons[0]!.textContent!, /Unread: Ada/);
+  assert.equal(buttons[1]!.getAttribute('aria-current'), 'true');
+  assert.match(buttons[0]!.querySelector('.date')!.textContent!, /Dec 14, 2026/);
+  buttons[1]!.click();
+  assert.deepEqual(seen[0]!.detail, { action: 'open', values: { 'mail.open': 'm-2' } });
+});
+
+test('an empty item list shows its empty text', async () => {
+  const list = await mount('<ds-item-list label="Messages" action="open" empty="No messages" items="[]"></ds-item-list>');
+  assert.equal(shadow(list).querySelector('.empty')!.textContent, 'No messages');
+  const broken = await mount('<ds-item-list label="Messages" action="open" empty="No messages" items="not json"></ds-item-list>');
+  assert.equal(shadow(broken).querySelector('.empty')!.textContent, 'No messages');
+});
+
+test('an article shows its heading, byline, date and text, with buttons below', async () => {
+  const article = await mount(`<ds-article lang="sv" heading="Lunch?" byline="Ada Lind" date="2026-12-14"
+    body="Hej!&#10;&#10;Är du ledig på fredag?"><ds-button action="back">Tillbaka</ds-button></ds-article>`);
+  const root = shadow(article);
+  assert.equal(root.querySelector('h2')!.textContent, 'Lunch?');
+  assert.equal(root.querySelector('.byline')!.textContent, 'Ada Lind');
+  assert.equal(root.querySelector('time')!.getAttribute('datetime'), '2026-12-14');
+  assert.match(root.querySelector('time')!.textContent!, /14 dec\.? 2026/);
+  assert.equal(root.querySelector('.body')!.textContent, 'Hej!\n\nÄr du ledig på fredag?');
+  assert.ok(root.querySelector('.actions slot'));
+});
+
+test('a split view puts its heading first and its sidebar beside the main area', async () => {
+  const view = await mount(`<ds-split-view heading="Mail">
+    <ds-nav-list slot="sidebar" label="Folders" action="folder"><ds-nav-item value="inbox">Inbox</ds-nav-item></ds-nav-list>
+    <ds-item-list label="Messages" action="open" items="[]"></ds-item-list>
+  </ds-split-view>`);
+  const root = shadow(view);
+  assert.equal(root.querySelector('h1[data-heading]')!.textContent, 'Mail');
+  assert.ok(root.querySelector('.sidebar slot[name="sidebar"]'));
+  assert.ok(root.querySelector('.main slot:not([name])'));
+});
+
+test('a split view puts its sidebar action above the sidebar, and a form inside it has an h2', async () => {
+  const view = await mount(`<ds-split-view heading="Mail" data-step>
+    <ds-button slot="sidebar-action" action="compose">Compose</ds-button>
+    <ds-nav-list slot="sidebar" label="Folders" action="folder"><ds-nav-item value="inbox">Inbox</ds-nav-item></ds-nav-list>
+    <ds-form heading="New message"><ds-text-field name="mail.draft.body" label="Message" multiline value="Hi Ada,&#10;&#10;See you."></ds-text-field></ds-form>
+  </ds-split-view>`);
+  const slots = [...shadow(view).querySelectorAll('.sidebar slot')].map((s) => s.getAttribute('name'));
+  assert.deepEqual(slots, ['sidebar-action', 'sidebar']);
+  const form = view.querySelector<DsForm>('ds-form')!;
+  await form.updateComplete;
+  assert.equal(shadow(form).querySelector('h2[data-heading]')!.textContent, 'New message');
+  assert.equal(shadow(form).querySelector('h1'), null);
+  // A multiline text field is a text area, and keeps its line breaks.
+  const field = shadow(form.querySelector('ds-text-field')!);
+  assert.equal(field.querySelector('input'), null);
+  assert.equal(field.querySelector('textarea')!.value, 'Hi Ada,\n\nSee you.');
+  assert.deepEqual(form.values(), { 'mail.draft.body': 'Hi Ada,\n\nSee you.' });
+});

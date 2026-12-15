@@ -67,11 +67,13 @@ A component's `props` map each schema prop to one of:
 | `{ slot: 'name' }` | A nested component, in that slot |
 | `{ renderer: 'why' }` | A prop the renderer reads for another one, such as `format`, and does not show |
 
-`children: true` puts the component's children in the element's default slot. A component that has no mapping is shown as a warning notice, and logged.
+`children: true` puts the component's children in the element's default slot. `layout: 'wide'` makes a component that is a step's root element ask for a wide page, with `data-layout="wide"` written into the HTML, so the page is wide from its first paint, before any script runs.
+
+An instance with `links.next` has [gone on to another journey](../../engines/README.md#going-on-to-another-journey): instead of drawing its last step, the renderer sends the browser there, with a `303` for a page and `HX-Redirect` for htmx. A component that has no mapping is shown as a warning notice, and logged.
 
 The renderer shows its own notices with the mapping's `Notice` component, through its `tone` (`info`, `warning`, `critical`) and `message` props. Without one, it draws a plain `<div class="atlas-notice">`. An element with a `focusHeading()` method gets focus through it when its step is shown; any other step element is focused itself.
 
-The page around a step, and the journey list, are styled by the renderer's own `renderer.css`, from `--atlas-*` custom properties with defaults, such as `--atlas-color-accent` and `--atlas-space-5`. A host sets them from its own tokens in one of its style sheets, as [`hosts/web`](../../hosts/web/public/atlas-theme.css) does.
+The page around a step, and the journey list, are styled by the renderer's own `renderer.css`, from `--atlas-*` custom properties with defaults, such as `--atlas-color-accent` and `--atlas-space-5`. The page is as wide as a form, `--atlas-content-width`, unless the step's root element has `data-layout="wide"`, as a layout with a sidebar has from its mapping's `layout`: then it is `--atlas-wide-width`, 72rem by default. A host sets them from its own tokens in one of its style sheets, as [`hosts/web`](../../hosts/web/public/atlas-theme.css) does.
 
 ### Messages
 

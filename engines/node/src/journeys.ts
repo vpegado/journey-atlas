@@ -80,6 +80,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
 
   const states: Record<string, State> = {};
   const usedKeys: Found['copyKeys'] = [];
+  const contextKeys = Object.keys(asObject(raw.context));
   for (const [name, value] of Object.entries(rawStates)) {
     const s = asObject(value);
     const at = `machine.states.${name}`;
@@ -129,6 +130,22 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
         for (const p of load) if (!registry.providers[p]) err(`${at}.load: provider "${p}" has no implementation in this engine`);
       }
     }
+    // A final state may go on to another journey, starting it with values from this one's context.
+    let then: State['then'] = null;
+    if (s.then !== undefined) {
+      const t = asObject(s.then);
+      const mapping = asObject(t.context);
+      if (!final) err(`${at}.then: only a final state can go on to another journey`);
+      else if (typeof t.journey !== 'string' || t.journey === '') err(`${at}.then.journey: must name a journey`);
+      else if (t.context !== undefined && (Object.keys(mapping).length === 0 || Object.values(mapping).some((v) => typeof v !== 'string'))) {
+        err(`${at}.then.context: must map context paths of ${t.journey} to context paths of this journey`);
+      } else {
+        for (const from of Object.values(mapping) as string[]) {
+          if (!contextKeys.includes(from.split('.')[0]!)) err(`${at}.then.context: "${from}" is not in this journey's context`);
+        }
+        then = { journey: t.journey, context: mapping as Record<string, string> };
+      }
+    }
     const onLoadError = typeof s.onLoadError === 'string' ? s.onLoadError : null;
     if (s.onLoadError !== undefined) {
       if (onLoadError === null || !stateNames.includes(onLoadError)) err(`${at}.onLoadError: "${s.onLoadError}" is not a state`);
@@ -144,6 +161,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
       inputs: found.inputs,
       load,
       onLoadError,
+      then,
     };
   }
 
@@ -193,7 +211,6 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
   }
 
   const health = checkHealth(raw.health, err);
-  const contextKeys = Object.keys(asObject(raw.context));
   checkExamples(raw.examples, 'examples', contextKeys, err);
   // A state's own examples sit beside the journey's, so their names must not repeat the journey's.
   const journeyExamples = isPlainObject(raw.examples) ? Object.keys(raw.examples) : [];
@@ -298,3 +315,20 @@ function buildMachine(journey: Omit<Journey, 'machine'>, registry: Registry): An
   return setup({ guards } as never).createMachine(config as never) as unknown as AnyStateMachine;
 }
 
+/** Where a journey's final states go on to: each journey must be among those given, and take the context it is given. */
+export function thenErrors(journey: Journey, journeys: Map<string, Journey>): string[] {
+  const errors: string[] = [];
+  for (const state of Object.values(journey.states)) {
+    if (!state.then) continue;
+    const at = `machine.states.${state.name}.then`;
+    const next = journeys.get(state.then.journey);
+    if (!next) {
+      errors.push(`${at}.journey: "${state.then.journey}" is not a journey`);
+      continue;
+    }
+    for (const to of Object.keys(state.then.context)) {
+      if (!next.contextKeys.includes(to.split('.')[0]!)) errors.push(`${at}.context: "${to}" is not in ${next.id}'s context`);
+    }
+  }
+  return errors;
+}

@@ -2,7 +2,7 @@
   "$schema": "https://atlas.example.com/schemas/journey/1.json",
   "id": "J-015",
   "name": "Identified with BankID",
-  "version": 1,
+  "version": 2,
   "tier": "core",
   "lifecycle": "onboard",
   "persona": "freelancer",
@@ -62,6 +62,12 @@
       "date": "2026-12-09",
       "author": "design-system",
       "reason": "First version, against the simulated BankID service"
+    },
+    {
+      "version": 2,
+      "date": "2026-12-15",
+      "author": "design-system",
+      "reason": "Go on to the mailbox, J-018, once identified, with who was identified"
     }
   ],
   "machine": {
@@ -190,7 +196,8 @@
         "view": {
           "component": "Confirmation@1",
           "props": { "message": { "key": "j015.identified", "args": { "name": "identity.name" } } }
-        }
+        },
+        "then": { "journey": "J-018", "context": { "identity": "identity" } }
       },
       "abandoned": { "type": "final", "outcome": "abandoned" }
     }

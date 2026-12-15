@@ -23,6 +23,8 @@ ALTER TABLE instances ADD COLUMN IF NOT EXISTS timer_left bigint;
 ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_since bigint;
 ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_ms bigint NOT NULL DEFAULT 0;
 ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallbacks integer NOT NULL DEFAULT 0;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_journey text;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_id text;
 CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL;
 CREATE TABLE IF NOT EXISTS history (
   instance text NOT NULL, seq integer NOT NULL, event text NOT NULL,
@@ -45,7 +47,8 @@ INSERT INTO history (instance, seq, event, from_state, to_state, channel, client
 const UPDATE = `
 WITH u AS (
   UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7, timer_event = $8, timer_due = $9, timer_left = NULL,
-    fallback_ms = fallback_ms + COALESCE($16::bigint - fallback_since, 0), fallback_since = NULL, updated_at = $14
+    fallback_ms = fallback_ms + COALESCE($16::bigint - fallback_since, 0), fallback_since = NULL, updated_at = $14,
+    next_journey = $17, next_id = $18
   WHERE id = $1 AND etag = $2 RETURNING id)
 INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at)
 SELECT id, $5, $10, $11, $12, $13, $15, $14 FROM u`;
@@ -53,7 +56,7 @@ SELECT id, $5, $10, $11, $12, $13, $15, $14 FROM u`;
 // Announces several saves in one statement; see announcement below.
 const NOTIFY = `SELECT pg_notify('${CHANNEL}', p) FROM unnest($1::text[]) AS p`;
 // Only the columns an instance needs, which makes each read cheaper to decode.
-const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since FROM instances WHERE id = $1';
+const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id FROM instances WHERE id = $1';
 
 interface InstanceRow {
   journey: string;
@@ -67,6 +70,8 @@ interface InstanceRow {
   timer_due: number | null;
   timer_left: number | null;
   fallback_since: number | null;
+  next_journey: string | null;
+  next_id: string | null;
 }
 
 export interface StoredEntry extends HistoryEntry {
@@ -131,7 +136,7 @@ export class Store {
       name: statementName(UPDATE),
       text: UPDATE,
       values: [i.id, expected, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome, i.timerEvent, i.timerDue,
-        h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at)],
+        h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at), i.next?.journey ?? null, i.next?.id ?? null],
     });
     if (res.rowCount !== 1) return false;
     this.announce(`${i.id} ${i.etag}`);
@@ -177,7 +182,7 @@ export class Store {
           name: statementName(UPDATE),
           text: UPDATE,
           values: [i.id, instance?.etag, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome, i.timerEvent, i.timerDue,
-            h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at)],
+            h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at), i.next?.journey ?? null, i.next?.id ?? null],
         });
         if (res.rowCount !== 1) throw new Error(`instance ${id} changed while locked`);
         saved = i.etag;
@@ -291,5 +296,6 @@ function fromRow(id: string, r: InstanceRow): Instance {
     timerDue: r.timer_due,
     timerLeft: r.timer_left,
     fallbackSince: r.fallback_since,
+    next: r.next_journey && r.next_id ? { journey: r.next_journey, id: r.next_id } : null,
   };
 }

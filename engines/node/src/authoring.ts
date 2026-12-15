@@ -2,7 +2,7 @@
 // here changes a file, a journey, the database or an instance.
 import { Copy, loadCatalog } from './copy.ts';
 import type { CopyCatalog } from './copy.ts';
-import { compileJourney } from './journeys.ts';
+import { compileJourney, thenErrors } from './journeys.ts';
 import type { Schemas } from './schemas.ts';
 import type { Journey, Json, JsonObject, Registry } from './types.ts';
 import { isPlainObject } from './util.ts';
@@ -85,6 +85,8 @@ export class Authoring {
     const resolved = new Copy(catalog, this.deps.defaultLocale);
     const result = compileJourney(journey, { schemas: this.deps.schemas, copy: resolved, registry: this.deps.registry });
     const errors = [...catalog.errors, ...result.errors];
+    // A draft may go on to a loaded journey, or to itself.
+    if (result.journey) errors.push(...thenErrors(result.journey, new Map([...this.deps.journeys, [result.journey.id, result.journey]])));
     if (errors.length > 0 || !result.journey) return { errors };
     return { journey: result.journey, copy: resolved, errors: [] };
   }

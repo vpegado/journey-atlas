@@ -4,7 +4,7 @@
 
 XState v5 is the interpreter. Each journey compiles to an XState machine with named guards. The engine restores an instance's snapshot from Postgres, asks the machine which actions are available with `can()`, and applies events with XState's pure `transition()` function. A transition that invokes a side effect also gets an internal `<event>:error` transition to its `onError` state.
 
-This repository's own host, which serves J-014 to J-017 with the design system in this repository, is in [`hosts/node`](../../hosts/node/).
+This repository's own host, which serves J-014 to J-018 with the design system in this repository, is in [`hosts/node`](../../hosts/node/).
 
 ## Using it in a project
 

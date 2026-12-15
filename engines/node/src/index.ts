@@ -9,7 +9,7 @@ import type { CopyCatalog } from './copy.ts';
 import { Engine } from './engine.ts';
 import { createHandler } from './http.ts';
 import type { JourneyHandler } from './http.ts';
-import { compileJourney } from './journeys.ts';
+import { compileJourney, thenErrors } from './journeys.ts';
 import { parseAppComponents, Schemas } from './schemas.ts';
 import { Store } from './store.ts';
 import type { AnalyticsEvent, Guard, Journey, Json, Provider, Registry, Service } from './types.ts';
@@ -83,6 +83,7 @@ export function compile(definitions: Definitions, { defaultLocale = 'en' }: { de
       journeys.set(result.journey.id, result.journey);
     }
   }
+  for (const journey of journeys.values()) errors.push(...thenErrors(journey, journeys).map((e) => `${journey.id}: ${e}`));
   return { journeys, schemas, copy, registry, errors };
 }
 

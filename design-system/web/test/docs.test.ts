@@ -7,6 +7,8 @@ test('components.md matches the schemas and the mapping (run `npm run docs` to u
   assert.equal(readFileSync(DOCS_FILE, 'utf8'), generate());
 });
 
-test('native-mapping.json covers every component and nothing else', () => {
-  assert.deepEqual(Object.keys(loadNativeMapping()).sort(), loadSchemas().map((s) => s.component).sort());
+// A component it leaves out is only on the web for now: the apps neither decode nor claim it.
+test('native-mapping.json names only components that exist', () => {
+  const components = new Set(loadSchemas().map((s) => s.component));
+  for (const name of Object.keys(loadNativeMapping())) assert.ok(components.has(name), name);
 });

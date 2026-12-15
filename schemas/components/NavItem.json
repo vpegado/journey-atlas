@@ -1,0 +1,20 @@
+{
+  "component": "NavItem",
+  "version": "1.0.0",
+  "description": "One place in a NavList, with an optional count, such as a folder and its unread messages.",
+  "props": {
+    "label": {
+      "type": "text",
+      "required": true
+    },
+    "value": {
+      "type": "string",
+      "required": true,
+      "description": "What choosing it writes to the NavList's bind."
+    },
+    "count": {
+      "type": "string",
+      "description": "Context path of a number shown beside the label, such as the unread messages. Nothing is shown when it is 0 or missing."
+    }
+  }
+}

@@ -14,7 +14,7 @@ class JourneysTest {
     void repositoryJourneysCompile() {
         var defs = Application.definitions(Config.load(new HashMap<>()));
         assertEquals(List.of(), defs.validate());
-        assertEquals(List.of("J-014", "J-015", "J-016", "J-017"), defs.journeyIds());
+        assertEquals(List.of("J-014", "J-015", "J-016", "J-017", "J-018"), defs.journeyIds());
     }
 
     @Test

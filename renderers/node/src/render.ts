@@ -95,6 +95,7 @@ export function renderNode(node: ViewNode, ctx: RenderContext, slot?: string, ex
   }
 
   let attrs = attribute('slot', slot) + extra;
+  if (mapping.layout && /(^|\s)data-step(\s|$)/.test(extra)) attrs += attribute('data-layout', mapping.layout);
   let content = '';
   let slotted = '';
   for (const [prop, value] of Object.entries(props)) {

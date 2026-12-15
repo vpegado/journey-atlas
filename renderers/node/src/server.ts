@@ -163,6 +163,12 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
 
   /** A step as a page or, for htmx, as the section that replaces the current one. */
   const sendStep = (res: ServerResponse, htmx: boolean, rep: Representation, opts: StepOptions, status = 200) => {
+    // An instance that ended by going on to another journey takes the person there.
+    const next = rep.links.next?.href;
+    if (next) {
+      if (htmx) return void res.writeHead(200, { 'HX-Redirect': next, 'Cache-Control': 'no-store' }).end();
+      return void res.writeHead(303, { Location: next, 'Cache-Control': 'no-store' }).end();
+    }
     const warn = (text: string) => log(`warning: ${rep.journey} ${rep.state}: ${text}`);
     const options = { ...opts, warn };
     if (htmx) {

@@ -26,6 +26,11 @@ export interface ComponentMapping {
   props: Record<string, PropMapping>;
   /** Whether the schema's children go in the element's default slot. */
   children?: boolean;
+  /**
+   * The page width the component asks for as a step's root element: `wide` for a layout with a
+   * sidebar. The renderer writes it as `data-layout`, so the page is wide from its first paint.
+   */
+  layout?: 'wide';
 }
 
 /** Component name, as in a view's `component` without its `@version`, → its mapping. */

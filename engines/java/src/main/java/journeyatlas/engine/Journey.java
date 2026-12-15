@@ -38,5 +38,10 @@ record Journey(
             /** Context data providers that run, in order, whenever an instance comes to rest here. */
             List<String> load,
             /** Where the instance goes instead when a provider in load fails; null to fail the transition. */
-            String onLoadError) {}
+            String onLoadError,
+            /** On a final state: the journey an instance goes on to when it ends here; null for none. */
+            Then then) {}
+
+    /** A journey to go on to, and its initial context: context path in it to context path in this one. */
+    record Then(String journey, Map<String, String> context) {}
 }

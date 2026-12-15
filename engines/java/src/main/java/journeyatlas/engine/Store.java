@@ -44,6 +44,8 @@ final class Store implements AutoCloseable {
         "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_since bigint",
         "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_ms bigint NOT NULL DEFAULT 0",
         "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallbacks integer NOT NULL DEFAULT 0",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_journey text",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_id text",
         "CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL",
         """
         CREATE TABLE IF NOT EXISTS history (
@@ -226,7 +228,8 @@ final class Store implements AutoCloseable {
     Instance get(String id) throws SQLException {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
-                    SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since
+                    SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since,
+                      next_journey, next_id
                     FROM instances WHERE id = ?""");
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
@@ -249,7 +252,8 @@ final class Store implements AutoCloseable {
                         rs.getString("timer_event"),
                         timerDue,
                         timerLeft,
-                        fallbackSince);
+                        fallbackSince,
+                        rs.getString("next_journey") == null ? null : new Instance.Next(rs.getString("next_journey"), rs.getString("next_id")));
             }
         });
     }
@@ -300,7 +304,8 @@ final class Store implements AutoCloseable {
                     WITH u AS (
                       UPDATE instances SET state = ?, context = ?, etag = ?, final = ?, outcome = ?,
                         timer_event = ?, timer_due = ?, timer_left = NULL,
-                        fallback_ms = fallback_ms + COALESCE(?::bigint - fallback_since, 0), fallback_since = NULL, updated_at = ?
+                        fallback_ms = fallback_ms + COALESCE(?::bigint - fallback_since, 0), fallback_since = NULL, updated_at = ?,
+                        next_journey = ?, next_id = ?
                       WHERE id = ? AND etag = ? RETURNING id)
                     INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client)
                     SELECT id, ?, ?, ?, ?, ?, ?, ? FROM u""");
@@ -313,15 +318,17 @@ final class Store implements AutoCloseable {
             setLong(ps, 7, i.timerDue());
             ps.setLong(8, Instant.parse(e.at()).toEpochMilli());
             ps.setString(9, e.at());
-            ps.setString(10, i.id());
-            ps.setInt(11, expectedEtag);
-            ps.setInt(12, i.etag());
-            ps.setString(13, e.event());
-            ps.setString(14, e.from());
-            ps.setString(15, e.to());
-            ps.setString(16, e.channel());
-            ps.setString(17, e.at());
-            ps.setString(18, e.client());
+            ps.setString(10, i.next() == null ? null : i.next().journey());
+            ps.setString(11, i.next() == null ? null : i.next().id());
+            ps.setString(12, i.id());
+            ps.setInt(13, expectedEtag);
+            ps.setInt(14, i.etag());
+            ps.setString(15, e.event());
+            ps.setString(16, e.from());
+            ps.setString(17, e.to());
+            ps.setString(18, e.channel());
+            ps.setString(19, e.at());
+            ps.setString(20, e.client());
             if (ps.executeUpdate() != 1) return false;
             announcer.announce(i.id(), i.etag());
             return true;

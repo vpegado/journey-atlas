@@ -50,6 +50,8 @@ defmodule JourneyAtlas.Engine do
         end
       end)
 
+    errors = errors ++ for({_, j} <- Enum.sort(journeys), e <- Journeys.then_errors(j, journeys), do: "#{j.id}: #{e}")
+
     options = %{
       default_locale: Keyword.get(opts, :default_locale, "en"),
       invoke_timeout_ms: Keyword.get(opts, :invoke_timeout_ms, 10_000),
@@ -415,13 +417,19 @@ defmodule JourneyAtlas.Engine do
     at = iso(now)
     target_state = journey.states[target]
 
+    next =
+      if target_state.then,
+        do: start_next(journey, target_state.then, context, channel, client),
+        else: Map.get(instance, :next)
+
     updated =
       Map.merge(instance, %{
         state: target,
         context: context,
         etag: instance.etag + 1,
         final: target_state.final,
-        outcome: target_state.outcome
+        outcome: target_state.outcome,
+        next: next
       })
       |> Map.merge(timer_for(journey, target, now))
 
@@ -432,6 +440,29 @@ defmodule JourneyAtlas.Engine do
       {:ok, updated}
     else
       {:precondition_failed, Store.get(instance.id)}
+    end
+  end
+
+  # Starts the journey a final state goes on to, with its initial context taken from this one's,
+  # before the transition that ends here is saved. When it cannot start, the instance still ends,
+  # without a next one, and the reason is logged.
+  defp start_next(journey, then, context, channel, client) do
+    initial =
+      Enum.reduce(Enum.sort(then.context), %{}, fn {to, from}, acc ->
+        case Util.get_path(context, from) do
+          nil -> acc
+          value -> Util.set_path(acc, to, value)
+        end
+      end)
+
+    try do
+      next = start(then.journey, initial, channel, client)
+      %{journey: next.journey, id: next.id}
+    rescue
+      e ->
+        require Logger
+        Logger.error("#{journey.id} could not go on to #{then.journey}: #{Exception.message(e)}")
+        nil
     end
   end
 
@@ -577,6 +608,7 @@ defmodule JourneyAtlas.Engine do
         "journey" => %{"href" => "#{rt.base_path}/journeys/#{journey.id}"},
         "history" => %{"href" => "#{base}/history"}
       }
+      |> Map.merge(next_link(rt, Map.get(instance, :next)))
     }
     |> Map.merge(draw_step(state.view, rt, opts, components))
     # A step the app cannot draw offers no actions, so nothing is sent from a step nobody saw.
@@ -745,10 +777,16 @@ defmodule JourneyAtlas.Engine do
     rt = runtime()
     {catalog, copy_errors} = Copy.new(rt.catalogs ++ if(copy == nil, do: [], else: [copy]))
 
+    # A draft may go on to a loaded journey, or to itself.
+    then_errors = fn journey -> Journeys.then_errors(journey, Map.put(journeys(), journey.id, journey)) end
+
     case {copy_errors, Journeys.compile(raw, rt.schemas, catalog, rt.registry)} do
-      {[], {:ok, journey}} -> {:ok, journey, catalog}
-      {errors, {:ok, _}} -> {:error, errors}
+      {[], {:ok, journey}} -> if then_errors.(journey) == [], do: {:ok, journey, catalog}, else: {:error, then_errors.(journey)}
+      {errors, {:ok, journey}} -> {:error, errors ++ then_errors.(journey)}
       {errors, {:error, more}} -> {:error, errors ++ more}
     end
   end
+
+  defp next_link(_rt, nil), do: %{}
+  defp next_link(rt, next), do: %{"next" => %{"href" => "#{rt.base_path}/journeys/#{next.journey}/instances/#{next.id}"}}
 end

@@ -218,9 +218,16 @@ test('J-015: BankID on another device, polled until identified, in Swedish', asy
   assert.notEqual(qr(poll1.html), qr(waiting.html));
   const poll2 = await act(poll1.html, 'collect', {}, lang);
   assert.ok(poll2.html.includes('message="Skriv in din säkerhetskod i BankID-appen och välj Identifiera eller Skriv under."'));
+  // Identified, J-015 goes on to the mailbox, J-018, and the browser follows.
   const done = await act(poll2.html, 'collect', {}, lang);
-  assert.ok(done.html.includes('data-state="identified"'));
-  assert.ok(done.html.includes('<ds-confirmation data-step>Du är identifierad som Test Testsson</ds-confirmation>'));
+  const mailbox = done.headers.get('hx-redirect')!;
+  assert.match(mailbox, /^\/journeys\/J-018\/instances\/[0-9a-f]+$/);
+  const identified = await fetch(`${base}${path}`, { redirect: 'manual' });
+  assert.equal(identified.status, 303);
+  assert.equal(identified.headers.get('location'), mailbox);
+  const mail = await (await fetch(`${base}${mailbox}`, { headers: { 'Accept-Language': lang } })).text();
+  assert.ok(mail.includes('data-state="mailbox"'));
+  assert.ok(mail.includes('<ds-split-view data-step data-layout="wide" heading="E-post för Test Testsson"'));
 });
 
 test('J-015: cancelling goes back to the device choice', async () => {
@@ -284,7 +291,7 @@ test('the renderer is recorded as the web channel', async () => {
   assert.deepEqual([...new Set(lines.map((l) => l.channel))], ['web']);
 });
 
-test('the inspector shows every state of J-014 to J-017 with the design system, without starting an instance', async () => {
+test('the inspector shows every state of J-014 to J-018 with the design system, without starting an instance', async () => {
   const analytics = join(work, 'analytics.ndjson');
   const before = existsSync(analytics) ? readFileSync(analytics, 'utf8') : '';
   const get = async (path: string) => {
@@ -297,7 +304,7 @@ test('the inspector shows every state of J-014 to J-017 with the design system, 
   assert.ok(list.includes('<a href="/inspector/journeys/J-014">First invoice sent</a>'));
   assert.ok(list.includes('<a href="/inspector/journeys/J-015">'));
 
-  for (const id of ['J-014', 'J-015', 'J-016', 'J-017']) {
+  for (const id of ['J-014', 'J-015', 'J-016', 'J-017', 'J-018']) {
     const journey = await get(`/inspector/journeys/${id}`);
     assert.ok(journey.includes('<svg class="flow-chart"'), id);
     const states = [...journey.matchAll(/<tr><th scope="row"><a href="([^"]*)">/g)].map((m) => decode(m[1]!));
@@ -315,6 +322,19 @@ test('the inspector shows every state of J-014 to J-017 with the design system, 
   const confirm = await get('/inspector/journeys/J-014/states/confirm-details/frame?locale=sv&example=filled-in');
   assert.ok(confirm.includes('heading="Kontrollera din faktura"'));
   assert.ok(confirm.includes('12'), 'the example amount is shown');
+  // J-018's mailbox: the example's messages reach the list, and the opened one the article.
+  const inbox = await get('/inspector/journeys/J-018/states/mailbox/frame?locale=sv&example=inbox');
+  assert.match(inbox, /<ds-split-view data-step data-layout="wide" heading="E-post">/);
+  assert.match(inbox, /<ds-nav-item value="inbox" count="2">Inkorg<\/ds-nav-item>/);
+  assert.match(inbox, /<ds-item-list items="\[\{&quot;id&quot;:&quot;m-1&quot;/);
+  const reading = await get('/inspector/journeys/J-018/states/reading/frame?locale=en&example=reading');
+  assert.match(reading, /<ds-article heading="Lunch on Friday\?" byline="Ada Lind" date="2026-12-14" body="Hi Kim,/);
+  assert.match(reading, /<ds-button action="archive" data-action="archive">Archive<\/ds-button>/);
+  assert.match(inbox, /<ds-button slot="sidebar-action" action="compose" variant="primary" data-action="compose">Skriv nytt<\/ds-button>/);
+  const writing = await get('/inspector/journeys/J-018/states/composing/frame?locale=en&example=writing');
+  assert.match(writing, /<ds-form heading="New message">/);
+  assert.match(writing, /<ds-text-field name="mail.draft.body" label="Message" multiline value="Hi Ada,/);
+  assert.ok(writing.includes('slot="sidebar-action" action="compose"'), 'Compose stays while composing, so the folders do not move');
   const decision = await get('/inspector/journeys/J-015/states/check-qr?example=identified');
   assert.ok(decision.includes('an instance moves on to <a href="/inspector/journeys/J-015/states/identified?locale=en&amp;example=identified">identified</a>'));
 

@@ -25,6 +25,17 @@ const step = {
   links: { self: { href: '/atlas/journeys/T-1/instances/i1' } },
 };
 
+/** An instance that has ended and gone on to an instance of another journey. */
+const done = {
+  ...step,
+  instance: 'i2',
+  state: 'done',
+  outcome: 'success',
+  view: { component: 'Confirmation@1', props: { message: 'Done' } },
+  actions: {},
+  links: { self: { href: '/atlas/journeys/T-1/instances/i2' }, next: { href: '/atlas/journeys/T-2/instances/n1' } },
+};
+
 /** An engine under /atlas that knows one journey and one instance, and records what it is asked. */
 function fakeEngine(calls: string[]): EngineClient {
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -35,6 +46,7 @@ function fakeEngine(calls: string[]): EngineClient {
     if (path === '/atlas/journeys') return json(200, { journeys: [{ id: 'T-1', name: 'Test journey', version: 1 }] });
     if (path === '/atlas/journeys/T-1/instances' && init?.method === 'POST') return json(201, step, { Location: step.links.self.href });
     if (path === '/atlas/journeys/T-1/instances/i1' && init?.method !== 'POST') return json(200, step);
+    if (path === '/atlas/journeys/T-1/instances/i2' || path === '/atlas/journeys/T-1/instances/i1/events/finish') return json(200, done);
     if (path.endsWith('/events/save')) {
       return new Response(JSON.stringify({ type: 'https://atlas.example.com/problems/invalid-input', title: 'Invalid', status: 422, errors: [{ field: 'name', message: 'is required' }] }), {
         status: 422,
@@ -167,6 +179,27 @@ test('without a Notice in the mapping, the renderer draws its notices as plain e
       body: '{}',
     });
     assert.ok((await failed.text()).includes('<div role="alert" class="atlas-notice" data-tone="critical" data-renderer-notice>Check the highlighted fields.</div>'));
+  } finally {
+    app.close();
+  }
+});
+
+test('an instance that went on to another journey sends the browser there', async () => {
+  const calls: string[] = [];
+  const app = await serve(renderer(calls));
+  try {
+    const page = await fetch(`${app.base}/atlas/journeys/T-1/instances/i2`, { redirect: 'manual' });
+    assert.equal(page.status, 303);
+    assert.equal(page.headers.get('location'), '/atlas/journeys/T-2/instances/n1');
+
+    const event = await fetch(`${app.base}/atlas/journeys/T-1/instances/i1/events/finish`, {
+      method: 'POST',
+      headers: { 'HX-Request': 'true', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(event.status, 200);
+    assert.equal(event.headers.get('hx-redirect'), '/atlas/journeys/T-2/instances/n1');
+    assert.equal(await event.text(), '');
   } finally {
     app.close();
   }

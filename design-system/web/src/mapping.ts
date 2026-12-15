@@ -25,6 +25,8 @@ export interface ComponentMapping {
   props: Record<string, PropMapping>;
   /** Whether the schema's children go in the element's default slot. */
   children?: boolean;
+  /** The page width the component asks for as a step's root element, written as `data-layout`. */
+  layout?: 'wide';
 }
 
 export const WEB_MAPPING: Record<string, ComponentMapping> = {
@@ -65,6 +67,7 @@ export const WEB_MAPPING: Record<string, ComponentMapping> = {
       hint: { attribute: 'hint' },
       required: { attribute: 'required' },
       inputType: { attribute: 'input-type' },
+      multiline: { attribute: 'multiline' },
     },
   },
   MoneyField: {
@@ -125,5 +128,40 @@ export const WEB_MAPPING: Record<string, ComponentMapping> = {
   Confirmation: {
     tag: 'ds-confirmation',
     props: { message: { content: true }, action: { slot: 'action' } },
+  },
+  SplitView: {
+    tag: 'ds-split-view',
+    props: { title: { attribute: 'heading' }, sidebar: { slot: 'sidebar' }, sidebarAction: { slot: 'sidebar-action' } },
+    children: true,
+    layout: 'wide',
+  },
+  NavList: {
+    tag: 'ds-nav-list',
+    props: { bind: { attribute: 'name' }, label: { attribute: 'label' }, action: { attribute: 'action', action: true } },
+    children: true,
+  },
+  NavItem: {
+    tag: 'ds-nav-item',
+    props: { label: { content: true }, value: { attribute: 'value' }, count: { attribute: 'count', fromContext: true } },
+  },
+  ItemList: {
+    tag: 'ds-item-list',
+    props: {
+      items: { attribute: 'items', fromContext: true },
+      bind: { attribute: 'name' },
+      label: { attribute: 'label' },
+      action: { attribute: 'action', action: true },
+      empty: { attribute: 'empty' },
+    },
+  },
+  Article: {
+    tag: 'ds-article',
+    props: {
+      title: { attribute: 'heading', fromContext: true },
+      byline: { attribute: 'byline', fromContext: true },
+      date: { attribute: 'date', fromContext: true },
+      body: { attribute: 'body', fromContext: true },
+    },
+    children: true,
   },
 };

@@ -17,4 +17,10 @@ record Instance(
         /** While the timer is paused for a fallback step: the time it had left, in ms. Otherwise null. */
         Long timerLeft,
         /** While the step is a fallback: when it first was, in ms since 1970. Otherwise null. */
-        Long fallbackSince) {}
+        Long fallbackSince,
+        /** The instance this one went on to when it ended, from its final state's then; null for none. */
+        Next next) {
+
+    /** An instance of another journey that this one went on to. */
+    record Next(String journey, String id) {}
+}

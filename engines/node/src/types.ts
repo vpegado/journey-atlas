@@ -54,6 +54,14 @@ export interface State {
   load: string[];
   /** Where the instance goes instead when a provider in `load` fails; null to fail the transition. */
   onLoadError: string | null;
+  /** On a final state: the journey an instance goes on to when it ends here; null for none. */
+  then: Then | null;
+}
+
+/** A journey to go on to, and its initial context: context path in it → context path in this one. */
+export interface Then {
+  journey: string;
+  context: Record<string, string>;
 }
 
 export interface Journey {
@@ -89,6 +97,8 @@ export interface Instance {
   timerLeft: number | null;
   /** While the step is a fallback: when it first was, in ms since 1970. Otherwise null. */
   fallbackSince: number | null;
+  /** The instance this one went on to when it ended, from its final state's `then`; null for none. */
+  next: { journey: string; id: string } | null;
 }
 
 export interface HistoryEntry {

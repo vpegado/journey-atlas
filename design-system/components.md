@@ -6,19 +6,41 @@ Every component a step specification can use. The schema is the contract: journe
 
 | Component | Version | Web element | Purpose |
 | --- | --- | --- | --- |
+| [Article](#article) | 1.0.0 | `<ds-article>` | One item read in full, such as a message: a heading, who it is from, when, and its text, with buttons for what can be done with it. |
 | [Button](#button) | 1.4.0 | `<ds-button>` | Triggers one journey action. Its label says what happens, such as Send invoice. |
 | [Confirmation](#confirmation) | 1.0.0 | `<ds-confirmation>` | The end of a journey that succeeded, with an optional next step. |
 | [DateField](#datefield) | 2.0.1 | `<ds-date-field>` | A calendar date, sent as YYYY-MM-DD. |
 | [Form](#form) | 3.3.0 | `<ds-form>` | A step that collects input: a heading, fields, and the button that completes the step. |
+| [ItemList](#itemlist) | 1.0.0 | `<ds-item-list>` | A list of items from the context, such as messages, one of which can be opened. Opening one sends the action with the item's id in bind. |
 | [LineItems](#lineitems) | 1.2.0 | `<ds-line-items>` | A list of lines, each a description and an amount, such as the lines of an invoice. |
 | [MoneyField](#moneyfield) | 1.0.0 | `<ds-money-field>` | An amount of money in a fixed currency. |
+| [NavItem](#navitem) | 1.0.0 | `<ds-nav-item>` | One place in a NavList, with an optional count, such as a folder and its unread messages. |
+| [NavList](#navlist) | 1.0.0 | `<ds-nav-list>` | A list of places to go, such as folders, one of them current. Choosing one sends its action with the item's value in bind. |
 | [Notice](#notice) | 1.3.0 | `<ds-notice>` | A message with a tone, inline or as a whole step, with an optional action. |
 | [QrCode](#qrcode) | 1.0.0 | `<ds-qr-code>` | A QR code for another device to scan, such as a phone. The code is read from the journey context, so it can change on each step update. |
 | [ReviewAndConfirm](#reviewandconfirm) | 2.1.0 | `<ds-review-and-confirm>` | A step where the user checks a summary before committing, with a way back to edit. |
+| [SplitView](#splitview) | 1.1.0 | `<ds-split-view>` | A whole step with a sidebar beside its main area, such as folders beside a list of messages. On a narrow screen the sidebar sits above the main area. |
 | [SummaryItem](#summaryitem) | 1.1.0 | `<ds-summary-item>` | One label and value in a SummaryList. The value is read from the journey context and formatted for the user's locale. |
 | [SummaryList](#summarylist) | 2.0.0 | `<ds-summary-list>` | Label and value pairs, such as the details to check before sending. Each pair is a SummaryItem. |
-| [TextField](#textfield) | 2.3.0 | `<ds-text-field>` | A single line of text, such as a name or an email address. |
+| [TextField](#textfield) | 2.4.0 | `<ds-text-field>` | A single line of text, such as a name or an email address. |
 | [Waiting](#waiting) | 1.0.0 | `<ds-waiting>` | A step that waits for something outside the journey, such as approval in another app. It fires its action on its own at an interval, and shows a status message that changes as the wait goes on. |
+
+## Article
+
+One item read in full, such as a message: a heading, who it is from, when, and its text, with buttons for what can be done with it. Version 1.0.0, `<ds-article>` on the web.
+
+| Prop | Type | Required | Web | Notes |
+| --- | --- | --- | --- | --- |
+| `title` | string | Yes | `heading` attribute, from the context | Context path of the heading, such as a message's subject. |
+| `byline` | string |  | `byline` attribute, from the context | Context path of who it is from. |
+| `date` | string |  | `date` attribute, from the context | Context path of when it was written, as YYYY-MM-DD or an ISO 8601 time. |
+| `body` | string | Yes | `body` attribute, from the context | Context path of its text. Blank lines are kept as paragraph breaks. |
+
+On iOS: not drawn yet.
+
+On Android: not drawn yet.
+
+Children: [Button](#button) (at least 0), in the element's default slot.
 
 ## Button
 
@@ -80,6 +102,24 @@ On Android: The title as the step's heading, the fields, and the submit button, 
 
 Children: [TextField](#textfield), [MoneyField](#moneyfield), [DateField](#datefield), [LineItems](#lineitems), [Notice](#notice) (at least 0), in the element's default slot.
 
+## ItemList
+
+A list of items from the context, such as messages, one of which can be opened. Opening one sends the action with the item's id in bind. Version 1.0.0, `<ds-item-list>` on the web.
+
+Collects a value of type `string`, written to the context path in `bind`.
+
+| Prop | Type | Required | Web | Notes |
+| --- | --- | --- | --- | --- |
+| `items` | string | Yes | `items` attribute, from the context | Context path of an array of items, each an object with id, title, and optionally subtitle, text, date (YYYY-MM-DD or an ISO 8601 time) and unread. |
+| `bind` | string | Yes | `name` attribute | The context path an opened item's id is written to. |
+| `label` | copy key | Yes | `label` attribute | What the list is, for screen readers, such as Messages. |
+| `action` | action name | Yes | `action` attribute; left out when the engine does not offer the action | The action opening an item sends. |
+| `empty` | copy key |  | `empty` attribute | Shown when there are no items. |
+
+On iOS: not drawn yet.
+
+On Android: not drawn yet.
+
 ## LineItems
 
 A list of lines, each a description and an amount, such as the lines of an invoice. Version 1.2.0, `<ds-line-items>` on the web.
@@ -117,6 +157,38 @@ Collects a value of type `number`, written to the context path in `bind`.
 On iOS: A text field with the decimal keyboard and the currency after it.
 
 On Android: An `OutlinedTextField` with the decimal keyboard and the currency as its suffix.
+
+## NavItem
+
+One place in a NavList, with an optional count, such as a folder and its unread messages. Version 1.0.0, `<ds-nav-item>` on the web.
+
+| Prop | Type | Required | Web | Notes |
+| --- | --- | --- | --- | --- |
+| `label` | copy key | Yes | Text content |  |
+| `value` | string | Yes | `value` attribute | What choosing it writes to the NavList's bind. |
+| `count` | string |  | `count` attribute, from the context | Context path of a number shown beside the label, such as the unread messages. Nothing is shown when it is 0 or missing. |
+
+On iOS: not drawn yet.
+
+On Android: not drawn yet.
+
+## NavList
+
+A list of places to go, such as folders, one of them current. Choosing one sends its action with the item's value in bind. Version 1.0.0, `<ds-nav-list>` on the web.
+
+Collects a value of type `string`, written to the context path in `bind`.
+
+| Prop | Type | Required | Web | Notes |
+| --- | --- | --- | --- | --- |
+| `bind` | string | Yes | `name` attribute | The context path of the current item's value, and where a chosen item's value is written. |
+| `label` | copy key | Yes | `label` attribute | What the list is, for screen readers, such as Folders. |
+| `action` | action name | Yes | `action` attribute; left out when the engine does not offer the action | The action choosing an item sends. |
+
+On iOS: not drawn yet.
+
+On Android: not drawn yet.
+
+Children: [NavItem](#navitem) (at least 1), in the element's default slot.
 
 ## Notice
 
@@ -162,6 +234,22 @@ On Android: The title as the step's heading, the summary, and both actions stack
 
 Children: [SummaryList](#summarylist), [Notice](#notice) (at least 1), in the element's default slot.
 
+## SplitView
+
+A whole step with a sidebar beside its main area, such as folders beside a list of messages. On a narrow screen the sidebar sits above the main area. Version 1.1.0, `<ds-split-view>` on the web.
+
+| Prop | Type | Required | Web | Notes |
+| --- | --- | --- | --- | --- |
+| `title` | copy key | Yes | `heading` attribute | The step's heading. |
+| `sidebar` | [NavList](#navlist) | Yes | `sidebar` slot | What the sidebar holds. |
+| `sidebarAction` | [Button](#button) |  | `sidebar-action` slot | A button at the top of the sidebar, above what it holds, such as Compose. |
+
+On iOS: not drawn yet.
+
+On Android: not drawn yet.
+
+Children: [ItemList](#itemlist), [Article](#article), [Notice](#notice), [Button](#button), [Form](#form) (at least 1), in the element's default slot.
+
 ## SummaryItem
 
 One label and value in a SummaryList. The value is read from the journey context and formatted for the user's locale. Version 1.1.0, `<ds-summary-item>` on the web.
@@ -193,7 +281,7 @@ Children: [SummaryItem](#summaryitem) (at least 1), in the element's default slo
 
 ## TextField
 
-A single line of text, such as a name or an email address. Version 2.3.0, `<ds-text-field>` on the web.
+A single line of text, such as a name or an email address. Version 2.4.0, `<ds-text-field>` on the web.
 
 Collects a value of type `string`, written to the context path in `bind`.
 
@@ -204,6 +292,7 @@ Collects a value of type `string`, written to the context path in `bind`.
 | `hint` | copy key |  | `hint` attribute |  |
 | `required` | boolean |  | `required` attribute |  |
 | `inputType` | `text` \| `email` \| `tel` \| `url`; unknown values read as `text` |  | `input-type` attribute |  |
+| `multiline` | boolean |  | `multiline` attribute | Several lines, such as a message. An app that does not have it shows one line. |
 
 On iOS: A text field with the keyboard and content type `inputType` asks for, and `hint` above it.
 

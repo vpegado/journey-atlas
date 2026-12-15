@@ -1,0 +1,31 @@
+{
+  "component": "SplitView",
+  "version": "1.1.0",
+  "description": "A whole step with a sidebar beside its main area, such as folders beside a list of messages. On a narrow screen the sidebar sits above the main area.",
+  "props": {
+    "title": {
+      "type": "text",
+      "required": true,
+      "description": "The step's heading."
+    },
+    "sidebar": {
+      "component": "NavList",
+      "required": true,
+      "description": "What the sidebar holds."
+    },
+    "sidebarAction": {
+      "component": "Button",
+      "description": "A button at the top of the sidebar, above what it holds, such as Compose."
+    }
+  },
+  "children": {
+    "allowed": [
+      "ItemList",
+      "Article",
+      "Notice",
+      "Button",
+      "Form"
+    ],
+    "min": 1
+  }
+}

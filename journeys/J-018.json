@@ -1,0 +1,603 @@
+{
+  "$schema": "https://atlas.example.com/schemas/journey/1.json",
+  "id": "J-018",
+  "name": "Mail read and filed",
+  "version": 1,
+  "tier": "supporting",
+  "lifecycle": "build",
+  "persona": "freelancer",
+  "goal": "Read new mail and file it away",
+  "trio": { "owner": "pm-workspace", "ux": "designer-workspace", "engineering": "tl-workspace" },
+  "channels": ["web"],
+  "locales": ["en", "sv"],
+  "health": {
+    "effectiveness": { "metric": "success_rate", "green": 0.9, "amber": 0.75 },
+    "efficiency": { "metric": "median_minutes_to_final", "green": 10, "amber": 20 },
+    "satisfaction": { "metric": "task_csat", "green": 4.2, "amber": 3.8 },
+    "coverage": { "metric": "transitions_tested", "green": 1, "amber": 0.8 },
+    "inclusion": { "metric": "max_completion_gap_between_groups", "green": 0.05, "amber": 0.1 }
+  },
+  "context": {
+    "identity": { "$ref": "schemas/context/identity.json" },
+    "mail": { "$ref": "schemas/context/mail.json" }
+  },
+  "examples": {
+    "inbox": {
+      "mail": {
+        "folder": "inbox",
+        "list": [
+          {
+            "id": "m-1",
+            "title": "Ada Lind",
+            "subtitle": "Lunch on Friday?",
+            "text": "Hi Kim, Are you free for lunch on Friday? The new place on the square has a vegetarian special. Ada",
+            "date": "2026-12-14",
+            "unread": true
+          },
+          {
+            "id": "m-2",
+            "title": "Northbank",
+            "subtitle": "Your December statement is ready",
+            "text": "Your statement for December is ready to read in the app. This message was sent automatically.",
+            "date": "2026-12-12",
+            "unread": true
+          },
+          {
+            "id": "m-3",
+            "title": "Bo Ek",
+            "subtitle": "Invoice 2026-118 is paid",
+            "text": "Thanks, the payment arrived today. Best regards, Bo",
+            "date": "2026-12-10",
+            "unread": false
+          },
+          {
+            "id": "m-4",
+            "title": "Journey Atlas",
+            "subtitle": "Welcome to your mailbox",
+            "text": "Folders are beside your messages. Open a message to read it, then archive or delete it. This is a sample mailbox: nothing in it is sent anywhere.",
+            "date": "2026-12-01",
+            "unread": false
+          }
+        ],
+        "unread": { "inbox": 2, "sent": 0, "archive": 0, "trash": 1 },
+        "signedIn": "no"
+      }
+    },
+    "empty-folder": {
+      "mail": {
+        "folder": "trash",
+        "list": [],
+        "unread": { "inbox": 0, "sent": 0, "archive": 0, "trash": 0 },
+        "signedIn": "no"
+      }
+    },
+    "after-bankid": {
+      "identity": {
+        "name": "Test Testsson",
+        "givenName": "Test",
+        "surname": "Testsson",
+        "personalNumber": "190001010000"
+      },
+      "mail": {
+        "folder": "inbox",
+        "list": [
+          {
+            "id": "m-1",
+            "title": "Ada Lind",
+            "subtitle": "Lunch on Friday?",
+            "text": "Hi Kim, Are you free for lunch on Friday? The new place on the square has a vegetarian special. Ada",
+            "date": "2026-12-14",
+            "unread": true
+          },
+          {
+            "id": "m-2",
+            "title": "Northbank",
+            "subtitle": "Your December statement is ready",
+            "text": "Your statement for December is ready to read in the app. This message was sent automatically.",
+            "date": "2026-12-12",
+            "unread": true
+          },
+          {
+            "id": "m-3",
+            "title": "Bo Ek",
+            "subtitle": "Invoice 2026-118 is paid",
+            "text": "Thanks, the payment arrived today. Best regards, Bo",
+            "date": "2026-12-10",
+            "unread": false
+          },
+          {
+            "id": "m-4",
+            "title": "Journey Atlas",
+            "subtitle": "Welcome to your mailbox",
+            "text": "Folders are beside your messages. Open a message to read it, then archive or delete it. This is a sample mailbox: nothing in it is sent anywhere.",
+            "date": "2026-12-01",
+            "unread": false
+          }
+        ],
+        "unread": { "inbox": 2, "sent": 0, "archive": 0, "trash": 1 },
+        "signedIn": "yes"
+      }
+    }
+  },
+  "stages": [
+    { "id": "browse", "states": ["mailbox", "not-found"] },
+    { "id": "read", "states": ["reading", "move-failed"] },
+    { "id": "write", "states": ["composing", "send-failed"] },
+    { "id": "done", "states": ["signed-out", "timed-out"] }
+  ],
+  "machine": {
+    "initial": "mailbox",
+    "anyState": { "timeout": { "after": "PT8H", "target": "timed-out" } },
+    "guards": { "draftIsComplete": "The new message has someone to send it to and a subject" },
+    "states": {
+      "mailbox": {
+        "load": "mail.mailbox",
+        "view": {
+          "component": "SplitView@1",
+          "props": {
+            "title": {
+              "key": "j018.title",
+              "args": { "signedIn": "mail.signedIn", "name": "identity.name" }
+            },
+            "sidebar": {
+              "component": "NavList@1",
+              "props": {
+                "bind": "mail.folder",
+                "label": { "key": "j018.folders" },
+                "action": "folder"
+              },
+              "children": [
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.inbox" },
+                    "value": "inbox",
+                    "count": "mail.unread.inbox"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.sent" },
+                    "value": "sent",
+                    "count": "mail.unread.sent"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.archive" },
+                    "value": "archive",
+                    "count": "mail.unread.archive"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.trash" },
+                    "value": "trash",
+                    "count": "mail.unread.trash"
+                  }
+                }
+              ]
+            },
+            "sidebarAction": {
+              "component": "Button",
+              "props": {
+                "label": { "key": "j018.compose" },
+                "action": "compose",
+                "variant": "primary"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "ItemList@1",
+              "props": {
+                "items": "mail.list",
+                "bind": "mail.open",
+                "label": { "key": "j018.messages" },
+                "action": "open",
+                "empty": { "key": "j018.empty" }
+              }
+            },
+            {
+              "component": "Button",
+              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
+            }
+          ]
+        },
+        "on": {
+          "folder": { "target": "mailbox" },
+          "open": { "target": "reading" },
+          "sign-out": { "target": "signed-out" },
+          "compose": { "target": "composing" }
+        }
+      },
+      "reading": {
+        "load": "mail.message",
+        "onLoadError": "not-found",
+        "view": {
+          "component": "SplitView@1",
+          "props": {
+            "title": {
+              "key": "j018.title",
+              "args": { "signedIn": "mail.signedIn", "name": "identity.name" }
+            },
+            "sidebar": {
+              "component": "NavList@1",
+              "props": {
+                "bind": "mail.folder",
+                "label": { "key": "j018.folders" },
+                "action": "folder"
+              },
+              "children": [
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.inbox" },
+                    "value": "inbox",
+                    "count": "mail.unread.inbox"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.sent" },
+                    "value": "sent",
+                    "count": "mail.unread.sent"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.archive" },
+                    "value": "archive",
+                    "count": "mail.unread.archive"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.trash" },
+                    "value": "trash",
+                    "count": "mail.unread.trash"
+                  }
+                }
+              ]
+            },
+            "sidebarAction": {
+              "component": "Button",
+              "props": {
+                "label": { "key": "j018.compose" },
+                "action": "compose",
+                "variant": "primary"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "Article@1",
+              "props": {
+                "title": "mail.message.subject",
+                "byline": "mail.message.from",
+                "date": "mail.message.date",
+                "body": "mail.message.body"
+              },
+              "children": [
+                {
+                  "component": "Button",
+                  "props": { "label": { "key": "common.back" }, "action": "back" }
+                },
+                {
+                  "component": "Button",
+                  "props": { "label": { "key": "j018.archive" }, "action": "archive" }
+                },
+                {
+                  "component": "Button",
+                  "props": {
+                    "label": { "key": "j018.delete" },
+                    "action": "delete",
+                    "variant": "danger"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "on": {
+          "back": { "target": "mailbox" },
+          "folder": { "target": "mailbox" },
+          "archive": { "target": "mailbox", "invoke": "mail.archive", "onError": "move-failed" },
+          "delete": { "target": "mailbox", "invoke": "mail.delete", "onError": "move-failed" },
+          "compose": { "target": "composing" }
+        },
+        "examples": {
+          "reading": {
+            "mail": {
+              "folder": "inbox",
+              "list": [
+                {
+                  "id": "m-1",
+                  "title": "Ada Lind",
+                  "subtitle": "Lunch on Friday?",
+                  "text": "Hi Kim, Are you free for lunch on Friday? The new place on the square has a vegetarian special. Ada",
+                  "date": "2026-12-14",
+                  "unread": true
+                },
+                {
+                  "id": "m-2",
+                  "title": "Northbank",
+                  "subtitle": "Your December statement is ready",
+                  "text": "Your statement for December is ready to read in the app. This message was sent automatically.",
+                  "date": "2026-12-12",
+                  "unread": true
+                },
+                {
+                  "id": "m-3",
+                  "title": "Bo Ek",
+                  "subtitle": "Invoice 2026-118 is paid",
+                  "text": "Thanks, the payment arrived today. Best regards, Bo",
+                  "date": "2026-12-10",
+                  "unread": false
+                },
+                {
+                  "id": "m-4",
+                  "title": "Journey Atlas",
+                  "subtitle": "Welcome to your mailbox",
+                  "text": "Folders are beside your messages. Open a message to read it, then archive or delete it. This is a sample mailbox: nothing in it is sent anywhere.",
+                  "date": "2026-12-01",
+                  "unread": false
+                }
+              ],
+              "unread": { "inbox": 2, "sent": 0, "archive": 0, "trash": 1 },
+              "open": "m-1",
+              "message": {
+                "id": "m-1",
+                "folder": "inbox",
+                "from": "Ada Lind",
+                "to": "Kim Berg",
+                "subject": "Lunch on Friday?",
+                "date": "2026-12-14",
+                "body": "Hi Kim,\n\nAre you free for lunch on Friday? The new place on the square has a vegetarian special.\n\nAda"
+              },
+              "signedIn": "no"
+            }
+          }
+        }
+      },
+      "not-found": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "warning",
+            "message": { "key": "j018.not-found" },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "common.back" }, "action": "back" }
+            }
+          }
+        },
+        "on": { "back": { "target": "mailbox" } }
+      },
+      "move-failed": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "critical",
+            "message": { "key": "j018.move-failed" },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "common.back" }, "action": "back" }
+            }
+          }
+        },
+        "on": { "back": { "target": "reading" } }
+      },
+      "signed-out": {
+        "type": "final",
+        "outcome": "success",
+        "view": {
+          "component": "Confirmation@1",
+          "props": { "message": { "key": "j018.signed-out" } }
+        }
+      },
+      "timed-out": { "type": "final", "outcome": "abandoned" },
+      "composing": {
+        "view": {
+          "component": "SplitView@1",
+          "props": {
+            "title": {
+              "key": "j018.title",
+              "args": { "signedIn": "mail.signedIn", "name": "identity.name" }
+            },
+            "sidebar": {
+              "component": "NavList@1",
+              "props": {
+                "bind": "mail.folder",
+                "label": { "key": "j018.folders" },
+                "action": "folder"
+              },
+              "children": [
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.inbox" },
+                    "value": "inbox",
+                    "count": "mail.unread.inbox"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.sent" },
+                    "value": "sent",
+                    "count": "mail.unread.sent"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.archive" },
+                    "value": "archive",
+                    "count": "mail.unread.archive"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.trash" },
+                    "value": "trash",
+                    "count": "mail.unread.trash"
+                  }
+                }
+              ]
+            },
+            "sidebarAction": {
+              "component": "Button",
+              "props": {
+                "label": { "key": "j018.compose" },
+                "action": "compose",
+                "variant": "primary"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "Form@3",
+              "props": {
+                "title": { "key": "j018.new-message" },
+                "submit": {
+                  "component": "Button",
+                  "props": {
+                    "label": { "key": "j018.send" },
+                    "action": "send",
+                    "variant": "primary"
+                  }
+                },
+                "secondaryAction": {
+                  "component": "Button",
+                  "props": { "label": { "key": "common.cancel" }, "action": "cancel" }
+                }
+              },
+              "children": [
+                {
+                  "component": "TextField",
+                  "props": {
+                    "bind": "mail.draft.to",
+                    "label": { "key": "j018.to" },
+                    "inputType": "email",
+                    "required": true
+                  }
+                },
+                {
+                  "component": "TextField",
+                  "props": {
+                    "bind": "mail.draft.subject",
+                    "label": { "key": "j018.subject" },
+                    "required": true
+                  }
+                },
+                {
+                  "component": "TextField",
+                  "props": {
+                    "bind": "mail.draft.body",
+                    "label": { "key": "j018.body" },
+                    "multiline": true
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "on": {
+          "send": {
+            "target": "mailbox",
+            "guard": "draftIsComplete",
+            "invoke": "mail.send",
+            "onError": "send-failed"
+          },
+          "cancel": { "target": "mailbox", "invoke": "mail.discard", "checkRequired": false },
+          "folder": { "target": "mailbox", "invoke": "mail.discard", "checkRequired": false },
+          "compose": { "target": "composing", "checkRequired": false }
+        },
+        "examples": {
+          "writing": {
+            "mail": {
+              "folder": "inbox",
+              "list": [
+                {
+                  "id": "m-1",
+                  "title": "Ada Lind",
+                  "subtitle": "Lunch on Friday?",
+                  "text": "Hi Kim, Are you free for lunch on Friday? The new place on the square has a vegetarian special. Ada",
+                  "date": "2026-12-14",
+                  "unread": true
+                },
+                {
+                  "id": "m-2",
+                  "title": "Northbank",
+                  "subtitle": "Your December statement is ready",
+                  "text": "Your statement for December is ready to read in the app. This message was sent automatically.",
+                  "date": "2026-12-12",
+                  "unread": true
+                },
+                {
+                  "id": "m-3",
+                  "title": "Bo Ek",
+                  "subtitle": "Invoice 2026-118 is paid",
+                  "text": "Thanks, the payment arrived today. Best regards, Bo",
+                  "date": "2026-12-10",
+                  "unread": false
+                },
+                {
+                  "id": "m-4",
+                  "title": "Journey Atlas",
+                  "subtitle": "Welcome to your mailbox",
+                  "text": "Folders are beside your messages. Open a message to read it, then archive or delete it. This is a sample mailbox: nothing in it is sent anywhere.",
+                  "date": "2026-12-01",
+                  "unread": false
+                }
+              ],
+              "unread": { "inbox": 2, "sent": 0, "archive": 0, "trash": 1 },
+              "signedIn": "no",
+              "draft": {
+                "to": "ada.lind@example.com",
+                "subject": "Re: Lunch on Friday?",
+                "body": "Hi Ada,\n\nFriday works. See you at twelve.\n\nKim"
+              }
+            }
+          }
+        }
+      },
+      "send-failed": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "critical",
+            "message": { "key": "j018.send-failed" },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "common.back" }, "action": "back" }
+            }
+          }
+        },
+        "on": { "back": { "target": "composing" } }
+      }
+    }
+  },
+  "links": {
+    "research": [],
+    "work": [],
+    "tests": ["conformance/suite.test.mjs"],
+    "dashboard": "dashboards/J-018"
+  },
+  "history": [
+    {
+      "version": 1,
+      "date": "2026-12-15",
+      "author": "pm-workspace",
+      "reason": "First version, against the simulated mail service, on the web only"
+    }
+  ]
+}

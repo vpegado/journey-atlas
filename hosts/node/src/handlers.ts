@@ -1,4 +1,4 @@
-// This repository's guards and side effects, for J-014 to J-017. Journey files refer to them by
+// This repository's guards and side effects, for J-014 to J-018. Journey files refer to them by
 // name; validation fails on a name that is missing here. Guards are pure functions of the context.
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { getPath } from '@journey-atlas/engine';
@@ -40,6 +40,7 @@ export const guards: Record<string, Guard> = {
   screeningCleared: (ctx) => getPath(ctx, 'screening.status') === 'cleared',
   screeningNeedsReview: (ctx) => getPath(ctx, 'screening.status') === 'review',
   explanationIsComplete: (ctx) => filled(ctx, 'explanation.origin') && filled(ctx, 'explanation.details'),
+  draftIsComplete: (ctx) => filled(ctx, 'mail.draft.to') && filled(ctx, 'mail.draft.subject'),
 };
 
 // The simulated BankID service. See "Guards and side effects for J-015" in engines/README.md.
@@ -79,6 +80,50 @@ async function bankidCollect(ctx: JsonObject, signal: AbortSignal): Promise<Json
   };
 }
 
+// The simulated mail service, for J-018. See "Guards and side effects for J-018" in engines/README.md.
+// The mailbox lives in the instance's context, starting from this sample.
+interface Message { id: string; folder: string; from: string; to: string; subject: string; date: string; unread: boolean; body: string }
+const MAIL_FOLDERS = ['inbox', 'sent', 'archive', 'trash'];
+const MAILBOX: Message[] = [
+  {"id": "m-1", "folder": "inbox", "from": "Ada Lind", "to": "Kim Berg", "subject": "Lunch on Friday?", "date": "2026-12-14", "unread": true, "body": "Hi Kim,\n\nAre you free for lunch on Friday? The new place on the square has a vegetarian special.\n\nAda"},
+  {"id": "m-2", "folder": "inbox", "from": "Northbank", "to": "Kim Berg", "subject": "Your December statement is ready", "date": "2026-12-12", "unread": true, "body": "Your statement for December is ready to read in the app.\n\nThis message was sent automatically."},
+  {"id": "m-3", "folder": "inbox", "from": "Bo Ek", "to": "Kim Berg", "subject": "Invoice 2026-118 is paid", "date": "2026-12-10", "unread": false, "body": "Thanks, the payment arrived today.\n\nBest regards,\nBo"},
+  {"id": "m-4", "folder": "inbox", "from": "Journey Atlas", "to": "Kim Berg", "subject": "Welcome to your mailbox", "date": "2026-12-01", "unread": false, "body": "Folders are beside your messages. Open a message to read it, then archive or delete it.\n\nThis is a sample mailbox: nothing in it is sent anywhere."},
+  {"id": "m-5", "folder": "sent", "from": "Kim Berg", "to": "Ada Lind", "subject": "Project kick-off", "date": "2026-12-09", "unread": false, "body": "Hi Ada,\n\nThe kick-off is on Monday at 10. I have booked the big room.\n\nKim"},
+  {"id": "m-6", "folder": "sent", "from": "Kim Berg", "to": "Bo Ek", "subject": "Quote for the website", "date": "2026-12-03", "unread": false, "body": "Hi Bo,\n\nHere is the quote we talked about. It is valid until the end of the month.\n\nKim"},
+  {"id": "m-7", "folder": "archive", "from": "City Theatre", "to": "Kim Berg", "subject": "Your tickets for Saturday", "date": "2026-11-20", "unread": false, "body": "Thank you for your order. Your two tickets are attached.\n\nDoors open at 18:30."},
+  {"id": "m-8", "folder": "archive", "from": "Parcel Service", "to": "Kim Berg", "subject": "Your parcel has been delivered", "date": "2026-11-15", "unread": false, "body": "Your parcel was delivered to your mailbox at 14:12."},
+  {"id": "m-9", "folder": "trash", "from": "Prize Desk", "to": "Kim Berg", "subject": "You have won a cruise!", "date": "2026-11-02", "unread": true, "body": "Click here to claim your prize.\n\nThis offer ends today."},
+];
+
+function mailbox(ctx: JsonObject): Message[] {
+  const messages = getPath(ctx, 'mail.messages');
+  return Array.isArray(messages) ? (structuredClone(messages) as unknown as Message[]) : structuredClone(MAILBOX);
+}
+
+// The message mail.open names, or a failure when there is none.
+function opened(ctx: JsonObject, messages: Message[]): Message {
+  const id = getPath(ctx, 'mail.open');
+  const message = messages.find((m) => m.id === id);
+  if (!message) throw new ServiceError(`there is no message "${String(id)}"`);
+  return message;
+}
+
+function moveFailure(ctx: JsonObject): void {
+  if (getPath(ctx, 'mail.scenario') === 'error') throw new ServiceError('the mail service did not answer');
+}
+
+// A folder's messages as the list shows them: newest first, then by id.
+function listing(messages: Message[], folder: string): JsonObject[] {
+  return messages
+    .filter((m) => m.folder === folder)
+    .sort((a, b) => (a.date === b.date ? (a.id < b.id ? -1 : 1) : a.date < b.date ? 1 : -1))
+    .map((m) => ({ id: m.id, title: folder === 'sent' ? m.to : m.from, subtitle: m.subject, text: m.body.split(/\s+/).filter(Boolean).join(' '), date: m.date, unread: m.unread }));
+}
+
+const unreadByFolder = (messages: Message[]): JsonObject =>
+  Object.fromEntries(MAIL_FOLDERS.map((f) => [f, messages.filter((m) => m.folder === f && m.unread).length]));
+
 export class ServiceError extends Error {}
 
 export const services: Record<string, Service> = {
@@ -113,10 +158,60 @@ export const services: Record<string, Service> = {
     return { amlCase: { status: 'submitted', caseId: `AML-${randomBytes(4).toString('hex').toUpperCase()}` } };
   },
   'aml.report': async () => ({ amlCase: { status: 'reported' } }),
+  'mail.archive': async (ctx: JsonObject) => {
+    moveFailure(ctx);
+    const messages = mailbox(ctx);
+    opened(ctx, messages).folder = 'archive';
+    return { mail: { messages: messages as unknown as JsonObject[] } };
+  },
+  // Moves a message to the trash, or deletes it for good when it is there already.
+  'mail.delete': async (ctx: JsonObject) => {
+    moveFailure(ctx);
+    const messages = mailbox(ctx);
+    const message = opened(ctx, messages);
+    const kept = message.folder === 'trash' ? messages.filter((m) => m !== message) : messages;
+    message.folder = 'trash';
+    return { mail: { messages: kept as unknown as JsonObject[] } };
+  },
+  // Files the draft in Sent, from whoever is identified, and shows that folder.
+  'mail.send': async (ctx: JsonObject) => {
+    moveFailure(ctx);
+    const messages = mailbox(ctx);
+    const next = Math.max(0, ...messages.map((m) => Number(m.id.slice(2)) || 0)) + 1;
+    const text = (path: string) => String(getPath(ctx, path) ?? '').trim();
+    messages.push({
+      id: `m-${next}`,
+      folder: 'sent',
+      from: filled(ctx, 'identity.name') ? text('identity.name') : 'Kim Berg',
+      to: text('mail.draft.to'),
+      subject: text('mail.draft.subject'),
+      date: new Date().toISOString().slice(0, 10),
+      unread: false,
+      body: text('mail.draft.body'),
+    });
+    return { mail: { messages: messages as unknown as JsonObject[], folder: 'sent', draft: null } };
+  },
+  'mail.discard': async () => ({ mail: { draft: null } }),
 };
 
-// Context data providers for the conformance suite's J-902. See "Providers for J-902" in engines/README.md.
+// Context data providers: J-018's mailbox, and the conformance suite's J-902. See "Guards and side
+// effects for J-018" and "Providers for J-902" in engines/README.md.
 export const providers: Record<string, Provider> = {
+  'mail.mailbox': async (ctx) => {
+    const messages = mailbox(ctx);
+    const chosen = getPath(ctx, 'mail.folder');
+    const folder = typeof chosen === 'string' && MAIL_FOLDERS.includes(chosen) ? chosen : 'inbox';
+    const signedIn = filled(ctx, 'identity.name') ? 'yes' : 'no';
+    return { mail: { messages: messages as unknown as JsonObject[], folder, list: listing(messages, folder), unread: unreadByFolder(messages), signedIn } };
+  },
+  // Opens the message mail.open names, and marks it read.
+  'mail.message': async (ctx) => {
+    const messages = mailbox(ctx);
+    const message = opened(ctx, messages);
+    message.unread = false;
+    const { unread: _, ...shown } = message;
+    return { mail: { messages: messages as unknown as JsonObject[], message: shown } };
+  },
   'conformance.count': async (ctx) => {
     if (ctx.mode === 'fail-start') throw new ServiceError('the count failed');
     return { loaded: { count: Number(getPath(ctx, 'loaded.count') ?? 0) + 1 } };

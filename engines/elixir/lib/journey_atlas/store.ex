@@ -22,6 +22,8 @@ defmodule JourneyAtlas.Store do
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_since bigint",
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_ms bigint NOT NULL DEFAULT 0",
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallbacks integer NOT NULL DEFAULT 0",
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_journey text",
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_id text",
     "CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL",
     """
     CREATE TABLE IF NOT EXISTS history (
@@ -110,15 +112,15 @@ defmodule JourneyAtlas.Store do
   def get(id) do
     rows =
       query(
-        "SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since FROM instances WHERE id = $1",
+        "SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id FROM instances WHERE id = $1",
         [id]
       )
 
     case rows do
-      [[journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since]] ->
+      [[journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id]] ->
         %{id: id, journey: journey, version: version, state: state, context: JSON.decode!(context), etag: etag,
           final: final, outcome: outcome, timer_event: timer_event, timer_due: timer_due, timer_left: timer_left,
-          fallback_since: fallback_since}
+          fallback_since: fallback_since, next: next_journey && %{journey: next_journey, id: next_id}}
 
       [] ->
         nil
@@ -133,13 +135,14 @@ defmodule JourneyAtlas.Store do
         WITH u AS (
           UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7,
             timer_event = $8, timer_due = $9, timer_left = NULL,
-            fallback_ms = fallback_ms + COALESCE($16::bigint - fallback_since, 0), fallback_since = NULL, updated_at = $14
+            fallback_ms = fallback_ms + COALESCE($16::bigint - fallback_since, 0), fallback_since = NULL, updated_at = $14,
+            next_journey = $17, next_id = $18
           WHERE id = $1 AND etag = $2 RETURNING id)
         INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at)
         SELECT id, $5, $10, $11, $12, $13, $15, $14 FROM u
         """,
         [i.id, expected, i.state, JSON.encode!(i.context), i.etag, i.final, i.outcome, i.timer_event, i.timer_due,
-         e.event, e.from, e.to, e.channel, e.at, e.client, e.at_ms]
+         e.event, e.from, e.to, e.channel, e.at, e.client, e.at_ms, get_in(i, [:next, :journey]), get_in(i, [:next, :id])]
       )
 
     n == 1

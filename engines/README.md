@@ -508,7 +508,7 @@ J-018 is a mailbox against a simulated mail service. The mailbox is in the insta
 | Name | Rule |
 | --- | --- |
 | `mail.mailbox` | The folder is `mail.folder` when it is one of the four, and `inbox` otherwise. Returns `{ "mail": { "messages", "folder", "list", "unread", "signedIn" } }`. `list` is the folder's messages, newest `date` first and then by `id`, each as `{ "id", "title", "subtitle", "text", "date", "unread" }`: `title` is `to` in `sent` and `from` elsewhere, `subtitle` is `subject`, and `text` is `body` with each run of spaces and line breaks made one space, and none at either end. `unread` counts the unread messages in each of the four folders. `signedIn` is `yes` when `identity.name` is given, as when J-015 hands over who was identified, and `no` otherwise |
-| `mail.message` | Fails when no message is `mail.open`. Otherwise marks it read, and returns `messages` and `message`: the message without `unread` |
+| `mail.message` | Fails when no message is `mail.open`. Otherwise marks it read, and returns `messages`, `message`: the message without `unread`, and `unread` counted again as `mail.mailbox` counts it |
 | `mail.archive` | Fails when `mail.scenario`, which only the initial context can set, is `error`, or when no message is `mail.open`. Otherwise moves it to `archive`, where it stays if it is there already, and returns `messages` |
 | `mail.delete` | Fails as `mail.archive` does. Otherwise moves the message to `trash`, or removes it when it is there already, and returns `messages` |
 | `draftIsComplete` | `mail.draft.to` and `mail.draft.subject` are filled |

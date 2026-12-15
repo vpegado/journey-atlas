@@ -165,7 +165,7 @@ final class Handlers {
                 message.put("unread", false);
                 Map<String, Object> shown = new LinkedHashMap<>(message);
                 shown.remove("unread");
-                return map("mail", map("messages", messages, "message", shown));
+                return map("mail", map("messages", messages, "message", shown, "unread", unreadByFolder(messages)));
             },
             "conformance.count", ctx -> {
                 if ("fail-start".equals(ctx.get("mode"))) throw new ServiceException("the count failed");

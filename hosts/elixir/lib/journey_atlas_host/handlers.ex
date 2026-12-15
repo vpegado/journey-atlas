@@ -177,7 +177,7 @@ defmodule JourneyAtlasHost.Handlers do
 
         with {:ok, message} <- opened(ctx, messages) do
           messages = Enum.map(messages, &if(&1 == message, do: %{&1 | "unread" => false}, else: &1))
-          {:ok, %{"mail" => %{"messages" => messages, "message" => Map.delete(message, "unread")}}}
+          {:ok, %{"mail" => %{"messages" => messages, "message" => Map.delete(message, "unread"), "unread" => unread_by_folder(messages)}}}
         end
       end,
       "conformance.count" => fn ctx ->

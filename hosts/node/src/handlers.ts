@@ -210,7 +210,7 @@ export const providers: Record<string, Provider> = {
     const message = opened(ctx, messages);
     message.unread = false;
     const { unread: _, ...shown } = message;
-    return { mail: { messages: messages as unknown as JsonObject[], message: shown } };
+    return { mail: { messages: messages as unknown as JsonObject[], message: shown, unread: unreadByFolder(messages) } };
   },
   'conformance.count': async (ctx) => {
     if (ctx.mode === 'fail-start') throw new ServiceError('the count failed');

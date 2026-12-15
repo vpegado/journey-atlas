@@ -602,6 +602,8 @@ test('mail: opening a message shows it and marks it read', async () => {
     body: 'Hi Kim,\n\nAre you free for lunch on Friday? The new place on the square has a vegetarian special.\n\nAda',
   });
   assert.deepEqual(Object.keys(reading.body.actions).sort(), ['archive', 'back', 'compose', 'delete', 'folder']);
+  // The sidebar's counts follow at once.
+  assert.deepEqual(reading.body.context.mail.unread, { inbox: 1, sent: 0, archive: 0, trash: 1 });
   const back = await fire(reading.body, 'back');
   expectState(back, 200, 'mailbox');
   assert.equal(back.body.context.mail.list[0].unread, false);

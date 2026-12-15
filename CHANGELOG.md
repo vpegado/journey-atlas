@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.23.0](https://github.com/vpegado/journey-atlas/compare/v0.22.0...v0.23.0) (2026-12-15)
+
+
+### Features
+
+* add a mailbox journey, and let a journey go on to another when it ends ([4f807dc](https://github.com/vpegado/journey-atlas/commit/4f807dc54ff85e52dafc35886eaa56af8ac266e5ba88b73617b1253dd204cb3a))
+
+
+### Bug Fixes
+
+* **hosts:** recount unread messages when one is opened ([62e4cdb](https://github.com/vpegado/journey-atlas/commit/62e4cdbcdc98da042112cda02ded883930126097a144e5184ca1d8f293c4e715))
+
+
+### Performance Improvements
+
+* **node:** save events without a side effect in two round trips instead of four ([0d420ec](https://github.com/vpegado/journey-atlas/commit/0d420ec20c61aa3fa7e460134e47d02e663adf9c5920156caa59425cd932fd55))
+
 ## [0.22.0](https://github.com/vpegado/journey-atlas/compare/v0.21.0...v0.22.0) (2026-12-12)
 
 

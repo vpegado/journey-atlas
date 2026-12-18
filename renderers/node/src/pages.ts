@@ -30,6 +30,8 @@ export interface StepOptions {
   notice?: { key: MessageKey; tone: Tone };
   errors?: ReadonlyMap<string, string>;
   warn?: (text: string) => void;
+  /** The other stages the step can enter now: stage → the event and values that enter it. */
+  enter?: Record<string, { event: string; values: { [key: string]: Json } }>;
 }
 
 export interface JourneySummary {
@@ -106,7 +108,9 @@ export function createPages(opts: PagesOptions) {
     const body = rep.view ? renderNode(rep.view, ctx, undefined, ' data-step') : renderNotice('info', text('ended', step.locale), ctx, ' data-step');
     return `<section id="journey" lang="${attr(step.locale)}" data-journey="${attr(rep.journey)}" data-state="${attr(rep.state)}"${
       rep.outcome ? ` data-outcome="${attr(rep.outcome)}"` : ''
-    } data-etag="${attr(step.etag)}" data-address="${attr(addressOf(rep, base))}" data-title="${attr(stepTitle(rep))}" data-actions="${attr(JSON.stringify(actions))}" hx-ext="atlas-journey, morph" hx-post="${attr(rep.links.self?.href ?? '')}" hx-trigger="${attr(actionEvent)}" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-headers="${attr(
+    } data-etag="${attr(step.etag)}" data-address="${attr(addressOf(rep, base))}"${rep.stage ? ` data-stage="${attr(rep.stage)}"` : ''}${
+      step.enter && Object.keys(step.enter).length ? ` data-enter="${attr(JSON.stringify(step.enter))}"` : ''
+    } data-title="${attr(stepTitle(rep))}" data-actions="${attr(JSON.stringify(actions))}" hx-ext="atlas-journey, morph" hx-post="${attr(rep.links.self?.href ?? '')}" hx-trigger="${attr(actionEvent)}" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-headers="${attr(
       JSON.stringify({ 'If-Match': step.etag }),
     )}">${offlineTemplate(step.locale)}${notice}${body}</section>`;
   }

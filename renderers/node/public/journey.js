@@ -169,16 +169,20 @@
 
   // The browser's back and forward buttons move the journey where its state machine allows. A
   // person's action that leads to another state adds a history entry at the step's address, and
-  // the entry keeps the action and its values. Back sends the step's `back` event, and forward
-  // sends the entry's action again with the same values, each only when the step on screen lists
-  // it. Otherwise, or while a request is in flight, the browser goes back to the entry it left, so
+  // the entry keeps the action and its values, and the stage. Going to an entry whose stage the
+  // step on screen can enter, as its `data-enter` says, sends the event that enters it, however
+  // far back or forward the entry is. Otherwise back sends the step's `back` event, and forward
+  // sends the entry's action again with the same values, each only when the step lists it. When
+  // none applies, or while a request is in flight, the browser goes back to the entry it left, so
   // the address bar always shows the step on screen. Entries count up from 0 in `i`.
   var index = 0; // the position of the entry on screen
   var travel = null; // the entry a back or forward step is going to, while its request is in flight
   var bouncing = false; // a history step the script took itself, to undo one it refused
 
   function entry(section, i, via) {
-    return { atlas: { i: i, instance: instanceOf(section), state: section.dataset.state || null, via: via || null } };
+    return {
+      atlas: { i: i, instance: instanceOf(section), state: section.dataset.state || null, stage: section.dataset.stage || null, via: via || null },
+    };
   }
 
   // Puts the step on screen in the address bar and the browser's history.
@@ -224,8 +228,10 @@
     var delta = to.i - index;
     if (delta === 0) return;
     var actions = JSON.parse(section.dataset.actions || '{}');
+    var enter = JSON.parse(section.dataset.enter || '{}');
     var move = null;
-    if (delta === -1 && actions.back) move = { action: 'back', values: {} };
+    if (to.stage && enter[to.stage] && actions[enter[to.stage].event]) move = { action: enter[to.stage].event, values: enter[to.stage].values || {} };
+    else if (delta === -1 && actions.back) move = { action: 'back', values: {} };
     else if (delta === 1 && to.via && actions[to.via.action]) move = to.via;
     if (!move || travel || section.classList.contains('htmx-request')) {
       bouncing = true;

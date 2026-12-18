@@ -18,6 +18,13 @@ export type EngineResult =
   | { kind: 'problem'; status: number; slug: string; problem: Problem };
 
 /** The engine could not be reached, or answered with something that is not the API. */
+/** A stage as a journey's summary gives it. */
+export interface JourneyStage {
+  id: string;
+  states: string[];
+  enter?: { event: string; values: { [key: string]: Json } };
+}
+
 export class EngineUnavailable extends Error {}
 
 /** A transition in a journey's definition, always in object form. */
@@ -149,6 +156,18 @@ export class EngineClient {
     const res = await this.call('GET', `${basePath}/journeys`, { acceptLanguage });
     if (!res.ok) throw new EngineUnavailable(`GET ${basePath}/journeys answered ${res.status}`);
     return ((await res.json()) as { journeys: JourneySummary[] }).journeys;
+  }
+
+  /**
+   * A journey's stages, from its summary at the representation's `journey` link: each with the
+   * event, and values, that enters it from another stage, when it has one. An engine that does
+   * not list stages gives none.
+   */
+  async stages(journeyHref: string): Promise<JourneyStage[]> {
+    const res = await this.call('GET', journeyHref, {});
+    if (!res.ok) throw new EngineUnavailable(`GET ${journeyHref} answered ${res.status}`);
+    const body = (await res.json()) as { stages?: JourneyStage[] };
+    return Array.isArray(body.stages) ? body.stages : [];
   }
 
   /** A journey's definition, or null when the engine has none: an unknown journey, or the inspector is off. */

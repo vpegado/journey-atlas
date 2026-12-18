@@ -250,3 +250,79 @@ test('an instance is shown at its address, and other addresses of it lead there'
     app.close();
   }
 });
+
+test('an address that names another stage moves the instance there, when the stage says how and the step offers it', async () => {
+  const calls: string[] = [];
+  const sent: { path: string; body: string; ifMatch: string | null }[] = [];
+  const json = (status: number, body: unknown, etag = '"v1"') =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': MEDIA, 'Content-Language': 'en', ETag: etag } });
+  const browsing = {
+    ...step,
+    state: 'archive',
+    stage: 'archive',
+    actions: {
+      folder: { method: 'POST', href: '/atlas/journeys/T-1/instances/i1/events/folder' },
+      save: { method: 'POST', href: '/atlas/journeys/T-1/instances/i1/events/save' },
+    },
+    links: { self: { href: '/atlas/journeys/T-1/instances/i1' }, journey: { href: '/atlas/journeys/T-1' } },
+  };
+  const engine = new EngineClient('http://engine.test', async (input, init) => {
+    const path = new URL(String(input)).pathname.replace('/atlas/journeys/test/', '/atlas/journeys/T-1/');
+    calls.push(`${init?.method ?? 'GET'} ${path}`);
+    if (path === '/atlas/journeys/T-1') {
+      return json(200, {
+        id: 'T-1',
+        stages: [
+          { id: 'inbox', states: ['inbox'], enter: { event: 'folder', values: { folder: 'inbox' } } },
+          { id: 'archive', states: ['archive'], enter: { event: 'folder', values: { folder: 'archive' } } },
+          { id: 'read', states: ['reading'] },
+          { id: 'done', states: ['signed-out'], enter: { event: 'sign-out', values: {} } },
+          { id: 'details', states: ['edit'], enter: { event: 'save', values: {} } },
+        ],
+      });
+    }
+    if (path === '/atlas/journeys/T-1/instances/i1' && init?.method !== 'POST') return json(200, browsing);
+    if (path.endsWith('/events/folder')) {
+      sent.push({ path, body: String(init?.body), ifMatch: new Headers(init?.headers).get('if-match') });
+      return json(200, { ...browsing, state: 'inbox', stage: 'inbox' }, '"v2"');
+    }
+    if (path.endsWith('/events/save')) {
+      return new Response(JSON.stringify({ type: 'https://atlas.example.com/problems/invalid-input', title: 'Invalid', status: 422 }), {
+        status: 422,
+        headers: { 'Content-Type': 'application/problem+json' },
+      });
+    }
+    return new Response('{}', { status: 404, headers: { 'Content-Type': 'application/problem+json' } });
+  });
+  const app = await serve(createRenderer({ engine, designSystem: DESIGN_SYSTEM, basePath: '/atlas/', log: () => {} }));
+  try {
+    // The inbox is entered by its event, with its values, from the step shown: the page is the new step.
+    const moved = await fetch(`${app.base}/atlas/test/i1/inbox`, { redirect: 'manual' });
+    assert.equal(moved.status, 200);
+    const html = await moved.text();
+    assert.ok(html.includes('data-state="inbox"'));
+    assert.ok(html.includes('data-address="/atlas/test/i1/inbox"'));
+    // The step says its stage, and the other stages it can enter now, for the browser's back and
+    // forward buttons: not its own, and not one whose event it does not offer.
+    assert.ok(html.includes('data-stage="inbox"'));
+    const enter = JSON.parse(/data-enter="([^"]*)"/.exec(html)![1]!.replaceAll('&quot;', '"'));
+    assert.deepEqual(Object.keys(enter).sort(), ['archive', 'details']);
+    assert.deepEqual(enter.archive, { event: 'folder', values: { folder: 'archive' } });
+    assert.deepEqual(sent, [{ path: '/atlas/journeys/T-1/instances/i1/events/folder', body: '{"folder":"inbox"}', ifMatch: '"v1"' }]);
+    // A stage without an event, one whose event the step does not offer, and one whose event the
+    // engine refuses: each leads to the current address, and nothing else is sent.
+    for (const stage of ['read', 'done', 'details', 'nowhere']) {
+      const stayed = await fetch(`${app.base}/atlas/test/i1/${stage}`, { redirect: 'manual' });
+      assert.equal(stayed.status, 302, stage);
+      assert.equal(stayed.headers.get('location'), '/atlas/test/i1/archive', stage);
+    }
+    assert.equal(sent.length, 1);
+    assert.ok(!calls.some((c) => c.includes('sign-out')));
+    // The current stage's address asks for nothing more than the instance.
+    calls.length = 0;
+    assert.equal((await fetch(`${app.base}/atlas/test/i1/archive`, { redirect: 'manual' })).status, 200);
+    assert.deepEqual(calls, ['GET /atlas/journeys/T-1/instances/i1']);
+  } finally {
+    app.close();
+  }
+});

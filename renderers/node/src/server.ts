@@ -9,7 +9,7 @@ import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { extname } from 'node:path';
 import { EngineClient, EngineUnavailable } from './engine.ts';
-import type { EngineResult } from './engine.ts';
+import type { EngineResult, JourneyStage } from './engine.ts';
 import { createEditor, EDIT } from './editor.ts';
 import type { EditRequest } from './editor.ts';
 import { createInspector } from './inspector.ts';
@@ -174,6 +174,47 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     return found.kind === 'ok' ? addressOf(found.rep, base) : href;
   };
 
+  // A journey's stages, from its summary, kept for each version an instance is seen on. An engine
+  // that cannot be asked gives none for now, and is asked again next time.
+  const stageCache = new Map<string, Promise<JourneyStage[]>>();
+  const stagesOf = (rep: Representation): Promise<JourneyStage[]> => {
+    const journeyHref = rep.links.journey?.href;
+    if (!journeyHref) return Promise.resolve([]);
+    const key = `${journeyHref} ${rep.version}`;
+    let found = stageCache.get(key);
+    if (!found) {
+      found = engine.stages(journeyHref).catch(() => {
+        stageCache.delete(key);
+        return [];
+      });
+      stageCache.set(key, found);
+    }
+    return found;
+  };
+
+  /** The other stages a step can enter now: those whose event it offers. */
+  const enterable = async (rep: Representation): Promise<StepOptions['enter']> => {
+    if (rep.outcome) return {};
+    const enter: NonNullable<StepOptions['enter']> = {};
+    for (const s of await stagesOf(rep)) {
+      if (s.enter && s.id !== rep.stage && rep.actions[s.enter.event]) enter[s.id] = { event: s.enter.event, values: s.enter.values ?? {} };
+    }
+    return enter;
+  };
+
+  /**
+   * Moves an instance into a stage by the event its journey enters the stage with, when the step
+   * offers that event: the answer, or null when the stage has no such event, the step does not
+   * offer it, or the engine refuses it.
+   */
+  const enterStage = async (rep: Representation, etag: string, stage: string, acceptLanguage: string | undefined) => {
+    const enter = (await stagesOf(rep)).find((s) => s.id === stage)?.enter;
+    const action = enter && rep.actions[enter.event];
+    if (!enter || !action) return null;
+    const moved = await engine.post(action.href, enter.values ?? {}, { acceptLanguage, ifMatch: etag });
+    return moved.kind === 'ok' ? moved : null;
+  };
+
   /** A step as a page or, for htmx, as the section that replaces the current one. */
   const sendStep = async (res: ServerResponse, htmx: boolean, rep: Representation, opts: StepOptions, status = 200, acceptLanguage?: string) => {
     // An instance that ended by going on to another journey takes the person there.
@@ -184,7 +225,7 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
       return void res.writeHead(303, { Location: to, 'Cache-Control': 'no-store' }).end();
     }
     const warn = (text: string) => log(`warning: ${rep.journey} ${rep.state}: ${text}`);
-    const options = { ...opts, warn };
+    const options = { ...opts, warn, enter: await enterable(rep) };
     if (htmx) {
       // htmx swaps only 2xx answers, so a step shown again with a notice is still a 200. The
       // section carries the instance's address, and the client script puts it in the address bar
@@ -380,15 +421,21 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
       return true;
     }
 
-    // An instance's address. The stage only says where the instance is: the step shown is always
-    // its current one, and an address with another stage, or none, is sent to the current address.
+    // An instance's address. The step shown is always its current one. An address that names
+    // another stage moves the instance there when the stage says how it is entered and the step
+    // offers that event; any other address is sent to the current one.
     if (method === 'GET' && (match = path.match(ADDRESS)) && !RESERVED.has(match[1]!)) {
-      const result: EngineResult = await engine.get(`${base}/journeys/${match[1]}/instances/${match[2]}`, acceptLanguage);
+      let result: EngineResult = await engine.get(`${base}/journeys/${match[1]}/instances/${match[2]}`, acceptLanguage);
       // Not an instance: the path may be the host's.
       if (result.kind === 'problem' && result.status === 404) return false;
       if (result.kind !== 'ok') {
         sendError(res, htmx, result.kind === 'problem' ? result.status : 502, 'unavailable', pickLocale(acceptLanguage));
         return true;
+      }
+      const wanted = match[3] === undefined ? null : decodeURIComponent(match[3]);
+      if (!htmx && wanted !== null && wanted !== result.rep.stage && !result.rep.outcome) {
+        const moved = await enterStage(result.rep, result.etag, wanted, acceptLanguage);
+        if (moved) result = moved;
       }
       const address = addressOf(result.rep, base);
       if (!htmx && !result.rep.links.next && full !== address) {

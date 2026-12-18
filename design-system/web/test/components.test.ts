@@ -373,6 +373,22 @@ test('a split view puts its heading first and its sidebar beside the main area',
   assert.ok(root.querySelector('.main slot:not([name])'));
 });
 
+test('a split view puts its sidebar footer below the sidebar, after the main area in the page', async () => {
+  const view = await mount(`<ds-split-view heading="Mail">
+    <ds-nav-list slot="sidebar" label="Folders" action="folder"><ds-nav-item value="inbox">Inbox</ds-nav-item></ds-nav-list>
+    <ds-item-list label="Messages" action="open" items="[]"></ds-item-list>
+    <ds-button slot="sidebar-footer" action="sign-out">Sign out</ds-button>
+  </ds-split-view>`);
+  const root = shadow(view);
+  const footer = root.querySelector<HTMLElement>('.footer')!;
+  assert.ok(footer.querySelector('slot[name="sidebar-footer"]'));
+  // After the main area, so it is read and tabbed to last; the grid puts it under the sidebar.
+  assert.deepEqual([...root.querySelector('.layout')!.children].map((c) => c.className), ['sidebar', 'main', 'footer']);
+  footer.querySelector('slot')!.dispatchEvent(new Event('slotchange'));
+  await (view as unknown as { updateComplete: Promise<unknown> }).updateComplete;
+  assert.equal(footer.hidden, false);
+});
+
 test('a split view puts its sidebar action above the sidebar, and a form inside it has an h2', async () => {
   const view = await mount(`<ds-split-view heading="Mail" data-step>
     <ds-button slot="sidebar-action" action="compose">Compose</ds-button>
@@ -381,6 +397,8 @@ test('a split view puts its sidebar action above the sidebar, and a form inside 
   </ds-split-view>`);
   const slots = [...shadow(view).querySelectorAll('.sidebar slot')].map((s) => s.getAttribute('name'));
   assert.deepEqual(slots, ['sidebar-action', 'sidebar']);
+  // Without a footer button, the footer takes no space.
+  assert.equal(shadow(view).querySelector<HTMLElement>('.footer')!.hidden, true);
   const form = view.querySelector<DsForm>('ds-form')!;
   await form.updateComplete;
   assert.equal(shadow(form).querySelector('h2[data-heading]')!.textContent, 'New message');

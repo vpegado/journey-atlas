@@ -131,7 +131,7 @@ export const WEB_MAPPING: Record<string, ComponentMapping> = {
   },
   SplitView: {
     tag: 'ds-split-view',
-    props: { title: { attribute: 'heading' }, sidebar: { slot: 'sidebar' }, sidebarAction: { slot: 'sidebar-action' } },
+    props: { title: { attribute: 'heading' }, sidebar: { slot: 'sidebar' }, sidebarAction: { slot: 'sidebar-action' }, sidebarFooter: { slot: 'sidebar-footer' } },
     children: true,
     layout: 'wide',
   },

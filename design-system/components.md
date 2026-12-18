@@ -19,7 +19,7 @@ Every component a step specification can use. The schema is the contract: journe
 | [Notice](#notice) | 1.3.0 | `<ds-notice>` | A message with a tone, inline or as a whole step, with an optional action. |
 | [QrCode](#qrcode) | 1.0.0 | `<ds-qr-code>` | A QR code for another device to scan, such as a phone. The code is read from the journey context, so it can change on each step update. |
 | [ReviewAndConfirm](#reviewandconfirm) | 2.1.0 | `<ds-review-and-confirm>` | A step where the user checks a summary before committing, with a way back to edit. |
-| [SplitView](#splitview) | 1.1.0 | `<ds-split-view>` | A whole step with a sidebar beside its main area, such as folders beside a list of messages. On a narrow screen the sidebar sits above the main area. |
+| [SplitView](#splitview) | 1.2.0 | `<ds-split-view>` | A whole step with a sidebar beside its main area, such as folders beside a list of messages. On a narrow screen the sidebar sits above the main area. |
 | [SummaryItem](#summaryitem) | 1.1.0 | `<ds-summary-item>` | One label and value in a SummaryList. The value is read from the journey context and formatted for the user's locale. |
 | [SummaryList](#summarylist) | 2.0.0 | `<ds-summary-list>` | Label and value pairs, such as the details to check before sending. Each pair is a SummaryItem. |
 | [TextField](#textfield) | 2.4.0 | `<ds-text-field>` | A single line of text, such as a name or an email address. |
@@ -236,13 +236,14 @@ Children: [SummaryList](#summarylist), [Notice](#notice) (at least 1), in the el
 
 ## SplitView
 
-A whole step with a sidebar beside its main area, such as folders beside a list of messages. On a narrow screen the sidebar sits above the main area. Version 1.1.0, `<ds-split-view>` on the web.
+A whole step with a sidebar beside its main area, such as folders beside a list of messages. On a narrow screen the sidebar sits above the main area. Version 1.2.0, `<ds-split-view>` on the web.
 
 | Prop | Type | Required | Web | Notes |
 | --- | --- | --- | --- | --- |
 | `title` | copy key | Yes | `heading` attribute | The step's heading. |
 | `sidebar` | [NavList](#navlist) | Yes | `sidebar` slot | What the sidebar holds. |
 | `sidebarAction` | [Button](#button) |  | `sidebar-action` slot | A button at the top of the sidebar, above what it holds, such as Compose. |
+| `sidebarFooter` | [Button](#button) |  | `sidebar-footer` slot | A button at the foot of the sidebar, below what it holds, such as Sign out. On a narrow screen it is at the foot of the step. |
 
 On iOS: not drawn yet.
 

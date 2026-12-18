@@ -67,6 +67,13 @@ final class Engine {
         return stripes[Math.floorMod(id.hashCode(), stripes.length)];
     }
 
+    /** The id of the journey an address names, by its id or its path; what it was given when neither matches. */
+    String journeyIdFor(String idOrPath) {
+        if (journeys.containsKey(idOrPath)) return idOrPath;
+        for (Journey j : journeys.values()) if (j.path().equals(idOrPath)) return j.id();
+        return idOrPath;
+    }
+
     Journey journey(String id) {
         Journey j = journeys.get(id);
         if (j == null) throw new Problem(404, "not-found", "Journey not found", "No journey \"" + id + "\"");
@@ -396,8 +403,11 @@ final class Engine {
         Map<String, Object> rep = new LinkedHashMap<>();
         rep.put("journey", journey.id());
         rep.put("version", journey.version());
+        // The path of the journey as loaded now, which is where addresses find it.
+        rep.put("path", journeys.getOrDefault(journey.id(), journey).path());
         rep.put("instance", instance.id());
         rep.put("state", instance.state());
+        rep.put("stage", journey.stageOf().get(instance.state()));
         if (state.fin()) rep.put("outcome", state.outcome());
         rep.putAll(drawStep(state.view(), new Copy.Opts(locale, channel, instance.context()), components, copy));
         rep.put("context", instance.context());

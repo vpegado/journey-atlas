@@ -2,7 +2,8 @@
   "$schema": "https://atlas.example.com/schemas/journey/1.json",
   "id": "J-017",
   "name": "Source of funds explained",
-  "version": 1,
+  "path": "explain-source-of-funds",
+  "version": 2,
   "tier": "core",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -251,6 +252,12 @@
       "date": "2026-12-12",
       "author": "pm-financial-crime",
       "reason": "First version, against the simulated case service"
+    },
+    {
+      "version": 2,
+      "date": "2026-12-18",
+      "author": "pm-financial-crime",
+      "reason": "Found at the address /explain-source-of-funds"
     }
   ]
 }

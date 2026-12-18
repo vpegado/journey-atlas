@@ -2,7 +2,8 @@
   "$schema": "https://atlas.example.com/schemas/journey/1.json",
   "id": "J-016",
   "name": "Business account opened",
-  "version": 1,
+  "path": "open-business-account",
+  "version": 2,
   "tier": "core",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -377,6 +378,12 @@
       "date": "2026-12-12",
       "author": "pm-onboarding",
       "reason": "First version, against the simulated screening service"
+    },
+    {
+      "version": 2,
+      "date": "2026-12-18",
+      "author": "pm-onboarding",
+      "reason": "Found at the address /open-business-account"
     }
   ]
 }

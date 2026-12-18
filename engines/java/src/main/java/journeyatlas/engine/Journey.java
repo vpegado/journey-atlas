@@ -12,6 +12,10 @@ record Journey(
         List<Object> channels,
         List<String> locales,
         List<String> contextKeys,
+        /** Where the journey is found in addresses: its {@code path}, or its id when it has none. */
+        String path,
+        /** The stage each state is in; a state in no stage is left out. */
+        Map<String, String> stageOf,
         String initial,
         Map<String, State> states,
         Map<String, Transition> anyEvents,

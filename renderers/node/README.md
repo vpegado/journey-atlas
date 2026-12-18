@@ -69,7 +69,7 @@ A component's `props` map each schema prop to one of:
 
 `children: true` puts the component's children in the element's default slot. `layout: 'wide'` makes a component that is a step's root element ask for a wide page, with `data-layout="wide"` written into the HTML, so the page is wide from its first paint, before any script runs.
 
-An instance with `links.next` has [gone on to another journey](../../engines/README.md#going-on-to-another-journey): instead of drawing its last step, the renderer sends the browser there, with a `303` for a page and `HX-Redirect` for htmx. A component that has no mapping is shown as a warning notice, and logged.
+An instance with `links.next` has [gone on to another journey](../../engines/README.md#going-on-to-another-journey): instead of drawing its last step, the renderer sends the browser to the next instance's address, with a `303` for a page and `HX-Redirect` for htmx. A component that has no mapping is shown as a warning notice, and logged.
 
 The renderer shows its own notices with the mapping's `Notice` component, through its `tone` (`info`, `warning`, `critical`) and `message` props. Without one, it draws a plain `<div class="atlas-notice">`. An element with a `focusHeading()` method gets focus through it when its step is shown; any other step element is focused itself.
 
@@ -87,13 +87,14 @@ Pages with no journey, such as the journey list, are in the first language of `A
 
 ## How it works
 
-The renderer mirrors the engine's URL space, so every link the engine returns is also a page here.
+People see an instance at its address, `/{journey path}/{instance}/{stage}`, such as `/identify-with-bankid/3f2a/approve`: the journey's [path](../../engines/README.md#paths-and-stages), or its id without one, the instance, and the stage its current state is in, left out when it is in none. Events and the change stream use the engine's URL space, which the renderer mirrors.
 
 | Request | Renderer does |
 | --- | --- |
 | `GET /` | Lists the engine's journeys, each with a Start button |
-| `POST /journeys/{id}/instances` | Starts an instance on the engine and redirects (`303`) to it |
-| `GET /journeys/{id}/instances/{iid}` | The current step as a full page, or as its `<section>` alone for htmx (`HX-Request: true`) |
+| `POST /journeys/{id}/instances` | Starts an instance on the engine and redirects (`303`) to its address |
+| `GET /{path}/{iid}/{stage}` | The current step as a full page. Another stage, no stage, or the journey's id in place of its path redirects (`302`) to the current address, as the stage only says where the instance is. A path that is no instance on the engine goes to the host's `next` |
+| `GET /journeys/{id}/instances/{iid}` | The current step as its `<section>` alone for htmx (`HX-Request: true`), which the page fetches when the instance changes elsewhere. A page redirects (`302`) to the instance's address |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Forwards the JSON body and `If-Match` to the engine and returns the next step |
 | `GET /journeys/{id}/instances/{iid}/changes` | Passes the engine's change stream on, and closes it when the browser goes |
 | `GET /inspector/…` | The [journey inspector](#journey-inspector)'s pages, with the `inspector` option |
@@ -123,6 +124,7 @@ The step for a Swedish user at Confirm details:
 
 - **Rendering.** [`src/render.ts`](src/render.ts) follows the host's mapping for every prop: attribute, slot or text content. Copy arrives already localized from the engine. All text is HTML-escaped.
 - **Actions.** Every button fires the design system's action event. The section catches it, and [`public/journey.js`](public/journey.js), a small htmx extension, posts to that action's URL with the values a form attached, as JSON, and with the step's `ETag` in `If-Match`. The answer replaces the section. An element for an action the engine does not offer, because its guard fails, is left out.
+- **Address.** Each step for htmx comes with `HX-Replace-Url` set to the instance's address, so the address bar follows the stage, and a reload or a shared link shows the current step. It replaces the history entry rather than adding one, since an earlier step cannot be gone back to through history. Reserved first segments, `journeys`, `inspector` and `assets`, are never addresses, and the engines refuse them as a journey's path.
 - **Fields** start from the values in the context, so going back to edit shows what was entered.
 - **Summaries** read a context path, such as a `SummaryItem`'s value, and format it for the locale: `number`, `currency` or `date`.
 - **Focus.** After each swap, focus moves to the new step's heading, or to the renderer's notice when there is one, and the page title follows the step.

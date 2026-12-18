@@ -94,7 +94,8 @@ public final class JourneyModel {
 
   /// Shows the instance at a URL, such as one from a deep link. When the cache holds its last
   /// step, that shows at once, and then the current one is fetched.
-  public func open(_ href: String) async {
+  public func open(_ link: String) async {
+    let href = client.instanceHref(link)
     if step == nil, let cached = cache?.step(for: client.url(href)) {
       show(cached, replacing: true)
       await sync()

@@ -118,7 +118,8 @@ public class JourneyModel(
      * Shows the instance at a URL, such as one from a deep link. When the cache holds its last step,
      * that shows at once, and then the current one is fetched.
      */
-    public suspend fun open(href: String) {
+    public suspend fun open(link: String) {
+        val href = client.instanceHref(link)
         val cached = if (current.step == null) cache?.step(client.url(href).toString()) else null
         if (cached != null) {
             show(cached, replacing = true)

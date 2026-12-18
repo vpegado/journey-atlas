@@ -16,6 +16,9 @@ public struct EngineConfiguration: Sendable {
   public var client: String?
   /// Headers added to every request, such as the host's own `Authorization`.
   public var headers: @Sendable () async -> [String: String]
+  /// The web renderer's URL with its base path, such as `https://example.com`, so an address of
+  /// its, such as one from a Universal Link, opens here too. Nil when the host has none.
+  public var web: URL?
 
   public init(
     engine: URL,
@@ -23,9 +26,11 @@ public struct EngineConfiguration: Sendable {
     languages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
     components: [String] = [],
     client: String? = EngineConfiguration.appClient,
-    headers: @escaping @Sendable () async -> [String: String] = { [:] }
+    headers: @escaping @Sendable () async -> [String: String] = { [:] },
+    web: URL? = nil
   ) {
     self.engine = engine
+    self.web = web
     self.channel = channel
     self.languages = languages
     self.components = components
@@ -82,6 +87,25 @@ public struct EngineClient: Sendable {
   /// A link from a representation, which is a path, resolved against the engine's URL.
   public func url(_ href: String) -> URL {
     URL(string: href, relativeTo: configuration.engine)?.absoluteURL ?? configuration.engine
+  }
+
+  /// The engine URL of the instance a link names. A link to the engine's instance URL is that URL.
+  /// A link to an address in the web renderer, `/{journey path}/{instance}/{stage}` under its base
+  /// path, is the instance's URL on the engine, which finds a journey by its path too. Other links
+  /// are left as they are.
+  public func instanceHref(_ link: String) -> String {
+    let path = URLComponents(string: link)?.percentEncodedPath ?? link
+    let segments = path.split(separator: "/").map(String.init)
+    if let at = segments.firstIndex(of: "journeys"), at + 3 < segments.count, segments[at + 2] == "instances" { return link }
+    let webBase = (configuration.web.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath } ?? "")
+      .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    var rest = segments
+    let base = webBase.split(separator: "/").map(String.init)
+    if !base.isEmpty, rest.starts(with: base), rest.count > base.count { rest.removeFirst(base.count) }
+    guard (2...3).contains(rest.count) else { return link }
+    let engineBase = (URLComponents(url: configuration.engine, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? "")
+      .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    return (engineBase.isEmpty ? "" : "/\(engineBase)") + "/journeys/\(rest[0])/instances/\(rest[1])"
   }
 
   func request(_ method: String, _ url: URL, accept: String = mediaType, body: Data? = nil) async -> HTTPRequest {

@@ -157,11 +157,12 @@ At runtime a journey is a resource served as hypermedia. The convention is inspi
 
 | Part | Holds |
 | --- | --- |
-| `state` | The current state of the journey's machine |
+| `state`, `stage` | The current state of the journey's machine, and the stage it is in |
 | `view` | The step specification, with copy resolved for the negotiated locale |
 | `context` | Journey data the view needs, such as the draft invoice |
 | `actions` | The transitions available now, each with method and URL; guards already applied |
 | `links` | Related resources, such as itself and the journey definition |
+| `path` | Where the journey is found in addresses, such as `send-first-invoice` |
 
 Example response to `GET /journeys/J-014/instances/8f3c` with `Accept-Language: sv-SE`:
 
@@ -169,7 +170,9 @@ Example response to `GET /journeys/J-014/instances/8f3c` with `Accept-Language: 
 {
   "journey": "J-014",
   "version": 7,
+  "path": "send-first-invoice",
   "state": "confirm-details",
+  "stage": "invoice",
   "view": {
     "component": "ReviewAndConfirm@2",
     "props": {
@@ -238,7 +241,9 @@ Every option sits behind the same journey API and media type, so the stack can d
 
 ## Channel renderers
 
-Every channel renders the same `view`. The web gets server-rendered HTML; native apps get JSON. Both come from the same journey instance URL through content negotiation, so no channel can drift from the others.
+Every channel renders the same `view`. The web gets server-rendered HTML; native apps get JSON. Both come from the same instance on the engine, so no channel can drift from the others.
+
+**Addresses.** People see an instance at its address, `/{journey path}/{instance}/{stage}`, such as `/identify-with-bankid/3f2a/approve`. Each journey has a `path`, lower-case words joined by hyphens, or is found at its id without one. The stage is the one the current state is in, and is left out when the state is in none. It only says where the instance is: the step shown is always the current one, and an address with a stale stage, or none, leads to the current address. The engine finds a journey by its path wherever its URLs take an id, so an address is turned into the instance's URL on the engine without a lookup: `/identify-with-bankid/3f2a/approve` is `/journeys/identify-with-bankid/instances/3f2a`. A journey's path should stay as it is once addresses have been handed out, since an old path is not kept.
 
 ### Web: Lit and htmx
 
@@ -250,7 +255,7 @@ The server turns each `view` into HTML made of design system custom elements, ht
 | htmx (browser) | Sends the event to the action URL, swaps the returned step into the page, updates the address bar and history. |
 | Lit components (browser) | The design system's web incarnation, one element per component schema, such as `ds-review-and-confirm`. Rendering, styling, accessibility and input behaviour. |
 
-**One URL, two representations.** Native clients ask for `application/vnd.journey-atlas+json` and get JSON. The browser asks for `text/html` and gets a full page on first load, or just the step fragment when the request carries htmx's `HX-Request` header.
+**One instance, two representations.** Native clients ask the engine for `application/vnd.journey-atlas+json` and get JSON. The browser gets a full page at the instance's address on first load, or just the step fragment when the request carries htmx's `HX-Request` header. Events are still posted to the engine's action URLs, through the web renderer, and the page fetches the step there when it changes elsewhere; the engine's instance URL itself leads a browser to the address.
 
 The Confirm details step as the server renders it for a Swedish user:
 
@@ -278,7 +283,7 @@ If the `invoiceIsComplete` guard fails, the server leaves out the Send button, a
 
 - **Actions.** Each action becomes an element with `hx-post` to its URL. The response is the next step's fragment, swapped into `#journey`.
 - **Forms.** Input components are form-associated custom elements, so htmx includes their values in the event request like native inputs.
-- **History.** The server sends an `HX-Push-Url` header with the instance URL, so the address bar, back button and reload all land on the current step.
+- **History.** The server sends an `HX-Replace-Url` header with the instance's address, so the address bar follows the stage, and reload and shared links land on the current step. It replaces the history entry rather than adding one, since an earlier step cannot be gone back to through history. A page without JavaScript gets a redirect to the address instead.
 - **Concurrency.** The step carries its `ETag` in `hx-headers`, so every event is sent with `If-Match`. A conflict returns the current step instead of applying the event.
 - **Language.** The browser sends `Accept-Language` on every request, so no client code is needed for localization.
 - **Focus and announcements.** After each swap, focus moves to the new step's heading so screen readers announce the change.
@@ -301,7 +306,7 @@ The native apps read the JSON representation and render it with the design syste
 | Journey shell | Fetches steps, renders the view, sends actions | Same, in Kotlin |
 | Networking | `URLSession` | OkHttp or Ktor |
 | Navigation | `NavigationStack`, one entry per step | Navigation Compose, one entry per step |
-| Deep links | Universal Links on the instance URL | Android App Links on the instance URL |
+| Deep links | Universal Links on the instance's address | Android App Links on the instance's address |
 
 **How the shell works**
 
@@ -338,10 +343,10 @@ fun Render(node: ViewNode, actions: Actions) {
 
 **Conventions**
 
-- **Version negotiation.** Installed apps lag behind the server for months. The app sends the component versions it supports in a `Journey-Components` header. The server renders with versions the app knows, or returns a fallback such as an update prompt or a hand-off to the web through the instance URL. Built as described in [Component versions](Component%20versions.md).
+- **Version negotiation.** Installed apps lag behind the server for months. The app sends the component versions it supports in a `Journey-Components` header. The server renders with versions the app knows, or returns a fallback such as an update prompt or a hand-off to the web at the instance's address. Built as described in [Component versions](Component%20versions.md).
 - **System back.** The back gesture fires the step's `back` action if one exists. Otherwise the app asks whether to leave; the journey stays saved on the server either way.
 - **Forms.** Field values live in the shell, keyed by each field's `bind` path, and are sent as the event body. Constraints in the props are checked on the device before sending; the server checks again.
-- **Continuity.** The instance URL is registered as a Universal Link and App Link. A link in an email or push notification opens the journey in the app at the step where the user left off.
+- **Continuity.** The web renderer's addresses are registered as Universal Links and App Links. A link in an email or push notification opens the journey in the app at the step where the user left off, and the same link opens it in the browser where the app is not installed.
 - **Accessibility.** After each step, focus moves to its heading so VoiceOver and TalkBack announce the change. Components support Dynamic Type and Android font scaling.
 - **Speed.** The shell caches the last response per instance, shows a skeleton while loading and prefetches likely next steps.
 - **Offline.** Without a connection the app shows the last cached step read-only and disables its actions until the connection returns.

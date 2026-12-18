@@ -214,3 +214,33 @@ class MessagesTest {
         assertNull(Messages.DEFAULTS["de"])
     }
 }
+
+class AddressTest {
+    @Test
+    fun aStepHasItsAddressInTheWebRenderer() {
+        val body = """
+            {"journey": "J-015", "version": 3, "path": "identify-with-bankid", "instance": "3f2a", "state": "waiting-qr",
+             "stage": "approve", "view": null, "context": {}, "actions": {}, "links": {"self": {"href": "/atlas/journeys/J-015/instances/3f2a"}}}
+        """.trimIndent()
+        val step = Step.fromRepresentation(body, "\"v2\"", "en")
+        assertEquals("identify-with-bankid", step.path)
+        assertEquals("approve", step.stage)
+        assertEquals("/identify-with-bankid/3f2a/approve", step.address)
+        // Without a stage, or from an engine that sends no path.
+        assertEquals("/J-015/3f2a", Step("J-015", 3, "3f2a", "done", view = null).address)
+    }
+
+    @Test
+    fun aLinkToAnAddressOpensTheInstanceOnTheEngine() {
+        val client = EngineClient(EngineConfiguration("https://atlas.example.com/atlas", web = "https://example.com/app"))
+        val instance = "/atlas/journeys/identify-with-bankid/instances/3f2a"
+        assertEquals(instance, client.instanceHref("https://example.com/app/identify-with-bankid/3f2a/approve"))
+        assertEquals(instance, client.instanceHref("/app/identify-with-bankid/3f2a"))
+        // The engine's own URLs, and links that are no address, stay as they are.
+        assertEquals("/atlas/journeys/J-015/instances/3f2a", client.instanceHref("/atlas/journeys/J-015/instances/3f2a"))
+        assertEquals("https://example.com/app/help", client.instanceHref("https://example.com/app/help"))
+        // Without a web base path, the address starts at the root.
+        val root = EngineClient(EngineConfiguration("https://atlas.example.com/atlas", web = "https://example.com"))
+        assertEquals(instance, root.instanceHref("https://example.com/identify-with-bankid/3f2a/approve?utm=x"))
+    }
+}

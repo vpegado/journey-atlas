@@ -2,7 +2,8 @@
   "$schema": "https://atlas.example.com/schemas/journey/1.json",
   "id": "J-015",
   "name": "Identified with BankID",
-  "version": 2,
+  "path": "identify-with-bankid",
+  "version": 3,
   "tier": "core",
   "lifecycle": "onboard",
   "persona": "freelancer",
@@ -68,6 +69,12 @@
       "date": "2026-12-15",
       "author": "design-system",
       "reason": "Go on to the mailbox, J-018, once identified, with who was identified"
+    },
+    {
+      "version": 3,
+      "date": "2026-12-18",
+      "author": "design-system",
+      "reason": "Found at the address /identify-with-bankid"
     }
   ],
   "machine": {

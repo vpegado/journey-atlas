@@ -63,7 +63,10 @@ public class JourneyRenderer(
     /** The engine's URL with its base path, such as `https://atlas.example.com/atlas`. */
     engine: String,
     public val registry: ComponentRegistry,
-    /** The web renderer's URL. A step the app cannot draw offers to continue there, at the same path. */
+    /**
+     * The web renderer's URL with its base path. A step the app cannot draw offers to continue there,
+     * at the instance's address, and the web renderer's addresses, such as from an App Link, open here.
+     */
     public val webBase: String? = null,
     public val messages: Messages = Messages(),
     channel: String = "android",
@@ -81,7 +84,7 @@ public class JourneyRenderer(
     public val cache: StepCache = StepCache()
 
     public val client: EngineClient = EngineClient(
-        EngineConfiguration(engine, channel, languages, registry.components, headers, client),
+        EngineConfiguration(engine, channel, languages, registry.components, headers, client, webBase),
         http,
     )
 }
@@ -232,7 +235,7 @@ private fun StepContent(renderer: JourneyRenderer, model: JourneyModel, step: St
         val uri = LocalUriHandler.current
         val context = LocalContext.current
         val store = remember(context) { googlePlayPage(context) }
-        val web = renderer.webBase?.let { runCatching { it.toHttpUrl().resolve(step.href)?.toString() }.getOrNull() }
+        val web = renderer.webBase?.let { base -> runCatching { base.toHttpUrl() }.getOrNull()?.let { base.trimEnd('/') + step.address } }
         UnsupportedStep(
             model.text(Messages.Key.Unsupported),
             update = store?.let { model.text(Messages.Key.UpdateApp) to { uri.openUri(it) } },

@@ -42,7 +42,7 @@
       }
     },
     "state": "screening-failed",
-    "version": 1,
+    "version": 2,
     "view": {
       "component": "Notice@1",
       "props": {

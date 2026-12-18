@@ -72,6 +72,10 @@ export interface Journey {
   channels: Json[];
   locales: string[];
   contextKeys: string[];
+  /** Where the journey is found in addresses: its `path`, or its id when it has none. */
+  path: string;
+  /** The stage each state is in; a state in no stage is left out. */
+  stageOf: Record<string, string>;
   initial: string;
   states: Record<string, State>;
   anyEvents: Record<string, Transition>;

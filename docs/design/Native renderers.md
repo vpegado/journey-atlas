@@ -16,7 +16,7 @@ A feature plan, delivered in v0.13.0: renderer libraries for iOS, in Swift, and 
 
 - **Kotlin Multiplatform or Compose Multiplatform.** See [Shared code or not](#shared-code-or-not).
 - **Offline journeys.** Apps show the last step read-only when offline, as Architecture says, but nothing is queued to send later.
-- **Push notifications.** A notification can carry an instance URL, which opens through deep links; sending them belongs to the host.
+- **Push notifications.** A notification can carry an instance's address, which opens through deep links; sending them belongs to the host.
 - **Version negotiation in the engines.** The `Journey-Components` header from Architecture needs a contract change in all three engines. The libraries send it from the start, so the engines can use it later; see [Later](#later). It has since been built: see [Component versions](Component%20versions.md).
 - **Opening the BankID app from J-015.** Identifying on the same device needs a component that opens another app with a start token. J-015 stays on the web for now; the pilot journey for both apps is J-014.
 
@@ -78,7 +78,7 @@ The host's registry maps a component name and major version, such as `SummaryLis
 
 ### The journey view
 
-One view, `JourneyView` in SwiftUI and `Journey()` in Compose, takes an instance URL, or a journey to start with an optional initial context, and shows its current step.
+One view, `JourneyView` in SwiftUI and `Journey()` in Compose, takes an instance's address or URL, or a journey to start with an optional initial context, and shows its current step.
 
 - **In the host's screens.** The view fills its space and scrolls by default, as a screen of its own. It can also sit in a sheet or part of a screen, with `onInstance`, `onFinish` and `scrolls`, as under [Decisions](#decisions).
 - **One step on screen.** The view shows the current step only, and replaces it with the next. It does not push a screen per step: a step left behind is out of date, and the engine owns where back leads. This differs from Architecture's "one navigation entry per step"; the host can still put the whole journey on its own navigation stack.
@@ -120,7 +120,7 @@ What a host app writes to run journeys, in each platform's form:
 let renderer = JourneyRenderer(
   engine: URL(string: "https://atlas.example.com/atlas")!,
   registry: AtlasDesignSystem.registry,
-  webBase: URL(string: "https://example.com/atlas"),   // for the fallback's "continue in the browser"
+  webBase: URL(string: "https://example.com/atlas"),   // the web renderer, for addresses and "continue in the browser"
   headers: { ["Authorization": "Bearer \(await session.token())"] }
 )
 
@@ -140,7 +140,9 @@ Journey(renderer, start = "J-014")
 Journey(renderer, instance = uri)                         // from an App Link
 ```
 
-Deep links are the host's: it registers Universal Links and App Links on the instance URL, as Architecture says, and passes the URL in.
+Deep links are the host's: it registers Universal Links and App Links on the web renderer's addresses, as [Architecture](Architecture.md#channel-renderers) says, and passes the URL in. A link is an address, `/{journey path}/{instance}/{stage}` under `webBase`, such as `https://example.com/atlas/identify-with-bankid/3f2a/approve`. The library turns it into the instance's URL on the engine, `/journeys/identify-with-bankid/instances/3f2a`, since the engine finds a journey by its path as by its id. The stage in the address only says where the instance was: the view shows the current step. The engine's own instance URLs, as `onInstance` gives them, open as before.
+
+Each `Step` has its `address`, which "Continue in the browser" opens under `webBase`. A host that drives `JourneyModel` itself can read the address from its step for more, such as `NSUserActivity.webpageURL` for Handoff, or a share sheet; the views do not hand it out yet.
 
 ## The design systems
 

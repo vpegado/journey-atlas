@@ -70,7 +70,7 @@ class JourneyController {
         checkAccept(req);
         List<Object> list = engine.journeys.values().stream()
                 .sorted((a, b) -> a.id().compareTo(b.id()))
-                .map(j -> (Object) Map.of("id", j.id(), "name", j.name(), "version", j.version(),
+                .map(j -> (Object) Map.of("id", j.id(), "name", j.name(), "path", j.path(), "version", j.version(),
                         "links", Map.of("self", Map.of("href", base + "/journeys/" + j.id()))))
                 .toList();
         sendJson(res, 200, Map.of("journeys", list));
@@ -97,12 +97,14 @@ class JourneyController {
     }
 
     @GetMapping("/journeys/{id}")
-    void getJourney(@PathVariable String id, HttpServletRequest req, HttpServletResponse res) throws IOException {
+    void getJourney(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws IOException {
+        String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
         Journey j = engine.journey(id);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("id", j.id());
         body.put("name", j.name());
+        body.put("path", j.path());
         body.put("version", j.version());
         body.put("tier", j.tier());
         body.put("channels", j.channels());
@@ -116,15 +118,17 @@ class JourneyController {
     }
 
     @GetMapping("/journeys/{id}/definition")
-    void getDefinition(@PathVariable String id, HttpServletRequest req, HttpServletResponse res) throws IOException {
+    void getDefinition(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws IOException {
+        String id = engine.journeyIdFor(idOrPath);
         if (!inspector) notFound(req, base, false);
         checkAccept(req);
         sendJson(res, 200, Engine.definition(engine.journey(id)));
     }
 
     @PostMapping("/journeys/{id}/states/{state}/preview")
-    void previewState(@PathVariable String id, @PathVariable String state, HttpServletRequest req, HttpServletResponse res)
+    void previewState(@PathVariable("id") String idOrPath, @PathVariable String state, HttpServletRequest req, HttpServletResponse res)
             throws IOException {
+        String id = engine.journeyIdFor(idOrPath);
         if (!inspector) notFound(req, base, false);
         checkAccept(req);
         Journey journey = engine.journey(id);
@@ -136,7 +140,8 @@ class JourneyController {
     }
 
     @GetMapping("/journeys/{id}/source")
-    void getSource(@PathVariable String id, HttpServletRequest req, HttpServletResponse res) throws IOException {
+    void getSource(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws IOException {
+        String id = engine.journeyIdFor(idOrPath);
         if (!inspector) notFound(req, base, false);
         checkAccept(req);
         engine.journey(id);
@@ -192,7 +197,8 @@ class JourneyController {
     }
 
     @PostMapping("/journeys/{id}/instances")
-    void startInstance(@PathVariable String id, HttpServletRequest req, HttpServletResponse res) throws Exception {
+    void startInstance(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws Exception {
+        String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
         engine.journey(id);
         Instance instance = engine.start(id, readJson(req), channel(req), client(req));
@@ -201,23 +207,26 @@ class JourneyController {
     }
 
     @GetMapping("/journeys/{id}/instances/{iid}")
-    void getInstance(@PathVariable String id, @PathVariable String iid, HttpServletRequest req, HttpServletResponse res)
+    void getInstance(@PathVariable("id") String idOrPath, @PathVariable String iid, HttpServletRequest req, HttpServletResponse res)
             throws Exception {
+        String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
         sendInstance(req, res, 200, engine.get(id, iid));
     }
 
     @GetMapping("/journeys/{id}/instances/{iid}/history")
-    void getHistory(@PathVariable String id, @PathVariable String iid, HttpServletRequest req, HttpServletResponse res)
+    void getHistory(@PathVariable("id") String idOrPath, @PathVariable String iid, HttpServletRequest req, HttpServletResponse res)
             throws Exception {
+        String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
         sendJson(res, 200, Map.of("entries", engine.history(id, iid)));
     }
 
     /** The instance's versions as server-sent events. See "Changes" in engines/README.md. */
     @GetMapping("/journeys/{id}/instances/{iid}/changes")
-    SseEmitter streamChanges(@PathVariable String id, @PathVariable String iid, HttpServletRequest req, HttpServletResponse res)
+    SseEmitter streamChanges(@PathVariable("id") String idOrPath, @PathVariable String iid, HttpServletRequest req, HttpServletResponse res)
             throws Exception {
+        String id = engine.journeyIdFor(idOrPath);
         if (!accepts(req, EVENT_STREAM)) {
             throw new Problem(406, "not-acceptable", "Not acceptable", "This resource is served as text/event-stream");
         }
@@ -227,8 +236,9 @@ class JourneyController {
     }
 
     @PostMapping("/journeys/{id}/instances/{iid}/events/{event}")
-    void fireEvent(@PathVariable String id, @PathVariable String iid, @PathVariable String event, HttpServletRequest req,
+    void fireEvent(@PathVariable("id") String idOrPath, @PathVariable String iid, @PathVariable String event, HttpServletRequest req,
             HttpServletResponse res) throws Exception {
+        String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
         Object body = readJson(req);
         try {

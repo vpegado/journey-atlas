@@ -41,13 +41,15 @@ val registry = ComponentRegistry().apply {
 val renderer = JourneyRenderer(
     engine = "https://atlas.example.com/atlas",
     registry = registry,
-    webBase = "https://example.com",  // for "Continue in the browser"
+    webBase = "https://example.com",  // the web renderer: its addresses, and "Continue in the browser"
     headers = { mapOf("Authorization" to "Bearer ${session.token()}") },
 )
 
 Journey(renderer, start = "J-014")
-Journey(renderer, instance = uri.path)  // from an App Link
+Journey(renderer, instance = uri.toString())  // from an App Link
 ```
+
+A Universal Link or App Link is an address of the web renderer, `/{journey path}/{instance}/{stage}` under `webBase`, such as `https://example.com/identify-with-bankid/3f2a/approve`. Pass the link in as it is: the renderer opens the instance it names on the engine, which finds a journey by its path, and shows its current step whatever the stage in the link says. An engine URL, as `onInstance` gives it, opens too. Each step's `address` is where it is on the web.
 
 ### In a sheet or part of a screen
 
@@ -86,7 +88,7 @@ Each registered composable gets its decoded props and a `RenderScope`:
 | `valueAt(path)`, `formatted(path, format, currency)` | A context value, raw or formatted for the step's language |
 | `headingModifier` | For the step's heading: marks it as one, and takes focus when a new step appears, so TalkBack announces it |
 
-The engine sends a [fallback step](../../engines/README.md#fallback-steps) when the app lacks a component the step needs, even after stepping down to older versions. The renderer then says the step needs a newer version of the app, and offers **Update the app**, at the app's Google Play page, and **Continue in the browser**, at the same instance on the web when `webBase` is set. The step has no actions, and the change stream moves the app on if the step is finished in the browser. The Google Play page comes from the app's package name, and is offered only when Google Play installed the app; a debug build or one from elsewhere has none, and the button is left out. The app makes the same check itself, as a safety net: a node whose component or major version the registry has no composable for, or whose props do not decode, shows the same fallback.
+The engine sends a [fallback step](../../engines/README.md#fallback-steps) when the app lacks a component the step needs, even after stepping down to older versions. The renderer then says the step needs a newer version of the app, and offers **Update the app**, at the app's Google Play page, and **Continue in the browser**, at the instance's address on the web when `webBase` is set. The step has no actions, and the change stream moves the app on if the step is finished in the browser. The Google Play page comes from the app's package name, and is offered only when Google Play installed the app; a debug build or one from elsewhere has none, and the button is left out. The app makes the same check itself, as a safety net: a node whose component or major version the registry has no composable for, or whose props do not decode, shows the same fallback.
 
 ## How it works
 

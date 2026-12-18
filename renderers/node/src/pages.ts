@@ -8,8 +8,12 @@ import type { MessageKey, Messages } from './messages.ts';
 export interface Representation {
   journey: string;
   version: number;
+  /** Where addresses find the journey: its path, or its id. Older engines leave it out. */
+  path?: string;
   instance: string;
   state: string;
+  /** The stage the current state is in, or null. Older engines leave it out. */
+  stage?: string | null;
   outcome?: string | null;
   view: ViewNode | null;
   context: { [key: string]: Json };

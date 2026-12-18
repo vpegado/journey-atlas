@@ -13,8 +13,10 @@ const MEDIA = 'application/vnd.journey-atlas+json; version=1';
 const step = {
   journey: 'T-1',
   version: 1,
+  path: 'test',
   instance: 'i1',
   state: 'edit',
+  stage: 'details',
   view: {
     component: 'Form@1',
     props: { title: 'Who?', submit: { component: 'Button', props: { label: 'Save', action: 'save' } } },
@@ -30,10 +32,23 @@ const done = {
   ...step,
   instance: 'i2',
   state: 'done',
+  stage: null,
   outcome: 'success',
   view: { component: 'Confirmation@1', props: { message: 'Done' } },
   actions: {},
   links: { self: { href: '/atlas/journeys/T-1/instances/i2' }, next: { href: '/atlas/journeys/T-2/instances/n1' } },
+};
+
+/** The instance the one above went on to. */
+const next = {
+  ...step,
+  journey: 'T-2',
+  path: 'next-one',
+  instance: 'n1',
+  state: 'first',
+  stage: 'start',
+  actions: {},
+  links: { self: { href: '/atlas/journeys/T-2/instances/n1' } },
 };
 
 /** An engine under /atlas that knows one journey and one instance, and records what it is asked. */
@@ -41,12 +56,15 @@ function fakeEngine(calls: string[]): EngineClient {
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': MEDIA, 'Content-Language': 'en', ETag: '"v1"', ...headers } });
   return new EngineClient('http://engine.test', async (input, init) => {
-    const path = new URL(String(input)).pathname;
-    calls.push(`${init?.method ?? 'GET'} ${path}`);
+    const asked = new URL(String(input)).pathname;
+    calls.push(`${init?.method ?? 'GET'} ${asked}`);
+    // As an engine does, it finds a journey by its path too.
+    const path = asked.replace('/atlas/journeys/test/', '/atlas/journeys/T-1/');
     if (path === '/atlas/journeys') return json(200, { journeys: [{ id: 'T-1', name: 'Test journey', version: 1 }] });
     if (path === '/atlas/journeys/T-1/instances' && init?.method === 'POST') return json(201, step, { Location: step.links.self.href });
     if (path === '/atlas/journeys/T-1/instances/i1' && init?.method !== 'POST') return json(200, step);
     if (path === '/atlas/journeys/T-1/instances/i2' || path === '/atlas/journeys/T-1/instances/i1/events/finish') return json(200, done);
+    if (path === '/atlas/journeys/T-2/instances/n1') return json(200, next);
     if (path.endsWith('/events/save')) {
       return new Response(JSON.stringify({ type: 'https://atlas.example.com/problems/invalid-input', title: 'Invalid', status: 422, errors: [{ field: 'name', message: 'is required' }] }), {
         status: 422,
@@ -101,9 +119,9 @@ test('the engine paths are pages, and the engine is called with the base path', 
   try {
     const started = await fetch(`${app.base}/atlas/journeys/T-1/instances`, { method: 'POST', redirect: 'manual' });
     assert.equal(started.status, 303);
-    assert.equal(started.headers.get('location'), '/atlas/journeys/T-1/instances/i1');
+    assert.equal(started.headers.get('location'), '/atlas/test/i1/details');
 
-    const html = await (await fetch(`${app.base}/atlas/journeys/T-1/instances/i1`)).text();
+    const html = await (await fetch(`${app.base}/atlas/test/i1/details`)).text();
     assert.ok(html.includes('hx-trigger="acme-action"'));
     assert.ok(html.includes('<acme-button slot="submit" action="save" data-action="save">Save</acme-button>'));
     assert.ok(html.includes('<acme-text-field name="name" label="Name" value="Kim"></acme-text-field>'));
@@ -118,7 +136,7 @@ test('the engine paths are pages, and the engine is called with the base path', 
     assert.ok(section.includes('error="Fill in this field."'));
     assert.deepEqual(calls, [
       'POST /atlas/journeys/T-1/instances',
-      'GET /atlas/journeys/T-1/instances/i1',
+      'GET /atlas/journeys/test/instances/i1',
       'POST /atlas/journeys/T-1/instances/i1/events/save',
       'GET /atlas/journeys/T-1/instances/i1',
     ]);
@@ -190,7 +208,7 @@ test('an instance that went on to another journey sends the browser there', asyn
   try {
     const page = await fetch(`${app.base}/atlas/journeys/T-1/instances/i2`, { redirect: 'manual' });
     assert.equal(page.status, 303);
-    assert.equal(page.headers.get('location'), '/atlas/journeys/T-2/instances/n1');
+    assert.equal(page.headers.get('location'), '/atlas/next-one/n1/start');
 
     const event = await fetch(`${app.base}/atlas/journeys/T-1/instances/i1/events/finish`, {
       method: 'POST',
@@ -198,8 +216,33 @@ test('an instance that went on to another journey sends the browser there', asyn
       body: '{}',
     });
     assert.equal(event.status, 200);
-    assert.equal(event.headers.get('hx-redirect'), '/atlas/journeys/T-2/instances/n1');
+    assert.equal(event.headers.get('hx-redirect'), '/atlas/next-one/n1/start');
     assert.equal(await event.text(), '');
+  } finally {
+    app.close();
+  }
+});
+
+test('an instance is shown at its address, and other addresses of it lead there', async () => {
+  const calls: string[] = [];
+  const app = await serve(renderer(calls), true);
+  try {
+    const shown = await fetch(`${app.base}/atlas/test/i1/details`, { redirect: 'manual' });
+    assert.equal(shown.status, 200);
+    assert.ok((await shown.text()).includes('data-state="edit"'));
+    // A stale stage, no stage, the journey's id, or the engine's URL: all lead to the current address.
+    for (const path of ['/atlas/test/i1/done', '/atlas/test/i1', '/atlas/T-1/i1/details', '/atlas/journeys/T-1/instances/i1']) {
+      const moved = await fetch(`${app.base}${path}`, { redirect: 'manual' });
+      assert.equal(moved.status, 302, path);
+      assert.equal(moved.headers.get('location'), '/atlas/test/i1/details', path);
+    }
+    // The page script still fetches the step from the engine's URL, and the address bar follows it.
+    const synced = await fetch(`${app.base}/atlas/journeys/T-1/instances/i1`, { headers: { 'HX-Request': 'true' } });
+    assert.equal(synced.status, 200);
+    assert.equal(synced.headers.get('hx-replace-url'), '/atlas/test/i1/details');
+    // A path that is no instance is left to the host.
+    assert.equal(await (await fetch(`${app.base}/atlas/test/nope/details`)).text(), 'the host app');
+    assert.equal(await (await fetch(`${app.base}/atlas/somewhere/else`)).text(), 'the host app');
   } finally {
     app.close();
   }

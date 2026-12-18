@@ -87,6 +87,16 @@ const INSTANCE = /^\/journeys\/([^/]+)\/instances\/([^/]+)$/;
 const EVENT = /^\/journeys\/([^/]+)\/instances\/([^/]+)\/events\/([^/]+)$/;
 const START = /^\/journeys\/([^/]+)\/instances$/;
 const CHANGES = /^\/journeys\/([^/]+)\/instances\/([^/]+)\/changes$/;
+/** An instance's address: `/{journey path}/{instance}`, then its stage when it has one. */
+const ADDRESS = /^\/([^/]+)\/([^/]+)(?:\/([^/]+))?$/;
+/** First path segments the renderer serves other things under, which no journey path may be. */
+const RESERVED = new Set(['journeys', 'inspector', 'assets']);
+
+/** The address the browser shows for an instance: its journey's path, the instance, and its stage. */
+export function addressOf(rep: Representation, base = ''): string {
+  const stage = rep.stage ? `/${encodeURIComponent(rep.stage)}` : '';
+  return `${base}/${encodeURIComponent(rep.path ?? rep.journey)}/${encodeURIComponent(rep.instance)}${stage}`;
+}
 
 const CONTENT_TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
@@ -161,19 +171,28 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     res.end(html);
   };
 
+  /** The address of the instance at an engine URL, such as a `next` link; the URL itself when it cannot be read. */
+  const addressAt = async (href: string, acceptLanguage: string | undefined) => {
+    const found = await engine.get(href, acceptLanguage);
+    return found.kind === 'ok' ? addressOf(found.rep, base) : href;
+  };
+
   /** A step as a page or, for htmx, as the section that replaces the current one. */
-  const sendStep = (res: ServerResponse, htmx: boolean, rep: Representation, opts: StepOptions, status = 200) => {
+  const sendStep = async (res: ServerResponse, htmx: boolean, rep: Representation, opts: StepOptions, status = 200, acceptLanguage?: string) => {
     // An instance that ended by going on to another journey takes the person there.
     const next = rep.links.next?.href;
     if (next) {
-      if (htmx) return void res.writeHead(200, { 'HX-Redirect': next, 'Cache-Control': 'no-store' }).end();
-      return void res.writeHead(303, { Location: next, 'Cache-Control': 'no-store' }).end();
+      const to = await addressAt(next, acceptLanguage);
+      if (htmx) return void res.writeHead(200, { 'HX-Redirect': to, 'Cache-Control': 'no-store' }).end();
+      return void res.writeHead(303, { Location: to, 'Cache-Control': 'no-store' }).end();
     }
     const warn = (text: string) => log(`warning: ${rep.journey} ${rep.state}: ${text}`);
     const options = { ...opts, warn };
     if (htmx) {
       // htmx swaps only 2xx answers, so a step shown again with a notice is still a 200.
-      send(res, 200, stepSection(rep, options), { 'HX-Replace-Url': rep.links.self?.href ?? '' });
+      // The address follows the step: a new stage shows in the address bar, without a history entry
+      // of its own, since an earlier step cannot be gone back to through history.
+      send(res, 200, stepSection(rep, options), { 'HX-Replace-Url': addressOf(rep, base) });
     } else send(res, status, stepPage(rep, options));
   };
 
@@ -214,9 +233,9 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     }
     const ifMatch = req.headers['if-match'];
     const result = await engine.post(path, values, { acceptLanguage, ifMatch });
-    if (result.kind === 'ok') return sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag });
+    if (result.kind === 'ok') return sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag }, 200, acceptLanguage);
     if (result.kind === 'conflict') {
-      return sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag, notice: { key: 'conflict', tone: 'warning' } }, 412);
+      return sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag, notice: { key: 'conflict', tone: 'warning' } }, 412, acceptLanguage);
     }
 
     const notice = PROBLEM_NOTICES[result.slug];
@@ -236,7 +255,7 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     }
     const errors = new Map((result.problem.errors ?? []).map((e) => [e.field, messages.field(e.message, current.locale)]));
     const tone = result.slug === 'invoke-failed' || keep ? 'critical' : 'warning';
-    sendStep(res, htmx, rep, { locale: current.locale, etag: current.etag, notice: { key: notice, tone }, errors }, result.status);
+    await sendStep(res, htmx, rep, { locale: current.locale, etag: current.etag, notice: { key: notice, tone }, errors }, result.status, acceptLanguage);
   }
 
   // Passes the engine's change stream on to the browser, and closes it when the browser goes.
@@ -331,7 +350,7 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     if (method === 'POST' && (match = path.match(START))) {
       const result = await engine.post(full, {}, { acceptLanguage });
       if (result.kind === 'ok' && result.location) {
-        res.writeHead(303, { Location: result.location }).end();
+        res.writeHead(303, { Location: addressOf(result.rep, base) }).end();
         return true;
       }
       sendError(res, htmx, result.kind === 'problem' ? result.status : 502, result.kind === 'problem' && result.status === 404 ? 'notFound' : 'unavailable', pickLocale(acceptLanguage));
@@ -341,7 +360,12 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     if (method === 'GET' && (match = path.match(INSTANCE))) {
       const result: EngineResult = await engine.get(full, acceptLanguage);
       if (result.kind === 'ok') {
-        sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag });
+        // The page script fetches the step here; a person who comes here is sent to its address.
+        if (!htmx && !result.rep.links.next) {
+          res.writeHead(302, { Location: addressOf(result.rep, base), 'Cache-Control': 'no-store' }).end();
+          return true;
+        }
+        await sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag }, 200, acceptLanguage);
         return true;
       }
       const status = result.kind === 'problem' ? result.status : 502;
@@ -356,6 +380,25 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
 
     if (method === 'GET' && (match = path.match(CHANGES))) {
       await changes(req, res, full);
+      return true;
+    }
+
+    // An instance's address. The stage only says where the instance is: the step shown is always
+    // its current one, and an address with another stage, or none, is sent to the current address.
+    if (method === 'GET' && (match = path.match(ADDRESS)) && !RESERVED.has(match[1]!)) {
+      const result: EngineResult = await engine.get(`${base}/journeys/${match[1]}/instances/${match[2]}`, acceptLanguage);
+      // Not an instance: the path may be the host's.
+      if (result.kind === 'problem' && result.status === 404) return false;
+      if (result.kind !== 'ok') {
+        sendError(res, htmx, result.kind === 'problem' ? result.status : 502, 'unavailable', pickLocale(acceptLanguage));
+        return true;
+      }
+      const address = addressOf(result.rep, base);
+      if (!htmx && !result.rep.links.next && full !== address) {
+        res.writeHead(302, { Location: address, 'Cache-Control': 'no-store' }).end();
+        return true;
+      }
+      await sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag }, 200, acceptLanguage);
       return true;
     }
 

@@ -28,7 +28,7 @@
     },
     "outcome": "success",
     "state": "approved",
-    "version": 1,
+    "version": 2,
     "view": {
       "component": "Confirmation@1",
       "props": {

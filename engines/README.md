@@ -43,6 +43,8 @@ The three hosts in [`hosts/`](../hosts/) read the same environment variables. Pa
 At startup an engine loads every journey and validates it. Any error stops the engine, so the same checks can run in CI. A journey fails validation when:
 
 - `id`, `version`, `locales` or `machine.initial` are missing, or the initial state does not exist.
+- A `path` is not lower-case letters and digits in words joined by single hyphens, is `journeys`, `inspector` or `assets`, which the web renderer serves other things under, or is another journey's path or id. See [Paths and stages](#paths-and-stages).
+- `stages`, when present, is not a list of stages each with an `id` and a list of `states`, two stages have the same id, a stage names a state the journey does not have, or a state is in two stages.
 - A transition, `onError` or `anyState` target names an unknown state, or a transition's `checkRequired` is not `true` or `false`.
 - A guard is not declared in `machine.guards`, or the engine has no implementation for it.
 - An `invoke` names a side effect the engine does not implement.
@@ -141,8 +143,10 @@ The response is the new state's representation.
 | Field | Holds |
 | --- | --- |
 | `journey`, `version` | Journey id and the version the instance runs on |
+| `path` | Where addresses find the journey: its `path` as loaded now, or its id when it has none |
 | `instance` | Instance id |
 | `state` | Current state |
+| `stage` | The stage the current state is in, in the version the instance runs on, or `null` |
 | `outcome` | Only in a final state: its outcome |
 | `view` | The state's view with every copy key resolved, or `null` |
 | `fallback` | Only when the app cannot draw the step: `{ "reason": "update", "components": ["Form@4"] }`, with `view` `null`. See [Fallback steps](#fallback-steps) |
@@ -193,8 +197,8 @@ A preview shows a fallback the same way, with its actions, since it has no insta
 
 | Method and path | Result |
 | --- | --- |
-| `GET /journeys` | `{ "journeys": [ { "id", "name", "version", "links" } ] }` |
-| `GET /journeys/{id}` | Journey summary: `id`, `name`, `version`, `tier`, `channels`, `locales`, `initial`, `states`, `links` |
+| `GET /journeys` | `{ "journeys": [ { "id", "name", "path", "version", "links" } ] }` |
+| `GET /journeys/{id}` | Journey summary: `id`, `name`, `path`, `version`, `tier`, `channels`, `locales`, `initial`, `states`, `links` |
 | `POST /journeys/{id}/instances` | Starts an instance. Optional body: initial context, whose top-level keys must be declared in the journey's `context`. `201`, `Location`, representation |
 | `GET /journeys/{id}/instances/{iid}` | Representation |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Applies an event, as above |
@@ -423,6 +427,12 @@ A provider is implemented like a side effect: it gets the context and a signal, 
 If a provider fails, the instance goes to the state's `onLoadError` instead, and keeps nothing any of the state's providers returned, though it keeps what the transition's `invoke` returned. That state cannot have a `load` of its own or be a decision state, so a failure moves the instance only once. Without `onLoadError`, the transition fails as one whose side effect failed without `onError`: an event is answered `502 invoke-failed`, starting an instance is answered the same and creates nothing, and a timer stays due and is tried again at the next sweep. In each case nothing is saved.
 
 The transition is still one history entry and one analytics event. Its `to` is the state the instance rests in, which is the `onLoadError` state after a failure, and the health dashboard counts that edge as one of the journey's transitions.
+
+### Paths and stages
+
+A journey may have a `path`, such as `"path": "identify-with-bankid"`, which the web renderer shows in its addresses, `/{path}/{instance}/{stage}`. Without one, the journey is found at its id. Wherever a URL takes a journey's `{id}`, the journey's path finds it too: `GET /journeys/identify-with-bankid/instances/3f2a` is the same instance as `GET /journeys/J-015/instances/3f2a`, and an instance is still only found under its own journey. Links and `Location` headers always use the id. An address does not keep a journey's old path, so a path should not change once addresses have been handed out.
+
+A journey's `stages` group its states, in order, for people: the flow chart, the inspector and addresses show them. The representation's `stage` is the stage the current state is in, or `null` for a state in none.
 
 ### Going on to another journey
 

@@ -100,6 +100,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     const journeys = [...engine.journeys.values()].map((j) => ({
       id: j.id,
       name: j.name,
+      path: j.path,
       version: j.version,
       links: { self: { href: `${basePath}/journeys/${j.id}` } },
     }));
@@ -111,6 +112,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     send(res, 200, {
       id: j.id,
       name: j.name,
+      path: j.path,
       version: j.version,
       tier: j.tier,
       channels: j.channels,
@@ -279,6 +281,13 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     );
   }
 
+  // A journey's path names it in a URL as its id does.
+  const journeyParams = (path: string, groups: (string | undefined)[]) => {
+    const params = groups.map((s) => decodeURIComponent(s ?? ''));
+    if (path.startsWith('/journeys/') && params[0]) params[0] = engine.journeyIdFor(params[0]);
+    return params;
+  };
+
   return async (req, res, next) => {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
@@ -289,7 +298,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
       if (!ours && next) return next();
       if (path === '/health') return await health(req, res, url);
       const stream = CHANGES.exec(path);
-      if (stream && req.method === 'GET') return await streamChanges(req, res, stream.slice(1).map((s) => decodeURIComponent(s ?? '')));
+      if (stream && req.method === 'GET') return await streamChanges(req, res, journeyParams(path, stream.slice(1)));
       if (!acceptable(req.headers.accept)) {
         throw new Problem(406, 'not-acceptable', 'Not acceptable', `This server serves ${MEDIA_TYPE}`);
       }
@@ -299,7 +308,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
         if (!m) continue;
         pathMatched = true;
         if (method !== req.method) continue;
-        await handler(req, res, m.slice(1).map((s) => decodeURIComponent(s ?? '')));
+        await handler(req, res, journeyParams(path, m.slice(1)));
         return;
       }
       if (pathMatched) throw new Problem(405, 'method-not-allowed', 'Method not allowed', `${req.method} is not allowed here`);

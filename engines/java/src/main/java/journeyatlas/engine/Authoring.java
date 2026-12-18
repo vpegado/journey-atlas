@@ -85,9 +85,10 @@ final class Authoring {
         List<String> errors = new ArrayList<>(copy.errors);
         errors.addAll(result.errors());
         if (result.journey() != null) {
-            // A draft may go on to a loaded journey, or to itself.
+            // A draft may go on to a loaded journey, or to itself, and its path must not be another journey's.
             Map<String, Journey> with = new java.util.LinkedHashMap<>(journeys);
             with.put(result.journey().id(), result.journey());
+            errors.addAll(JourneyCompiler.pathErrors(result.journey(), with));
             errors.addAll(JourneyCompiler.thenErrors(result.journey(), with));
         }
         if (!errors.isEmpty() || result.journey() == null) return new Draft(null, null, errors);

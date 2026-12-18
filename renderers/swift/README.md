@@ -33,13 +33,15 @@ registry.register("Form", major: 3, props: FormProps.self) { props, context in
 let renderer = JourneyRenderer(
   engine: URL(string: "https://atlas.example.com/atlas")!,
   registry: registry,
-  webBase: URL(string: "https://example.com"),  // for "Continue in the browser"
+  webBase: URL(string: "https://example.com"),  // the web renderer: its addresses, and "Continue in the browser"
   headers: { ["Authorization": "Bearer \(await session.token())"] }
 )
 
 JourneyView(renderer: renderer, start: "J-014")
-JourneyView(renderer: renderer, instance: url.path)  // from a Universal Link
+JourneyView(renderer: renderer, instance: url.absoluteString)  // from a Universal Link
 ```
+
+A Universal Link or App Link is an address of the web renderer, `/{journey path}/{instance}/{stage}` under `webBase`, such as `https://example.com/identify-with-bankid/3f2a/approve`. Pass the link in as it is: the renderer opens the instance it names on the engine, which finds a journey by its path, and shows its current step whatever the stage in the link says. An engine URL, as `onInstance` gives it, opens too. Each step's `address` is where it is on the web.
 
 ### In a sheet or part of a screen
 
@@ -71,7 +73,7 @@ Each registered view gets its decoded props and a `RenderContext`:
 | `binds`, `values` | The fields under this node and their values, for a form's submit |
 | `value(at:)`, `formatted(_:as:currency:)` | A context value, raw or formatted for the step's language |
 
-The engine sends a [fallback step](../../engines/README.md#fallback-steps) when the app lacks a component the step needs, even after stepping down to older versions. The renderer then says the step needs a newer version of the app, and offers **Update the app**, at the app's App Store page, and **Continue in the browser**, at the same instance on the web when `webBase` is set. The step has no actions, and the change stream moves the app on if the step is finished in the browser. The renderer finds the App Store page itself, from the app's bundle ID with Apple's lookup service, the first time a fallback is shown, and keeps it; a build that is not in the App Store has none, and the button is left out. The app makes the same check itself, as a safety net: a node whose component or major version the registry has no view for, or whose props do not decode, shows the same fallback.
+The engine sends a [fallback step](../../engines/README.md#fallback-steps) when the app lacks a component the step needs, even after stepping down to older versions. The renderer then says the step needs a newer version of the app, and offers **Update the app**, at the app's App Store page, and **Continue in the browser**, at the instance's address on the web when `webBase` is set. The step has no actions, and the change stream moves the app on if the step is finished in the browser. The renderer finds the App Store page itself, from the app's bundle ID with Apple's lookup service, the first time a fallback is shown, and keeps it; a build that is not in the App Store has none, and the button is left out. The app makes the same check itself, as a safety net: a node whose component or major version the registry has no view for, or whose props do not decode, shows the same fallback.
 
 ## How it works
 

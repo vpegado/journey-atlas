@@ -57,10 +57,44 @@ test('lists and describes journeys', async () => {
   const j = await call('GET', '/journeys/J-014');
   assert.equal(j.status, 200);
   assert.equal(j.body.id, 'J-014');
-  assert.equal(j.body.version, 10);
+  assert.equal(j.body.version, 11);
   assert.equal(j.body.initial, 'add-client');
   assert.deepEqual([...j.body.states].sort(), ['abandoned', 'add-client', 'confirm-details', 'create-invoice', 'invoice-sent', 'send-failed']);
   assert.deepEqual(j.body.links.instances, { href: '/journeys/J-014/instances', method: 'POST' });
+});
+
+test('a journey\'s path names it in URLs as its id does, and the representation gives its path and stage', async () => {
+  const list = await call('GET', '/journeys');
+  const paths = Object.fromEntries(list.body.journeys.map((j) => [j.id, j.path]));
+  assert.equal(paths['J-015'], 'identify-with-bankid');
+  // A journey without a path is found at its id.
+  assert.equal(paths['J-900'], 'J-900');
+  const j = await call('GET', '/journeys/identify-with-bankid');
+  assert.equal(j.status, 200);
+  assert.equal(j.body.id, 'J-015');
+  assert.equal(j.body.path, 'identify-with-bankid');
+
+  const s = await start('identify-with-bankid');
+  expectState(s, 201, 'choose-device');
+  assert.equal(s.body.journey, 'J-015');
+  assert.equal(s.body.path, 'identify-with-bankid');
+  assert.equal(s.body.stage, 'choose');
+  // Links still use the id.
+  assert.equal(s.body.links.self.href, `/journeys/J-015/instances/${s.body.instance}`);
+  const byPath = `/journeys/identify-with-bankid/instances/${s.body.instance}`;
+  expectState(await call('GET', byPath), 200, 'choose-device');
+  const waiting = await call('POST', `${byPath}/events/other-device`, { body: {} });
+  expectState(waiting, 200, 'waiting-qr');
+  assert.equal(waiting.body.stage, 'approve');
+  assert.equal((await call('GET', `${byPath}/history`)).body.entries.length, 2);
+
+  // A state in no stage has none.
+  const other = await start('J-900');
+  assert.equal(other.body.path, 'J-900');
+  assert.equal(other.body.stage, null);
+  // An instance is only found under its own journey, by id or path.
+  expectProblem(await call('GET', `/journeys/mail/instances/${s.body.instance}`), 404, 'not-found');
+  expectProblem(await call('GET', '/journeys/no-such-path'), 404, 'not-found');
 });
 
 test('unknown resources are 404 problems', async () => {
@@ -86,7 +120,7 @@ test('starting an instance returns the initial step', async () => {
   assert.equal(res.headers.get('content-language'), 'en');
   assert.match(res.headers.get('vary'), /Accept-Language/i);
   assert.equal(rep.journey, 'J-014');
-  assert.equal(rep.version, 10);
+  assert.equal(rep.version, 11);
   assert.equal(rep.outcome, undefined);
   assert.deepEqual(rep.context, {});
   assert.equal(rep.view.component, 'Form@3');
@@ -950,10 +984,10 @@ test('one analytics event per transition', { skip: !process.env.ANALYTICS_FILE &
   assert.deepEqual(
     events.map(({ name, journey, journeyVersion, event, from, to, outcome, channel, client }) => ({ name, journey, journeyVersion, event, from, to, outcome, channel, client })),
     [
-      { name: 'J-014.add-client.start', journey: 'J-014', journeyVersion: 10, event: 'start', from: null, to: 'add-client', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
-      { name: 'J-014.add-client.save', journey: 'J-014', journeyVersion: 10, event: 'save', from: 'add-client', to: 'create-invoice', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
-      { name: 'J-014.create-invoice.next', journey: 'J-014', journeyVersion: 10, event: 'next', from: 'create-invoice', to: 'confirm-details', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
-      { name: 'J-014.confirm-details.send', journey: 'J-014', journeyVersion: 10, event: 'send', from: 'confirm-details', to: 'invoice-sent', outcome: 'success', channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
+      { name: 'J-014.add-client.start', journey: 'J-014', journeyVersion: 11, event: 'start', from: null, to: 'add-client', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
+      { name: 'J-014.add-client.save', journey: 'J-014', journeyVersion: 11, event: 'save', from: 'add-client', to: 'create-invoice', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
+      { name: 'J-014.create-invoice.next', journey: 'J-014', journeyVersion: 11, event: 'next', from: 'create-invoice', to: 'confirm-details', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
+      { name: 'J-014.confirm-details.send', journey: 'J-014', journeyVersion: 11, event: 'send', from: 'confirm-details', to: 'invoice-sent', outcome: 'success', channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
     ],
   );
   for (const e of events) assert.ok(!Number.isNaN(Date.parse(e.at)), e.at);
@@ -1133,7 +1167,7 @@ test('a preview draws a step on the context given, in the language asked for', a
   assert.equal(res.headers.get('etag'), null);
   const p = res.body;
   assert.equal(p.journey, 'J-014');
-  assert.equal(p.version, 10);
+  assert.equal(p.version, 11);
   assert.equal(p.state, 'confirm-details');
   assert.equal(p.outcome, undefined);
   assert.equal(p.instance, undefined);
@@ -1425,6 +1459,15 @@ test('a draft preview of a draft that does not validate is a 422 with its errors
   const res = await draft('preview', { journey, state: 'add-client' });
   expectProblem(res, 422, 'invalid-journey');
   assert.ok(res.body.errors.some((e) => e.includes('nowhere')), JSON.stringify(res.body));
+});
+
+test('a draft\'s path must not be another journey\'s path or id', async () => {
+  const journey = JSON.parse(await readRepoFile('journeys/J-014.json'));
+  assert.deepEqual((await draft('validate', { journey })).body, { errors: [] });
+  for (const [path, says] of [['mail', '"mail" is also J-018\'s path'], ['J-015', 'path must be lower-case'], ['inspector', 'path "inspector" is reserved']]) {
+    const res = await draft('validate', { journey: { ...journey, path } });
+    assert.ok(res.body.errors.some((e) => e.includes(says)), `${path}: ${JSON.stringify(res.body)}`);
+  }
 });
 
 test('drafts check their body', async () => {

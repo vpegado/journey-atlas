@@ -21,7 +21,7 @@
     },
     "outcome": "review",
     "state": "in-review",
-    "version": 1,
+    "version": 2,
     "view": {
       "component": "Notice@1",
       "props": {

@@ -18,6 +18,7 @@ defmodule JourneyAtlas.Router do
   @keep_alive_ms 15_000
 
   plug(:check_accept)
+  plug(:journey_by_path)
   plug(:match)
   plug(:dispatch)
 
@@ -31,6 +32,7 @@ defmodule JourneyAtlas.Router do
           &%{
             "id" => &1.id,
             "name" => &1.name,
+            "path" => &1.path,
             "version" => &1.version,
             "links" => %{"self" => %{"href" => "#{base()}/journeys/#{&1.id}"}}
           }
@@ -47,6 +49,7 @@ defmodule JourneyAtlas.Router do
       send_json(conn, 200, %{
         "id" => j.id,
         "name" => j.name,
+        "path" => j.path,
         "version" => j.version,
         "tier" => j.tier,
         "channels" => j.channels,
@@ -272,6 +275,12 @@ defmodule JourneyAtlas.Router do
   end
 
   # The path within the API, after any base path.
+  # A journey's path names it in a URL as its id does.
+  defp journey_by_path(%{path_info: ["journeys", id_or_path | rest]} = conn, _opts),
+    do: %{conn | path_info: ["journeys", Engine.journey_id_for(id_or_path) | rest]}
+
+  defp journey_by_path(conn, _opts), do: conn
+
   defp path(conn), do: "/" <> Enum.join(conn.path_info, "/")
 
   # The health dashboard serves HTML as well as JSON, and change streams serve events, so they do

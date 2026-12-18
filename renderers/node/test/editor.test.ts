@@ -107,8 +107,8 @@ test('stages, the record, timers and guards', () => {
 
 test('a download bumps the version and puts a history entry at the top', () => {
   const j = forDownload(j014(), { author: 'designer-invoicing', reason: 'Clearer title', date: '2026-12-12' });
-  assert.equal(j.version, 11);
-  assert.deepEqual((j.history as JsonObject[])[0], { version: 11, date: '2026-12-12', author: 'designer-invoicing', reason: 'Clearer title' });
+  assert.equal(j.version, 12);
+  assert.deepEqual((j.history as JsonObject[])[0], { version: 12, date: '2026-12-12', author: 'designer-invoicing', reason: 'Clearer title' });
   assert.deepEqual(Object.keys(j), Object.keys(j014()));
 });
 
@@ -297,10 +297,10 @@ test('an edit session: the page, a change, a refused change, and the download', 
     asked.html = asked.html.replaceAll('&quot;', '"');
     assert.equal(asked.select, 'download');
     assert.match(asked.html, /download="J-014\.json"/);
-    assert.match(asked.html, /version 11/);
+    assert.match(asked.html, /version 12/);
     assert.match(asked.html, /data-diff="add">\+ +"onError": "sending-failed"/);
     assert.match(asked.html, /data-diff="add">\+ +"reason": "Clearer name"/);
-    assert.match(asked.html, /data-diff="remove">- +"version": 10,/);
+    assert.match(asked.html, /data-diff="remove">- +"version": 11,/);
     // A draft that does not validate cannot be downloaded.
     assert.match((await app.post({ draft: broken.draft, op: { op: 'download', author: 'a', reason: 'b' } })).html, /Fix these problems before downloading/);
   } finally {

@@ -37,9 +37,19 @@ public data class Step(
     val etag: String? = null,
     /** The language the engine chose, from `Content-Language`. */
     val language: String = "en",
+    /** Where addresses find the journey: its path, or its id. Null from engines that do not send it. */
+    val path: String? = null,
+    /** The stage the current state is in, or null. */
+    val stage: String? = null,
 ) {
     /** The instance's URL. */
     public val href: String get() = links["self"].orEmpty()
+
+    /**
+     * The instance's address in the web renderer, under its base path: `/{journey path}/{instance}`,
+     * then its stage when it has one, such as `/identify-with-bankid/3f2a/approve`.
+     */
+    public val address: String get() = "/${path ?: journey}/$instance" + (stage?.let { "/$it" } ?: "")
 
     /** Whether the journey has ended. */
     public val finished: Boolean get() = outcome != null
@@ -58,7 +68,7 @@ public data class Step(
                 journey = r.journey, version = r.version, instance = r.instance, state = r.state, outcome = r.outcome,
                 view = r.view, fallback = r.fallback, context = r.context ?: JsonObject(emptyMap()),
                 actions = r.actions.orEmpty().mapValues { it.value.href }, links = r.links.orEmpty().mapValues { it.value.href },
-                etag = etag, language = language ?: "en",
+                etag = etag, language = language ?: "en", path = r.path, stage = r.stage,
             )
         }
 
@@ -83,6 +93,8 @@ public data class Step(
         val version: Int,
         val instance: String,
         val state: String,
+        val path: String? = null,
+        val stage: String? = null,
         val outcome: String? = null,
         val view: ViewNode? = null,
         val fallback: Fallback? = null,

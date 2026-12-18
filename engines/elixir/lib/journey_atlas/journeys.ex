@@ -23,9 +23,70 @@ defmodule JourneyAtlas.Journeys do
     [
       !is_binary(raw["id"]) && "#{id}: id is required",
       !is_integer(raw["version"]) && "#{id}: version must be an integer",
-      !(is_list(raw["locales"]) and raw["locales"] != []) && "#{id}: locales must list at least one locale"
+      !(is_list(raw["locales"]) and raw["locales"] != []) && "#{id}: locales must list at least one locale",
+      path_error(raw["path"], id)
     ]
     |> Enum.filter(& &1)
+  end
+
+  # What a journey's `path` may be: lower-case words joined by single hyphens, and not a path the
+  # web renderer serves other things under.
+  @path ~r/^[a-z0-9]+(?:-[a-z0-9]+)*$/
+  @reserved_paths ["journeys", "inspector", "assets"]
+
+  defp path_error(nil, _id), do: false
+
+  defp path_error(path, id) do
+    cond do
+      not (is_binary(path) and Regex.match?(@path, path)) ->
+        "#{id}: path must be lower-case letters and digits, in words joined by single hyphens"
+
+      path in @reserved_paths ->
+        "#{id}: path \"#{path}\" is reserved"
+
+      true ->
+        false
+    end
+  end
+
+  # A journey's stages, when present: each names states the journey has, and no state is in two.
+  # Returns the stage of each state in one, and the errors.
+  defp check_stages(nil, _id, _state_names), do: {%{}, []}
+
+  defp check_stages(stages, id, _state_names) when not is_list(stages),
+    do: {%{}, ["#{id}: stages must be a list of stages"]}
+
+  defp check_stages(stages, id, state_names) do
+    {stage_of, _ids, errors} =
+      stages
+      |> Enum.with_index()
+      |> Enum.reduce({%{}, MapSet.new(), []}, fn {stage, i}, {stage_of, ids, errors} ->
+        at = "#{id}: stages[#{i}]"
+
+        if is_map(stage) and is_binary(stage["id"]) and stage["id"] != "" and is_list(stage["states"]) do
+          errors = if MapSet.member?(ids, stage["id"]), do: ["#{at}: there is already a stage \"#{stage["id"]}\"" | errors], else: errors
+
+          {stage_of, errors} =
+            Enum.reduce(stage["states"], {stage_of, errors}, fn state, {stage_of, errors} ->
+              cond do
+                not (is_binary(state) and state in state_names) ->
+                  {stage_of, ["#{at}.states: \"#{if is_binary(state), do: state, else: JSON.encode!(state)}\" is not a state" | errors]}
+
+                Map.has_key?(stage_of, state) ->
+                  {stage_of, ["#{at}.states: \"#{state}\" is already in stage \"#{stage_of[state]}\"" | errors]}
+
+                true ->
+                  {Map.put(stage_of, state, stage["id"]), errors}
+              end
+            end)
+
+          {stage_of, MapSet.put(ids, stage["id"]), errors}
+        else
+          {stage_of, ids, ["#{at} must have an id and a list of states" | errors]}
+        end
+      end)
+
+    {stage_of, Enum.reverse(errors)}
   end
 
   defp do_compile(raw, id, machine, schemas, catalog, registry) do
@@ -160,6 +221,8 @@ defmodule JourneyAtlas.Journeys do
     errors = Enum.reverse(loop_errors(id, states)) ++ errors
     errors = Enum.reverse(fallback_errors(id, states)) ++ errors
 
+    {stage_of, stage_errors} = check_stages(raw["stages"], id, state_names)
+    errors = Enum.reverse(stage_errors) ++ errors
     {health, health_errors} = JourneyAtlas.Health.check(raw["health"])
     errors = Enum.reverse(Enum.map(health_errors, &"#{id}: #{&1}")) ++ errors
     errors = Enum.reverse(example_errors(id, raw)) ++ errors
@@ -191,6 +254,8 @@ defmodule JourneyAtlas.Journeys do
          channels: raw["channels"] || [],
          locales: raw["locales"],
          context_keys: Map.keys(raw["context"] || %{}),
+         path: raw["path"] || raw["id"],
+         stage_of: stage_of,
          initial: machine["initial"],
          states: states,
          any_events: any_events,
@@ -427,6 +492,18 @@ defmodule JourneyAtlas.Journeys do
 
       next = Enum.filter(own ++ global, & &1)
       walk(rest ++ next, MapSet.put(reached, name), states, any, timers)
+    end
+  end
+
+  @doc "A journey's path must not be another journey's path or id, or one of the two would never be found."
+  def path_errors(journey, journeys) do
+    for {_, other} <- Enum.sort(journeys), other.id != journey.id, reduce: [] do
+      errors ->
+        cond do
+          other.path == journey.path -> errors ++ ["path: \"#{journey.path}\" is also #{other.id}'s path"]
+          other.id == journey.path -> errors ++ ["path: \"#{journey.path}\" is the id of another journey"]
+          true -> errors
+        end
     end
   end
 

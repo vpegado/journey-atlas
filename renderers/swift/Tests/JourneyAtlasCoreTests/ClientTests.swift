@@ -206,3 +206,34 @@ import Testing
     for (_, table) in Messages.defaults { #expect(Set(table.keys) == Set(Messages.Key.allCases)) }
   }
 }
+
+@Suite struct Addresses {
+  @Test func aStepHasItsAddressInTheWebRenderer() throws {
+    let body = """
+      {"journey": "J-015", "version": 3, "path": "identify-with-bankid", "instance": "3f2a", "state": "waiting-qr",
+       "stage": "approve", "view": null, "context": {}, "actions": {}, "links": {"self": {"href": "/atlas/journeys/J-015/instances/3f2a"}}}
+      """
+    let step = try Step(representation: Data(body.utf8), etag: "\"v2\"", language: "en")
+    #expect(step.path == "identify-with-bankid")
+    #expect(step.stage == "approve")
+    #expect(step.address == "/identify-with-bankid/3f2a/approve")
+    // Without a stage, or from an engine that sends no path.
+    #expect(Step(journey: "J-015", version: 3, instance: "3f2a", state: "done", view: nil).address == "/J-015/3f2a")
+  }
+
+  @Test func aLinkToAnAddressOpensTheInstanceOnTheEngine() {
+    let engine = URL(string: "https://atlas.example.com/atlas")!
+    let client = EngineClient(
+      configuration: EngineConfiguration(engine: engine, web: URL(string: "https://example.com/app")), transport: FakeEngine())
+    let instance = "/atlas/journeys/identify-with-bankid/instances/3f2a"
+    #expect(client.instanceHref("https://example.com/app/identify-with-bankid/3f2a/approve") == instance)
+    #expect(client.instanceHref("/app/identify-with-bankid/3f2a") == instance)
+    // The engine's own URLs, and links that are no address, stay as they are.
+    #expect(client.instanceHref("/atlas/journeys/J-015/instances/3f2a") == "/atlas/journeys/J-015/instances/3f2a")
+    #expect(client.instanceHref("https://example.com/app/help") == "https://example.com/app/help")
+    // Without a web base path, the address starts at the root.
+    let root = EngineClient(
+      configuration: EngineConfiguration(engine: engine, web: URL(string: "https://example.com")), transport: FakeEngine())
+    #expect(root.instanceHref("https://example.com/identify-with-bankid/3f2a/approve?utm=x") == instance)
+  }
+}

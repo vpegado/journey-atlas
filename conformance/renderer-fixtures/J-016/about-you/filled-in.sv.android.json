@@ -42,7 +42,7 @@
       }
     },
     "state": "about-you",
-    "version": 1,
+    "version": 2,
     "view": {
       "children": [
         {

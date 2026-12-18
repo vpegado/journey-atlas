@@ -2,7 +2,8 @@
   "$schema": "https://atlas.example.com/schemas/journey/1.json",
   "id": "J-014",
   "name": "First invoice sent",
-  "version": 10,
+  "path": "send-first-invoice",
+  "version": 11,
   "tier": "golden",
   "lifecycle": "operate",
   "persona": "freelancer",
@@ -253,6 +254,12 @@
     "dashboard": "dashboards/J-014"
   },
   "history": [
+    {
+      "version": 11,
+      "date": "2026-12-18",
+      "author": "pm-invoicing",
+      "reason": "Found at the address /send-first-invoice"
+    },
     {
       "version": 10,
       "date": "2026-12-09",

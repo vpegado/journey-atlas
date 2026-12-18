@@ -35,6 +35,11 @@ final class JourneyCompiler {
         if (!(raw.get("id") instanceof String)) err.add("id is required");
         if (!(raw.get("version") instanceof Integer)) err.add("version must be an integer");
         if (!(raw.get("locales") instanceof List<?> locales) || locales.isEmpty()) err.add("locales must list at least one locale");
+        if (raw.containsKey("path")) {
+            if (!(raw.get("path") instanceof String path) || !PATH.matcher(path).matches()) {
+                err.add("path must be lower-case letters and digits, in words joined by single hyphens");
+            } else if (RESERVED_PATHS.contains(path)) err.add("path \"" + path + "\" is reserved");
+        }
         if (!(raw.get("machine") instanceof Map<?, ?> machineMap) || !(machineMap.get("states") instanceof Map)) {
             err.add("machine.states is required");
             return new Result(null, errors);
@@ -210,6 +215,7 @@ final class JourneyCompiler {
             }
         }
 
+        Map<String, String> stageOf = checkStages(raw.get("stages"), stateNames, err);
         Map<String, Health.Threshold> health = Health.check(raw.get("health"), err::add);
         checkExamples(raw, err);
 
@@ -222,6 +228,8 @@ final class JourneyCompiler {
                 raw.get("channels") instanceof List<?> c ? Json.list(c) : List.of(),
                 Json.list(raw.get("locales")).stream().map(String::valueOf).toList(),
                 List.copyOf(Json.objOrEmpty(raw.get("context")).keySet()),
+                raw.get("path") instanceof String path ? path : id,
+                stageOf,
                 (String) initial,
                 states,
                 anyEvents,
@@ -233,6 +241,48 @@ final class JourneyCompiler {
 
     private interface Errors {
         void add(String message);
+    }
+
+    /** What a journey's {@code path} may be: lower-case words joined by single hyphens. */
+    private static final java.util.regex.Pattern PATH = java.util.regex.Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
+    /** Paths the web renderer serves other things under. */
+    private static final List<String> RESERVED_PATHS = List.of("journeys", "inspector", "assets");
+
+    /** A journey's stages, when present: each names states the journey has, and no state is in two. */
+    private static Map<String, String> checkStages(Object stages, Set<String> stateNames, Errors err) {
+        Map<String, String> stageOf = new LinkedHashMap<>();
+        if (stages == null) return stageOf;
+        if (!(stages instanceof List<?> list)) {
+            err.add("stages must be a list of stages");
+            return stageOf;
+        }
+        Set<String> ids = new HashSet<>();
+        for (int i = 0; i < list.size(); i++) {
+            String at = "stages[" + i + "]";
+            if (!(list.get(i) instanceof Map<?, ?> stage) || !(stage.get("id") instanceof String sid) || sid.isEmpty()
+                    || !(stage.get("states") instanceof List<?> states)) {
+                err.add(at + " must have an id and a list of states");
+                continue;
+            }
+            if (!ids.add(sid)) err.add(at + ": there is already a stage \"" + sid + "\"");
+            for (Object state : states) {
+                if (!(state instanceof String name) || !stateNames.contains(name)) err.add(at + ".states: \"" + state + "\" is not a state");
+                else if (stageOf.containsKey(name)) err.add(at + ".states: \"" + name + "\" is already in stage \"" + stageOf.get(name) + "\"");
+                else stageOf.put(name, sid);
+            }
+        }
+        return stageOf;
+    }
+
+    /** A journey's path must not be another journey's path or id, or one of the two would never be found. */
+    static List<String> pathErrors(Journey journey, Map<String, Journey> journeys) {
+        List<String> errors = new ArrayList<>();
+        for (Journey other : journeys.values()) {
+            if (other.id().equals(journey.id())) continue;
+            if (other.path().equals(journey.path())) errors.add("path: \"" + journey.path() + "\" is also " + other.id() + "'s path");
+            else if (other.id().equals(journey.path())) errors.add("path: \"" + journey.path() + "\" is the id of another journey");
+        }
+        return errors;
     }
 
     /**

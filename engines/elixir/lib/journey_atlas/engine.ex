@@ -50,7 +50,11 @@ defmodule JourneyAtlas.Engine do
         end
       end)
 
-    errors = errors ++ for({_, j} <- Enum.sort(journeys), e <- Journeys.then_errors(j, journeys), do: "#{j.id}: #{e}")
+    errors =
+      errors ++
+        for {_, j} <- Enum.sort(journeys),
+            e <- Journeys.path_errors(j, journeys) ++ Journeys.then_errors(j, journeys),
+            do: "#{j.id}: #{e}"
 
     options = %{
       default_locale: Keyword.get(opts, :default_locale, "en"),
@@ -107,6 +111,17 @@ defmodule JourneyAtlas.Engine do
   def runtime, do: :persistent_term.get(@runtime)
 
   def journeys, do: runtime().journeys
+
+  @doc "The id of the journey an address names, by its id or its path; what it was given when neither matches."
+  def journey_id_for(id_or_path) do
+    journeys = journeys()
+
+    cond do
+      Map.has_key?(journeys, id_or_path) -> id_or_path
+      found = Enum.find(Map.values(journeys), &(&1.path == id_or_path)) -> found.id
+      true -> id_or_path
+    end
+  end
 
   def journey!(id) do
     Map.get(journeys(), id) || raise Problem.new(404, "not-found", "Journey not found", "No journey \"#{id}\"")
@@ -599,8 +614,11 @@ defmodule JourneyAtlas.Engine do
     %{
       "journey" => journey.id,
       "version" => journey.version,
+      # The path of the journey as loaded now, which is where addresses find it.
+      "path" => (Map.get(rt.journeys, journey.id) || journey).path,
       "instance" => instance.id,
       "state" => instance.state,
+      "stage" => Map.get(journey.stage_of, instance.state),
       "context" => instance.context,
       "actions" => actions,
       "links" => %{
@@ -777,8 +795,11 @@ defmodule JourneyAtlas.Engine do
     rt = runtime()
     {catalog, copy_errors} = Copy.new(rt.catalogs ++ if(copy == nil, do: [], else: [copy]))
 
-    # A draft may go on to a loaded journey, or to itself.
-    then_errors = fn journey -> Journeys.then_errors(journey, Map.put(journeys(), journey.id, journey)) end
+    # A draft may go on to a loaded journey, or to itself, and its path must not be another journey's.
+    then_errors = fn journey ->
+      journeys = Map.put(journeys(), journey.id, journey)
+      Journeys.path_errors(journey, journeys) ++ Journeys.then_errors(journey, journeys)
+    end
 
     case {copy_errors, Journeys.compile(raw, rt.schemas, catalog, rt.registry)} do
       {[], {:ok, journey}} -> if then_errors.(journey) == [], do: {:ok, journey, catalog}, else: {:error, then_errors.(journey)}

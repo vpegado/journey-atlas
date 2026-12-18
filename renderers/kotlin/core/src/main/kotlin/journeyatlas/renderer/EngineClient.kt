@@ -14,6 +14,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -43,6 +44,11 @@ public data class EngineConfiguration(
      * engine records which apps fall behind. Not sent when null.
      */
     val client: String? = null,
+    /**
+     * The web renderer's URL with its base path, such as `https://example.com`, so an address of
+     * its, such as one from an App Link, opens here too. Null when the host has none.
+     */
+    val web: String? = null,
 )
 
 /** Why a request to the engine did not give a step. */
@@ -73,6 +79,9 @@ public sealed interface EventResult {
  * The engine's JSON API, as the journey model uses it. Without an [OkHttpClient] of the host's, it
  * makes its own on the first request, so a model that only previews a step never needs one.
  */
+/** An engine instance URL: `/journeys/{journey}/instances/{instance}`, anywhere in a path. */
+private val INSTANCE_URL = Regex("/journeys/[^/]+/instances/[^/]+")
+
 public class EngineClient(
     public val configuration: EngineConfiguration,
     http: OkHttpClient? = null,
@@ -82,6 +91,22 @@ public class EngineClient(
 
     /** A link from a representation, which is a path, resolved against the engine's URL. */
     public fun url(href: String): HttpUrl = engine.resolve(href) ?: engine
+
+    /**
+     * The engine URL of the instance a link names. A link to the engine's instance URL is that URL.
+     * A link to an address in the web renderer, `/{journey path}/{instance}/{stage}` under its base
+     * path, is the instance's URL on the engine, which finds a journey by its path too. Other links
+     * are left as they are.
+     */
+    public fun instanceHref(link: String): String {
+        val path = link.toHttpUrlOrNull()?.encodedPath ?: link.substringBefore('?').substringBefore('#')
+        if (INSTANCE_URL.containsMatchIn(path)) return link
+        val webBase = configuration.web?.toHttpUrlOrNull()?.encodedPath?.trimEnd('/').orEmpty()
+        val rest = if (webBase.isNotEmpty() && path.startsWith("$webBase/")) path.removePrefix(webBase) else path
+        val segments = rest.split('/').filter { it.isNotEmpty() }
+        if (segments.size !in 2..3) return link
+        return "${engine.encodedPath.trimEnd('/')}/journeys/${segments[0]}/instances/${segments[1]}"
+    }
 
     private suspend fun request(url: HttpUrl, accept: String = MEDIA_TYPE): Request.Builder {
         val b = Request.Builder().url(url)

@@ -35,11 +35,15 @@ public struct Step: Sendable, Equatable {
   public let etag: String?
   /// The language the engine chose, from `Content-Language`.
   public let language: String
+  /// Where addresses find the journey: its path, or its id. Nil from engines that do not send it.
+  public let path: String?
+  /// The stage the current state is in, or nil.
+  public let stage: String?
 
   public init(
     journey: String, version: Int, instance: String, state: String, outcome: String? = nil, view: ViewNode?,
     fallback: Fallback? = nil, context: JSONValue = [:], actions: [String: String] = [:], links: [String: String] = [:], etag: String? = nil,
-    language: String = "en"
+    language: String = "en", path: String? = nil, stage: String? = nil
   ) {
     self.journey = journey
     self.version = version
@@ -53,6 +57,8 @@ public struct Step: Sendable, Equatable {
     self.links = links
     self.etag = etag
     self.language = language
+    self.path = path
+    self.stage = stage
   }
 
   /// Decodes a representation, as the engine sends it as `application/vnd.journey-atlas+json`.
@@ -63,6 +69,8 @@ public struct Step: Sendable, Equatable {
       let version: Int
       let instance: String
       let state: String
+      let path: String?
+      let stage: String?
       let outcome: String?
       let view: ViewNode?
       let fallback: Fallback?
@@ -74,12 +82,16 @@ public struct Step: Sendable, Equatable {
     self.init(
       journey: r.journey, version: r.version, instance: r.instance, state: r.state, outcome: r.outcome, view: r.view,
       fallback: r.fallback, context: r.context ?? [:], actions: (r.actions ?? [:]).mapValues(\.href), links: (r.links ?? [:]).mapValues(\.href),
-      etag: etag, language: language ?? "en"
+      etag: etag, language: language ?? "en", path: r.path, stage: r.stage
     )
   }
 
   /// The instance's URL.
   public var href: String { links["self"] ?? "" }
+
+  /// The instance's address in the web renderer, under its base path: `/{journey path}/{instance}`,
+  /// then its stage when it has one, such as `/identify-with-bankid/3f2a/approve`.
+  public var address: String { "/\(path ?? journey)/\(instance)" + (stage.map { "/\($0)" } ?? "") }
 
   /// Whether the journey has ended.
   public var finished: Bool { outcome != nil }

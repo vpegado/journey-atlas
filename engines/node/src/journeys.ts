@@ -29,6 +29,10 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
   if (!Number.isInteger(raw.version)) err('version must be an integer');
   const locales = Array.isArray(raw.locales) ? raw.locales.map(String) : [];
   if (locales.length === 0) err('locales must list at least one locale');
+  if (raw.path !== undefined) {
+    if (typeof raw.path !== 'string' || !PATH.test(raw.path)) err('path must be lower-case letters and digits, in words joined by single hyphens');
+    else if (RESERVED_PATHS.includes(raw.path)) err(`path "${raw.path}" is reserved`);
+  }
   const machine = raw.machine;
   if (!isPlainObject(machine) || !isPlainObject(machine.states)) {
     err('machine.states is required');
@@ -210,6 +214,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     }
   }
 
+  const stageOf = checkStages(raw.stages, stateNames, err);
   const health = checkHealth(raw.health, err);
   checkExamples(raw.examples, 'examples', contextKeys, err);
   // A state's own examples sit beside the journey's, so their names must not repeat the journey's.
@@ -233,6 +238,8 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     channels: Array.isArray(raw.channels) ? raw.channels : [],
     locales,
     contextKeys: Object.keys(asObject(raw.context)),
+    path: typeof raw.path === 'string' ? raw.path : id,
+    stageOf,
     initial: initial as string,
     states,
     anyEvents,
@@ -241,6 +248,37 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     raw,
   };
   return { journey: { ...base, machine: buildMachine(base, registry) }, errors: [] };
+}
+
+/** What a journey's `path` may be: lower-case words joined by single hyphens. */
+const PATH = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** Paths the web renderer serves other things under. */
+const RESERVED_PATHS = ['journeys', 'inspector', 'assets'];
+
+// A journey's stages, when present: each names states the journey has, and no state is in two.
+function checkStages(stages: Json | undefined, stateNames: string[], err: (msg: string) => void): Record<string, string> {
+  const stageOf: Record<string, string> = {};
+  if (stages === undefined) return stageOf;
+  if (!Array.isArray(stages)) {
+    err('stages must be a list of stages');
+    return stageOf;
+  }
+  const ids = new Set<string>();
+  stages.forEach((stage, i) => {
+    const at = `stages[${i}]`;
+    if (!isPlainObject(stage) || typeof stage.id !== 'string' || stage.id === '' || !Array.isArray(stage.states)) {
+      err(`${at} must have an id and a list of states`);
+      return;
+    }
+    if (ids.has(stage.id)) err(`${at}: there is already a stage "${stage.id}"`);
+    ids.add(stage.id);
+    for (const state of stage.states) {
+      if (typeof state !== 'string' || !stateNames.includes(state)) err(`${at}.states: "${String(state)}" is not a state`);
+      else if (stageOf[state] !== undefined) err(`${at}.states: "${state}" is already in stage "${stageOf[state]}"`);
+      else stageOf[state] = stage.id;
+    }
+  });
+  return stageOf;
 }
 
 // A journey's or a state's examples, at `at`: named contexts for previews, each using only keys the journey declares.
@@ -313,6 +351,17 @@ function buildMachine(journey: Omit<Journey, 'machine'>, registry: Registry): An
   // The machine's shape comes from data, so XState cannot type it statically.
   const config = { id: journey.id, initial: journey.initial, context: {}, on: rootOn, states };
   return setup({ guards } as never).createMachine(config as never) as unknown as AnyStateMachine;
+}
+
+/** A journey's path must not be another journey's path or id, or one of the two would never be found. */
+export function pathErrors(journey: Journey, journeys: Map<string, Journey>): string[] {
+  const errors: string[] = [];
+  for (const other of journeys.values()) {
+    if (other.id === journey.id) continue;
+    if (other.path === journey.path) errors.push(`path: "${journey.path}" is also ${other.id}'s path`);
+    else if (other.id === journey.path) errors.push(`path: "${journey.path}" is the id of another journey`);
+  }
+  return errors;
 }
 
 /** Where a journey's final states go on to: each journey must be among those given, and take the context it is given. */

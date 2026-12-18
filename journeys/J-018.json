@@ -2,7 +2,8 @@
   "$schema": "https://atlas.example.com/schemas/journey/1.json",
   "id": "J-018",
   "name": "Mail read and filed",
-  "version": 1,
+  "path": "mail",
+  "version": 2,
   "tier": "supporting",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -598,6 +599,12 @@
       "date": "2026-12-15",
       "author": "pm-workspace",
       "reason": "First version, against the simulated mail service, on the web only"
+    },
+    {
+      "version": 2,
+      "date": "2026-12-18",
+      "author": "pm-workspace",
+      "reason": "Found at the address /mail"
     }
   ]
 }

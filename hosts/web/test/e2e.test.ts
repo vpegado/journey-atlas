@@ -75,13 +75,15 @@ const ifMatch = (html: string) => JSON.parse(decode(html.match(/hx-headers="([^"
 const actions = (html: string) => JSON.parse(decode(html.match(/data-actions="([^"]*)"/)![1]!)) as Record<string, string>;
 const decode = (s: string) => s.replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
 
-async function start(lang: string): Promise<{ path: string; html: string }> {
+/** Starts J-014: the page at the instance's address, and the instance's URL on the engine. */
+async function start(lang: string): Promise<{ path: string; self: string; html: string }> {
   const res = await fetch(`${base}/journeys/J-014/instances`, { method: 'POST', redirect: 'manual', headers: { 'Accept-Language': lang } });
   assert.equal(res.status, 303);
   const path = res.headers.get('location')!;
+  assert.match(path, /^\/send-first-invoice\/[0-9a-f]+\/set-up$/);
   const page = await fetch(`${base}${path}`, { headers: { 'Accept-Language': lang } });
   assert.equal(page.status, 200);
-  return { path, html: await page.text() };
+  return { path, self: `/journeys/J-014/instances/${path.split('/')[2]}`, html: await page.text() };
 }
 
 async function act(html: string, action: string, values: object, lang: string, etag = ifMatch(html)) {
@@ -112,7 +114,7 @@ test('the start page lists the journeys, and serves the assets', async () => {
 
 test('J-014 from start to sent, in Swedish', async () => {
   const lang = 'sv-SE';
-  const { path, html: first } = await start(lang);
+  const { path, self, html: first } = await start(lang);
   assert.match(first, /<!doctype html>/);
   assert.match(first, /<title>[^<]+<\/title>/);
   assert.ok(first.includes('data-state="add-client"'));
@@ -122,7 +124,14 @@ test('J-014 from start to sent, in Swedish', async () => {
   const created = await act(first, 'save', { 'client.name': 'Acme AB', 'client.email': 'billing@acme.example' }, lang);
   assert.equal(created.status, 200);
   assert.ok(!created.html.startsWith('<!doctype'), 'htmx gets the section alone');
-  assert.equal(created.headers.get('hx-replace-url'), path);
+  // The address follows the instance into its next stage.
+  const invoice = path.replace(/\/set-up$/, '/invoice');
+  assert.equal(created.headers.get('hx-replace-url'), invoice);
+  for (const old of [path, self, path.replace(/\/set-up$/, '')]) {
+    const moved = await fetch(`${base}${old}`, { redirect: 'manual' });
+    assert.equal(moved.status, 302, old);
+    assert.equal(moved.headers.get('location'), invoice, old);
+  }
   assert.ok(created.html.includes('data-state="create-invoice"'));
   assert.ok(created.html.includes('add-label="Lägg till rad"'));
 
@@ -221,7 +230,7 @@ test('J-015: BankID on another device, polled until identified, in Swedish', asy
   // Identified, J-015 goes on to the mailbox, J-018, and the browser follows.
   const done = await act(poll2.html, 'collect', {}, lang);
   const mailbox = done.headers.get('hx-redirect')!;
-  assert.match(mailbox, /^\/journeys\/J-018\/instances\/[0-9a-f]+$/);
+  assert.match(mailbox, /^\/mail\/[0-9a-f]+\/browse$/);
   const identified = await fetch(`${base}${path}`, { redirect: 'manual' });
   assert.equal(identified.status, 303);
   assert.equal(identified.headers.get('location'), mailbox);
@@ -241,9 +250,9 @@ test('J-015: cancelling goes back to the device choice', async () => {
 });
 
 test('the change stream passes the engine versions on to the browser', async () => {
-  const { path, html } = await start('en');
+  const { self, html } = await start('en');
   const controller = new AbortController();
-  const res = await fetch(`${base}${path}/changes`, { signal: controller.signal });
+  const res = await fetch(`${base}${self}/changes`, { signal: controller.signal });
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type')!, /^text\/event-stream/);
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -369,10 +378,10 @@ test('the editor: J-014 with a changed title validates, previews with the new te
   const lines = [...decode(asked.html).matchAll(/data-diff="(?:add|remove)">([^<]*)/g)].map((m) => m[1]!.replace(/^([-+])\s+/, '$1 '));
   // The journey file: the version and a history entry, and nothing else. The catalog: the one title.
   assert.deepEqual(lines, [
-    '- "version": 10,',
-    '+ "version": 11,',
+    '- "version": 11,',
+    '+ "version": 12,',
     '+ {',
-    '+ "version": 11,',
+    '+ "version": 12,',
     `+ "date": "${new Date().toISOString().slice(0, 10)}",`,
     '+ "author": "designer-invoicing",',
     '+ "reason": "A friendlier title"',

@@ -68,8 +68,12 @@ export interface Fallback {
 export interface Representation {
   journey: string;
   version: number;
+  /** Where addresses find the journey: its path, or its id when it has none. */
+  path: string;
   instance: string;
   state: string;
+  /** The stage the current state is in, or null. */
+  stage: string | null;
   outcome?: string | null;
   view: ViewNode | null;
   /** Instead of a view, when the app lacks a component the step needs. */
@@ -184,6 +188,13 @@ export class Engine {
   /** Reports an error the engine handles itself, to the host's onError. */
   reportError(error: unknown, what: string): void {
     this.onError(error, what);
+  }
+
+  /** The id of the journey an address names, by its id or its path; what it was given when neither matches. */
+  journeyIdFor(idOrPath: string): string {
+    if (this.journeys.has(idOrPath)) return idOrPath;
+    for (const j of this.journeys.values()) if (j.path === idOrPath) return j.id;
+    return idOrPath;
   }
 
   journey(id: string): Journey {
@@ -533,8 +544,11 @@ export class Engine {
     return {
       journey: journey.id,
       version: journey.version,
+      // The path of the journey as loaded now, which is where addresses find it.
+      path: this.journeys.get(journey.id)?.path ?? journey.path,
       instance: instance.id,
       state: instance.state,
+      stage: journey.stageOf[instance.state] ?? null,
       ...(state.final ? { outcome: state.outcome } : {}),
       ...step,
       context: instance.context,

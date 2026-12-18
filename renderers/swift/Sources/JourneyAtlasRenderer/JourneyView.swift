@@ -9,7 +9,8 @@
   public struct JourneyRenderer: Sendable {
     public let client: EngineClient
     public let registry: ComponentRegistry
-    /// The web renderer's URL. A step the app cannot draw offers to continue there, at the same path.
+    /// The web renderer's URL with its base path. A step the app cannot draw offers to continue there,
+    /// at the instance's address, and the web renderer's addresses, such as from a Universal Link, open here.
     public let webBase: URL?
     public let messages: Messages
     /// The last step of each instance this renderer showed, so opening one again shows it at once.
@@ -30,7 +31,7 @@
     ) {
       let configuration = EngineConfiguration(
         engine: engine, channel: channel, languages: languages, components: registry.components, client: client,
-        headers: headers)
+        headers: headers, web: webBase)
       self.client = EngineClient(configuration: configuration, transport: transport)
       self.appStore = AppStore(transport: transport)
       self.registry = registry
@@ -44,7 +45,7 @@
   ///
   /// ```swift
   /// JourneyView(renderer: renderer, start: "J-014")
-  /// JourneyView(renderer: renderer, instance: url.path)   // from a Universal Link
+  /// JourneyView(renderer: renderer, instance: url.absoluteString)   // from a Universal Link
   /// ```
   ///
   /// In a sheet or in part of a screen, ``onInstance(_:)`` keeps the instance so it can be opened
@@ -192,7 +193,9 @@
     }
 
     private func browserLink(_ step: Step) -> (String, () -> Void)? {
-      guard let base = renderer.webBase, let url = URL(string: step.href, relativeTo: base)?.absoluteURL else { return nil }
+      guard let base = renderer.webBase,
+        let url = URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + step.address)
+      else { return nil }
       return (model.text(.continueInBrowser), { openURL(url) })
     }
 

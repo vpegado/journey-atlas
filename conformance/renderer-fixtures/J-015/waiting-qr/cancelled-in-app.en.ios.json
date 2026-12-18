@@ -36,7 +36,7 @@
       }
     },
     "state": "waiting-qr",
-    "version": 2,
+    "version": 3,
     "view": {
       "children": [
         {

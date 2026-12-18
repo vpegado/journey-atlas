@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/vpegado/journey-atlas/compare/v0.23.0...v0.24.0) (2026-12-18)
+
+
+### Features
+
+* show journey instances at readable addresses, /{path}/{instance}/{stage} ([b7a2a84](https://github.com/vpegado/journey-atlas/commit/b7a2a8418762c8e88962eca06b4c4b2a5840d5aa0d0440c88ec08c6e264df750))
+
 ## [0.23.0](https://github.com/vpegado/journey-atlas/compare/v0.22.0...v0.23.0) (2026-12-15)
 
 

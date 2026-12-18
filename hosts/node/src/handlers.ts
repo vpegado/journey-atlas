@@ -41,6 +41,9 @@ export const guards: Record<string, Guard> = {
   screeningNeedsReview: (ctx) => getPath(ctx, 'screening.status') === 'review',
   explanationIsComplete: (ctx) => filled(ctx, 'explanation.origin') && filled(ctx, 'explanation.details'),
   draftIsComplete: (ctx) => filled(ctx, 'mail.draft.to') && filled(ctx, 'mail.draft.subject'),
+  folderIsSent: (ctx) => getPath(ctx, 'mail.folder') === 'sent',
+  folderIsArchive: (ctx) => getPath(ctx, 'mail.folder') === 'archive',
+  folderIsTrash: (ctx) => getPath(ctx, 'mail.folder') === 'trash',
 };
 
 // The simulated BankID service. See "Guards and side effects for J-015" in engines/README.md.

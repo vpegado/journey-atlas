@@ -53,7 +53,10 @@ final class Handlers {
             Map.entry("screeningCleared", ctx -> "cleared".equals(Json.getPath(ctx, "screening.status"))),
             Map.entry("screeningNeedsReview", ctx -> "review".equals(Json.getPath(ctx, "screening.status"))),
             Map.entry("explanationIsComplete", ctx -> filled(ctx, "explanation.origin") && filled(ctx, "explanation.details")),
-            Map.entry("draftIsComplete", ctx -> filled(ctx, "mail.draft.to") && filled(ctx, "mail.draft.subject")));
+            Map.entry("draftIsComplete", ctx -> filled(ctx, "mail.draft.to") && filled(ctx, "mail.draft.subject")),
+            Map.entry("folderIsSent", ctx -> "sent".equals(Json.getPath(ctx, "mail.folder"))),
+            Map.entry("folderIsArchive", ctx -> "archive".equals(Json.getPath(ctx, "mail.folder"))),
+            Map.entry("folderIsTrash", ctx -> "trash".equals(Json.getPath(ctx, "mail.folder"))));
 
     /** Side effects return a result to merge into the context, or throw ServiceException. */
     private static final Map<String, Service> OTHER_SERVICES = Map.of(

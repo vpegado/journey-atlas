@@ -408,7 +408,7 @@ test('identifying with BankID goes on to the mailbox, J-018, with who was identi
   assert.equal(again.body.links.next.href, done.body.links.next.href);
 
   const mail = await call('GET', done.body.links.next.href, { headers: { 'Accept-Language': 'sv' } });
-  expectState(mail, 200, 'mailbox');
+  expectState(mail, 200, 'inbox');
   assert.equal(mail.body.journey, 'J-018');
   assert.equal(mail.body.view.props.title, 'E-post för Test Testsson');
   assert.deepEqual(mail.body.context.identity, { personalNumber: '190001010000', name: 'Test Testsson', givenName: 'Test', surname: 'Testsson' });
@@ -416,7 +416,7 @@ test('identifying with BankID goes on to the mailbox, J-018, with who was identi
   assert.equal(mail.body.context.mail.signedIn, 'yes');
   assert.equal(mail.body.links.next, undefined);
   const history = await call('GET', mail.body.links.history.href);
-  assert.deepEqual(history.body.entries.map((e) => [e.event, e.from, e.to]), [['start', null, 'mailbox']]);
+  assert.deepEqual(history.body.entries.map((e) => [e.event, e.from, e.to]), [['start', null, 'inbox']]);
 
   // Started on its own, the mailbox belongs to nobody in particular.
   const alone = await start('J-018', undefined, { 'Accept-Language': 'sv' });
@@ -599,7 +599,8 @@ const folder = (rep, name) => fire(rep.body, 'folder', { 'mail.folder': name });
 
 test('mail: the inbox lists its messages newest first, with unread counts', async () => {
   const s = await start('J-018', undefined, { 'Accept-Language': 'sv' });
-  expectState(s, 201, 'mailbox');
+  expectState(s, 201, 'inbox');
+  assert.equal(s.body.stage, 'inbox');
   assert.deepEqual(listed(s), ['m-1', 'm-2', 'm-3', 'm-4']);
   assert.deepEqual(s.body.context.mail.list[0], {
     id: 'm-1', title: 'Ada Lind', subtitle: 'Lunch on Friday?', date: '2026-12-14', unread: true,
@@ -616,12 +617,14 @@ test('mail: the inbox lists its messages newest first, with unread counts', asyn
 test('mail: choosing a folder lists its messages, and an unknown one the inbox', async () => {
   const s = await start('J-018');
   const sent = await folder(s, 'sent');
-  expectState(sent, 200, 'mailbox');
+  expectState(sent, 200, 'sent');
+  assert.equal(sent.body.stage, 'sent');
   assert.equal(sent.body.context.mail.folder, 'sent');
   assert.deepEqual(listed(sent), ['m-5', 'm-6']);
   // In Sent, a message is listed by whom it went to.
   assert.deepEqual(sent.body.context.mail.list.map((m) => m.title), ['Ada Lind', 'Bo Ek']);
   const unknown = await folder(sent, 'spam');
+  expectState(unknown, 200, 'inbox');
   assert.equal(unknown.body.context.mail.folder, 'inbox');
   assert.deepEqual(listed(unknown), ['m-1', 'm-2', 'm-3', 'm-4']);
   expectProblem(await fire(unknown.body, 'folder', { 'mail.folder': 3 }), 422, 'invalid-input');
@@ -639,17 +642,21 @@ test('mail: opening a message shows it and marks it read', async () => {
   // The sidebar's counts follow at once.
   assert.deepEqual(reading.body.context.mail.unread, { inbox: 1, sent: 0, archive: 0, trash: 1 });
   const back = await fire(reading.body, 'back');
-  expectState(back, 200, 'mailbox');
+  expectState(back, 200, 'inbox');
   assert.equal(back.body.context.mail.list[0].unread, false);
   assert.deepEqual(back.body.context.mail.unread, { inbox: 1, sent: 0, archive: 0, trash: 1 });
   // From a message, the sidebar still leads to another folder.
-  assert.deepEqual(listed(await folder(await open(back, 'm-2'), 'archive')), ['m-7', 'm-8']);
+  const archive = await folder(await open(back, 'm-2'), 'archive');
+  expectState(archive, 200, 'archive');
+  assert.deepEqual(listed(archive), ['m-7', 'm-8']);
+  // Going back from a message leads to the folder it was opened in.
+  expectState(await fire((await open(archive, 'm-7')).body, 'back'), 200, 'archive');
 });
 
 test('mail: archiving moves a message to the archive, where archiving it again keeps it', async () => {
   const s = await start('J-018');
   const archived = await fire((await open(s, 'm-1')).body, 'archive');
-  expectState(archived, 200, 'mailbox');
+  expectState(archived, 200, 'inbox');
   assert.deepEqual(listed(archived), ['m-2', 'm-3', 'm-4']);
   const archive = await folder(archived, 'archive');
   assert.deepEqual(listed(archive), ['m-1', 'm-7', 'm-8']);
@@ -660,7 +667,7 @@ test('mail: archiving moves a message to the archive, where archiving it again k
 test('mail: deleting moves a message to the trash, and deleting it there removes it', async () => {
   const s = await start('J-018');
   const deleted = await fire((await open(s, 'm-3')).body, 'delete');
-  expectState(deleted, 200, 'mailbox');
+  expectState(deleted, 200, 'inbox');
   assert.deepEqual(listed(deleted), ['m-1', 'm-2', 'm-4']);
   const trash = await folder(deleted, 'trash');
   assert.deepEqual(listed(trash), ['m-3', 'm-9']);
@@ -673,7 +680,7 @@ test('mail: a message that is not there shows a notice', async () => {
   const s = await start('J-018');
   const missing = await open(s, 'm-404');
   expectState(missing, 200, 'not-found');
-  expectState(await fire(missing.body, 'back'), 200, 'mailbox');
+  expectState(await fire(missing.body, 'back'), 200, 'inbox');
 });
 
 test('mail: a mail service error can be tried again', async () => {
@@ -699,7 +706,7 @@ test('mail: a new message is sent from whoever is identified, and filed in Sent'
   expectProblem(await fire(composing.body, 'send', { 'mail.draft.to': 'ada.lind@example.com' }), 422, 'invalid-input');
 
   const sent = await fire(composing.body, 'send', DRAFT);
-  expectState(sent, 200, 'mailbox');
+  expectState(sent, 200, 'sent');
   assert.equal(sent.body.context.mail.folder, 'sent');
   assert.deepEqual(listed(sent), ['m-10', 'm-5', 'm-6']);
   const today = new Date().toISOString().slice(0, 10);
@@ -730,7 +737,7 @@ test('mail: a message that fails to send is kept, and cancelling throws it away'
   assert.deepEqual(back.body.context.mail.draft, { to: ' ada.lind@example.com ', subject: 'Re: Lunch on Friday?', body: 'Hi Ada,\n\nFriday works.\n\nKim' });
   // Cancelling, or choosing a folder, needs no To or Subject, and clears the draft.
   const cancelled = await fire(back.body, 'cancel');
-  expectState(cancelled, 200, 'mailbox');
+  expectState(cancelled, 200, 'inbox');
   assert.equal(cancelled.body.context.mail.draft, null);
   assert.deepEqual(listed(cancelled), ['m-1', 'm-2', 'm-3', 'm-4']);
   const reopened = await fire(cancelled.body, 'compose');
@@ -741,7 +748,7 @@ test('mail: a message that fails to send is kept, and cancelling throws it away'
   const kept = await fire((await call('GET', reopened.body.links.self.href)).body, 'compose');
   expectState(kept, 200, 'composing');
   const typed = await fire(reopened.body, 'folder', { 'mail.folder': 'archive' });
-  expectState(typed, 200, 'mailbox');
+  expectState(typed, 200, 'archive');
   assert.equal(typed.body.context.mail.folder, 'archive');
 });
 

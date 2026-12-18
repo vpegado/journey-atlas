@@ -230,12 +230,12 @@ test('J-015: BankID on another device, polled until identified, in Swedish', asy
   // Identified, J-015 goes on to the mailbox, J-018, and the browser follows.
   const done = await act(poll2.html, 'collect', {}, lang);
   const mailbox = done.headers.get('hx-redirect')!;
-  assert.match(mailbox, /^\/mail\/[0-9a-f]+\/browse$/);
+  assert.match(mailbox, /^\/mail\/[0-9a-f]+\/inbox$/);
   const identified = await fetch(`${base}${path}`, { redirect: 'manual' });
   assert.equal(identified.status, 303);
   assert.equal(identified.headers.get('location'), mailbox);
   const mail = await (await fetch(`${base}${mailbox}`, { headers: { 'Accept-Language': lang } })).text();
-  assert.ok(mail.includes('data-state="mailbox"'));
+  assert.ok(mail.includes('data-state="inbox"'));
   assert.ok(mail.includes('<ds-split-view data-step data-layout="wide" heading="E-post för Test Testsson"'));
 });
 
@@ -331,8 +331,8 @@ test('the inspector shows every state of J-014 to J-018 with the design system, 
   const confirm = await get('/inspector/journeys/J-014/states/confirm-details/frame?locale=sv&example=filled-in');
   assert.ok(confirm.includes('heading="Kontrollera din faktura"'));
   assert.ok(confirm.includes('12'), 'the example amount is shown');
-  // J-018's mailbox: the example's messages reach the list, and the opened one the article.
-  const inbox = await get('/inspector/journeys/J-018/states/mailbox/frame?locale=sv&example=inbox');
+  // J-018's inbox: the example's messages reach the list, and the opened one the article.
+  const inbox = await get('/inspector/journeys/J-018/states/inbox/frame?locale=sv&example=inbox');
   assert.match(inbox, /<ds-split-view data-step data-layout="wide" heading="E-post">/);
   assert.match(inbox, /<ds-nav-item value="inbox" count="2">Inkorg<\/ds-nav-item>/);
   assert.match(inbox, /<ds-item-list items="\[\{&quot;id&quot;:&quot;m-1&quot;/);

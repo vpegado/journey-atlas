@@ -522,5 +522,6 @@ J-018 is a mailbox against a simulated mail service. The mailbox is in the insta
 | `mail.archive` | Fails when `mail.scenario`, which only the initial context can set, is `error`, or when no message is `mail.open`. Otherwise moves it to `archive`, where it stays if it is there already, and returns `messages` |
 | `mail.delete` | Fails as `mail.archive` does. Otherwise moves the message to `trash`, or removes it when it is there already, and returns `messages` |
 | `draftIsComplete` | `mail.draft.to` and `mail.draft.subject` are filled |
+| `folderIsSent`, `folderIsArchive`, `folderIsTrash` | `mail.folder` is `sent`, `archive` or `trash` |
 | `mail.send` | Fails when `mail.scenario` is `error`. Otherwise adds a message to `sent`: its `id` is `m-` and one more than the highest number among the ids, `from` is `identity.name` when it is filled and `Kim Berg` otherwise, `to`, `subject` and `body` are `mail.draft`'s, each without spaces at either end and empty when missing, `date` is today's in UTC, and `unread` is `false`. Returns `messages`, `folder` `sent` and `draft` `null` |
 | `mail.discard` | Returns `draft` `null` |

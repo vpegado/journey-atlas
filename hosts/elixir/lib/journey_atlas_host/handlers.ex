@@ -52,7 +52,10 @@ defmodule JourneyAtlasHost.Handlers do
       "screeningCleared" => fn ctx -> Util.get_path(ctx, "screening.status") == "cleared" end,
       "screeningNeedsReview" => fn ctx -> Util.get_path(ctx, "screening.status") == "review" end,
       "explanationIsComplete" => fn ctx -> filled?(ctx, "explanation.origin") and filled?(ctx, "explanation.details") end,
-      "draftIsComplete" => fn ctx -> filled?(ctx, "mail.draft.to") and filled?(ctx, "mail.draft.subject") end
+      "draftIsComplete" => fn ctx -> filled?(ctx, "mail.draft.to") and filled?(ctx, "mail.draft.subject") end,
+      "folderIsSent" => fn ctx -> Util.get_path(ctx, "mail.folder") == "sent" end,
+      "folderIsArchive" => fn ctx -> Util.get_path(ctx, "mail.folder") == "archive" end,
+      "folderIsTrash" => fn ctx -> Util.get_path(ctx, "mail.folder") == "trash" end
     }
   end
 

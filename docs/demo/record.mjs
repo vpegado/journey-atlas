@@ -85,7 +85,7 @@ await sleep(1800);
 await press('ds-button[action="other-device"]');
 await until(state('waiting-qr'));
 // Identified, J-015 goes on to the mailbox, J-018, and the browser follows.
-await until(state('mailbox'), 20000);
+await until(state('inbox'), 20000);
 await sleep(2500);
 
 // J-018: read a message, then reply to it.
@@ -100,7 +100,7 @@ await type('mail.draft.subject', 'Re: Lunch on Friday?');
 await type('mail.draft.body', 'Hi Ada,\n\nFriday works. See you at twelve.\n\nKim');
 await sleep(1000);
 await press('ds-button[action="send"]');
-await until(`${state('mailbox')} && document.querySelector('ds-nav-item[value="sent"]').current`);
+await until(state('sent'));
 await sleep(3500);
 await send('Page.stopScreencast');
 ws.close();

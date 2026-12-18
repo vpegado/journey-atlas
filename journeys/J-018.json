@@ -3,7 +3,7 @@
   "id": "J-018",
   "name": "Mail read and filed",
   "path": "mail",
-  "version": 3,
+  "version": 4,
   "tier": "supporting",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -121,17 +121,25 @@
     }
   },
   "stages": [
-    { "id": "browse", "states": ["mailbox", "not-found"] },
-    { "id": "read", "states": ["reading", "move-failed"] },
+    { "id": "inbox", "states": ["inbox"] },
+    { "id": "sent", "states": ["sent"] },
+    { "id": "archive", "states": ["archive"] },
+    { "id": "trash", "states": ["trash"] },
+    { "id": "read", "states": ["reading", "not-found", "move-failed"] },
     { "id": "write", "states": ["composing", "send-failed"] },
     { "id": "done", "states": ["signed-out", "timed-out"] }
   ],
   "machine": {
-    "initial": "mailbox",
+    "initial": "inbox",
     "anyState": { "timeout": { "after": "PT8H", "target": "timed-out" } },
-    "guards": { "draftIsComplete": "The new message has someone to send it to and a subject" },
+    "guards": {
+      "draftIsComplete": "The new message has someone to send it to and a subject",
+      "folderIsSent": "The chosen folder is Sent",
+      "folderIsArchive": "The chosen folder is Archive",
+      "folderIsTrash": "The chosen folder is Trash"
+    },
     "states": {
-      "mailbox": {
+      "inbox": {
         "load": "mail.mailbox",
         "view": {
           "component": "SplitView@1",
@@ -209,11 +217,271 @@
           ]
         },
         "on": {
-          "folder": { "target": "mailbox" },
+          "folder": { "target": "choose-folder" },
           "open": { "target": "reading" },
           "sign-out": { "target": "signed-out" },
           "compose": { "target": "composing" }
         }
+      },
+      "sent": {
+        "load": "mail.mailbox",
+        "view": {
+          "component": "SplitView@1",
+          "props": {
+            "title": {
+              "key": "j018.title",
+              "args": { "signedIn": "mail.signedIn", "name": "identity.name" }
+            },
+            "sidebar": {
+              "component": "NavList@1",
+              "props": {
+                "bind": "mail.folder",
+                "label": { "key": "j018.folders" },
+                "action": "folder"
+              },
+              "children": [
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.inbox" },
+                    "value": "inbox",
+                    "count": "mail.unread.inbox"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.sent" },
+                    "value": "sent",
+                    "count": "mail.unread.sent"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.archive" },
+                    "value": "archive",
+                    "count": "mail.unread.archive"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.trash" },
+                    "value": "trash",
+                    "count": "mail.unread.trash"
+                  }
+                }
+              ]
+            },
+            "sidebarAction": {
+              "component": "Button",
+              "props": {
+                "label": { "key": "j018.compose" },
+                "action": "compose",
+                "variant": "primary"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "ItemList@1",
+              "props": {
+                "items": "mail.list",
+                "bind": "mail.open",
+                "label": { "key": "j018.messages" },
+                "action": "open",
+                "empty": { "key": "j018.empty" }
+              }
+            },
+            {
+              "component": "Button",
+              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
+            }
+          ]
+        },
+        "on": {
+          "folder": { "target": "choose-folder" },
+          "open": { "target": "reading" },
+          "sign-out": { "target": "signed-out" },
+          "compose": { "target": "composing" }
+        }
+      },
+      "archive": {
+        "load": "mail.mailbox",
+        "view": {
+          "component": "SplitView@1",
+          "props": {
+            "title": {
+              "key": "j018.title",
+              "args": { "signedIn": "mail.signedIn", "name": "identity.name" }
+            },
+            "sidebar": {
+              "component": "NavList@1",
+              "props": {
+                "bind": "mail.folder",
+                "label": { "key": "j018.folders" },
+                "action": "folder"
+              },
+              "children": [
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.inbox" },
+                    "value": "inbox",
+                    "count": "mail.unread.inbox"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.sent" },
+                    "value": "sent",
+                    "count": "mail.unread.sent"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.archive" },
+                    "value": "archive",
+                    "count": "mail.unread.archive"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.trash" },
+                    "value": "trash",
+                    "count": "mail.unread.trash"
+                  }
+                }
+              ]
+            },
+            "sidebarAction": {
+              "component": "Button",
+              "props": {
+                "label": { "key": "j018.compose" },
+                "action": "compose",
+                "variant": "primary"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "ItemList@1",
+              "props": {
+                "items": "mail.list",
+                "bind": "mail.open",
+                "label": { "key": "j018.messages" },
+                "action": "open",
+                "empty": { "key": "j018.empty" }
+              }
+            },
+            {
+              "component": "Button",
+              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
+            }
+          ]
+        },
+        "on": {
+          "folder": { "target": "choose-folder" },
+          "open": { "target": "reading" },
+          "sign-out": { "target": "signed-out" },
+          "compose": { "target": "composing" }
+        }
+      },
+      "trash": {
+        "load": "mail.mailbox",
+        "view": {
+          "component": "SplitView@1",
+          "props": {
+            "title": {
+              "key": "j018.title",
+              "args": { "signedIn": "mail.signedIn", "name": "identity.name" }
+            },
+            "sidebar": {
+              "component": "NavList@1",
+              "props": {
+                "bind": "mail.folder",
+                "label": { "key": "j018.folders" },
+                "action": "folder"
+              },
+              "children": [
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.inbox" },
+                    "value": "inbox",
+                    "count": "mail.unread.inbox"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.sent" },
+                    "value": "sent",
+                    "count": "mail.unread.sent"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.archive" },
+                    "value": "archive",
+                    "count": "mail.unread.archive"
+                  }
+                },
+                {
+                  "component": "NavItem@1",
+                  "props": {
+                    "label": { "key": "j018.folder.trash" },
+                    "value": "trash",
+                    "count": "mail.unread.trash"
+                  }
+                }
+              ]
+            },
+            "sidebarAction": {
+              "component": "Button",
+              "props": {
+                "label": { "key": "j018.compose" },
+                "action": "compose",
+                "variant": "primary"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "ItemList@1",
+              "props": {
+                "items": "mail.list",
+                "bind": "mail.open",
+                "label": { "key": "j018.messages" },
+                "action": "open",
+                "empty": { "key": "j018.empty" }
+              }
+            },
+            {
+              "component": "Button",
+              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
+            }
+          ]
+        },
+        "on": {
+          "folder": { "target": "choose-folder" },
+          "open": { "target": "reading" },
+          "sign-out": { "target": "signed-out" },
+          "compose": { "target": "composing" }
+        }
+      },
+      "choose-folder": {
+        "always": [
+          { "target": "sent", "guard": "folderIsSent" },
+          { "target": "archive", "guard": "folderIsArchive" },
+          { "target": "trash", "guard": "folderIsTrash" },
+          { "target": "inbox" }
+        ]
       },
       "reading": {
         "load": "mail.message",
@@ -307,10 +575,18 @@
           ]
         },
         "on": {
-          "back": { "target": "mailbox" },
-          "folder": { "target": "mailbox" },
-          "archive": { "target": "mailbox", "invoke": "mail.archive", "onError": "move-failed" },
-          "delete": { "target": "mailbox", "invoke": "mail.delete", "onError": "move-failed" },
+          "back": { "target": "choose-folder" },
+          "folder": { "target": "choose-folder" },
+          "archive": {
+            "target": "choose-folder",
+            "invoke": "mail.archive",
+            "onError": "move-failed"
+          },
+          "delete": {
+            "target": "choose-folder",
+            "invoke": "mail.delete",
+            "onError": "move-failed"
+          },
           "compose": { "target": "composing" }
         },
         "examples": {
@@ -379,7 +655,7 @@
             }
           }
         },
-        "on": { "back": { "target": "mailbox" } }
+        "on": { "back": { "target": "choose-folder" } }
       },
       "move-failed": {
         "view": {
@@ -513,14 +789,14 @@
         },
         "on": {
           "send": {
-            "target": "mailbox",
+            "target": "choose-folder",
             "guard": "draftIsComplete",
             "invoke": "mail.send",
             "onError": "send-failed"
           },
-          "cancel": { "target": "mailbox", "invoke": "mail.discard", "checkRequired": false },
-          "back": { "target": "mailbox", "invoke": "mail.discard", "checkRequired": false },
-          "folder": { "target": "mailbox", "invoke": "mail.discard", "checkRequired": false },
+          "cancel": { "target": "choose-folder", "invoke": "mail.discard", "checkRequired": false },
+          "back": { "target": "choose-folder", "invoke": "mail.discard", "checkRequired": false },
+          "folder": { "target": "choose-folder", "invoke": "mail.discard", "checkRequired": false },
           "compose": { "target": "composing", "checkRequired": false }
         },
         "examples": {
@@ -612,6 +888,12 @@
       "date": "2026-12-18",
       "author": "pm-workspace",
       "reason": "The browser's back button leaves a new message as Cancel does"
+    },
+    {
+      "version": 4,
+      "date": "2026-12-18",
+      "author": "pm-workspace",
+      "reason": "Each folder is a state of its own, so the address names it, such as /mail/…/sent"
     }
   ]
 }

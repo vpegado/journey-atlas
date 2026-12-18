@@ -689,7 +689,7 @@ test('mail: a new message is sent from whoever is identified, and filed in Sent'
   const s = await start('J-018', { identity: { name: 'Test Testsson' } }, { 'Accept-Language': 'sv' });
   const composing = await fire(s.body, 'compose', {}, { 'Accept-Language': 'sv' });
   expectState(composing, 200, 'composing');
-  assert.deepEqual(Object.keys(composing.body.actions).sort(), ['cancel', 'compose', 'folder', 'send']);
+  assert.deepEqual(Object.keys(composing.body.actions).sort(), ['back', 'cancel', 'compose', 'folder', 'send']);
   const form = composing.body.view.children[0];
   assert.equal(form.component, 'Form@3');
   assert.equal(form.props.title, 'Nytt meddelande');

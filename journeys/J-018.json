@@ -3,7 +3,7 @@
   "id": "J-018",
   "name": "Mail read and filed",
   "path": "mail",
-  "version": 2,
+  "version": 3,
   "tier": "supporting",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -519,6 +519,7 @@
             "onError": "send-failed"
           },
           "cancel": { "target": "mailbox", "invoke": "mail.discard", "checkRequired": false },
+          "back": { "target": "mailbox", "invoke": "mail.discard", "checkRequired": false },
           "folder": { "target": "mailbox", "invoke": "mail.discard", "checkRequired": false },
           "compose": { "target": "composing", "checkRequired": false }
         },
@@ -605,6 +606,12 @@
       "date": "2026-12-18",
       "author": "pm-workspace",
       "reason": "Found at the address /mail"
+    },
+    {
+      "version": 3,
+      "date": "2026-12-18",
+      "author": "pm-workspace",
+      "reason": "The browser's back button leaves a new message as Cancel does"
     }
   ]
 }

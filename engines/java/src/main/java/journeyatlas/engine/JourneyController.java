@@ -111,6 +111,19 @@ class JourneyController {
         body.put("locales", j.locales());
         body.put("initial", j.initial());
         body.put("states", List.copyOf(j.states().keySet()));
+        // The stages as the journey file has them, which loading checked.
+        List<Map<String, Object>> stages = new java.util.ArrayList<>();
+        for (Object s : j.raw().get("stages") instanceof List<?> list ? list : List.of()) {
+            Map<String, Object> stage = Json.obj(s);
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("id", stage.get("id"));
+            entry.put("states", stage.get("states"));
+            if (stage.get("enter") instanceof Map<?, ?> enter) {
+                entry.put("enter", Map.of("event", enter.get("event"), "values", enter.get("values") instanceof Map<?, ?> v ? v : Map.of()));
+            }
+            stages.add(entry);
+        }
+        body.put("stages", stages);
         body.put("links", Map.of(
                 "self", Map.of("href", base + "/journeys/" + j.id()),
                 "instances", Map.of("href", base + "/journeys/" + j.id() + "/instances", "method", "POST")));

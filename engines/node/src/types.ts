@@ -60,6 +60,13 @@ export interface State {
   then: Then | null;
 }
 
+/** A group of states for people, and the event, with values, that enters it from another stage. */
+export interface Stage {
+  id: string;
+  states: string[];
+  enter: { event: string; values: JsonObject } | null;
+}
+
 /** A journey to go on to, and its initial context: context path in it → context path in this one. */
 export interface Then {
   journey: string;
@@ -78,6 +85,8 @@ export interface Journey {
   path: string;
   /** The stage each state is in; a state in no stage is left out. */
   stageOf: Record<string, string>;
+  /** The journey's stages, in order. */
+  stages: Stage[];
   initial: string;
   states: Record<string, State>;
   anyEvents: Record<string, Transition>;

@@ -3,7 +3,7 @@
   "id": "J-018",
   "name": "Mail read and filed",
   "path": "mail",
-  "version": 4,
+  "version": 5,
   "tier": "supporting",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -121,12 +121,28 @@
     }
   },
   "stages": [
-    { "id": "inbox", "states": ["inbox"] },
-    { "id": "sent", "states": ["sent"] },
-    { "id": "archive", "states": ["archive"] },
-    { "id": "trash", "states": ["trash"] },
+    {
+      "id": "inbox",
+      "states": ["inbox"],
+      "enter": { "event": "folder", "values": { "mail.folder": "inbox" } }
+    },
+    {
+      "id": "sent",
+      "states": ["sent"],
+      "enter": { "event": "folder", "values": { "mail.folder": "sent" } }
+    },
+    {
+      "id": "archive",
+      "states": ["archive"],
+      "enter": { "event": "folder", "values": { "mail.folder": "archive" } }
+    },
+    {
+      "id": "trash",
+      "states": ["trash"],
+      "enter": { "event": "folder", "values": { "mail.folder": "trash" } }
+    },
     { "id": "read", "states": ["reading", "not-found", "move-failed"] },
-    { "id": "write", "states": ["composing", "send-failed"] },
+    { "id": "write", "states": ["composing", "send-failed"], "enter": { "event": "compose" } },
     { "id": "done", "states": ["signed-out", "timed-out"] }
   ],
   "machine": {
@@ -908,6 +924,12 @@
       "date": "2026-12-18",
       "author": "pm-workspace",
       "reason": "Each folder is a state of its own, so the address names it, such as /mail/…/sent, and every state has a title for the page"
+    },
+    {
+      "version": 5,
+      "date": "2026-12-18",
+      "author": "pm-workspace",
+      "reason": "An address that names a folder, or the new message, goes there, such as /mail/…/inbox from the archive"
     }
   ]
 }

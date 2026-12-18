@@ -119,6 +119,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
       locales: j.locales,
       initial: j.initial,
       states: Object.keys(j.states),
+      stages: j.stages.map((s) => ({ id: s.id, states: s.states, ...(s.enter ? { enter: s.enter } : {}) })),
       links: { self: { href: `${basePath}/journeys/${j.id}` }, instances: { href: `${basePath}/journeys/${j.id}/instances`, method: 'POST' } },
     });
   };

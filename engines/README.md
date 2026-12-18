@@ -54,6 +54,7 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - A decision state (one with `always`) also has `on`, a `view`, a `title` or `type: "final"`, is the initial state, has an entry with `invoke`, or has a guard on its last entry. Decision states that lead to each other through `always` in a loop also fail.
 - A view uses an unknown component or a major version that is not kept, lacks a required prop, has an unknown prop, a prop of the wrong type, a nested component of the wrong kind, or children that are not allowed or too few.
 - A button's `action` is not a transition of its state.
+- A stage's `enter` does not name an event that some state, or `anyState`, has, or its `values` is not an object.
 - A state's `title` is not a copy key with optional `args`, as a text prop is. See [Paths and stages](#paths-and-stages).
 - A copy key is missing from the catalog, or, for `golden` and `core` journeys, is missing in any of the journey's locales.
 - `examples`, of the journey or of a state, when present, is not an object of named contexts, or an example is not an object or has a top-level key the journey's `context` does not declare.
@@ -200,7 +201,7 @@ A preview shows a fallback the same way, with its actions, since it has no insta
 | Method and path | Result |
 | --- | --- |
 | `GET /journeys` | `{ "journeys": [ { "id", "name", "path", "version", "links" } ] }` |
-| `GET /journeys/{id}` | Journey summary: `id`, `name`, `path`, `version`, `tier`, `channels`, `locales`, `initial`, `states`, `links` |
+| `GET /journeys/{id}` | Journey summary: `id`, `name`, `path`, `version`, `tier`, `channels`, `locales`, `initial`, `states`, `stages`, `links`. `stages` lists the journey's stages in order, each `{ "id", "states" }`, with `enter` as `{ "event", "values" }` when it has one, and is `[]` without stages |
 | `POST /journeys/{id}/instances` | Starts an instance. Optional body: initial context, whose top-level keys must be declared in the journey's `context`. `201`, `Location`, representation |
 | `GET /journeys/{id}/instances/{iid}` | Representation |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Applies an event, as above |
@@ -436,6 +437,8 @@ The transition is still one history entry and one analytics event. Its `to` is t
 A journey may have a `path`, such as `"path": "identify-with-bankid"`, which the web renderer shows in its addresses, `/{path}/{instance}/{stage}`. Without one, the journey is found at its id. Wherever a URL takes a journey's `{id}`, the journey's path finds it too: `GET /journeys/identify-with-bankid/instances/3f2a` is the same instance as `GET /journeys/J-015/instances/3f2a`, and an instance is still only found under its own journey. Links and `Location` headers always use the id. An address does not keep a journey's old path, so a path should not change once addresses have been handed out.
 
 A journey's `stages` group its states, in order, for people: the flow chart, the inspector and addresses show them. The representation's `stage` is the stage the current state is in, or `null` for a state in none.
+
+A stage may say how it is entered from another stage, with `enter`: an event, and the values it is sent, such as `"enter": { "event": "folder", "values": { "mail.folder": "archive" } }`. The web renderer sends it when an address names the stage and the current step offers the event, so typing `/mail/…/inbox` in the address bar while in the archive goes to the inbox. The event is checked as any other, so it moves the instance only where the state machine allows. Give `enter` only to stages that are safe to go to from an address, since a link someone follows, or a browser loads ahead, sends it too; a stage whose way in needs more than fixed values, such as a message to open, has none.
 
 A state may have a `title`, what it is called for people, as copy: `"title": { "key": "j018.folder.sent" }`, with `args` read from the context as a text prop's are, such as a message's subject. The representation's `title` is it in the step's language, or `null`. The web renderer puts it in the page title, before the step's heading, such as "Sent – Mail", which tells apart states that share a view. A decision state is never shown, so it has none.
 

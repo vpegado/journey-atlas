@@ -51,16 +51,16 @@ defmodule JourneyAtlas.Journeys do
 
   # A journey's stages, when present: each names states the journey has, and no state is in two.
   # Returns the stage of each state in one, and the errors.
-  defp check_stages(nil, _id, _state_names), do: {%{}, []}
+  defp check_stages(nil, _id, _state_names, _events), do: {%{}, [], []}
 
-  defp check_stages(stages, id, _state_names) when not is_list(stages),
-    do: {%{}, ["#{id}: stages must be a list of stages"]}
+  defp check_stages(stages, id, _state_names, _events) when not is_list(stages),
+    do: {%{}, [], ["#{id}: stages must be a list of stages"]}
 
-  defp check_stages(stages, id, state_names) do
-    {stage_of, _ids, errors} =
+  defp check_stages(stages, id, state_names, events) do
+    {stage_of, _ids, compiled, errors} =
       stages
       |> Enum.with_index()
-      |> Enum.reduce({%{}, MapSet.new(), []}, fn {stage, i}, {stage_of, ids, errors} ->
+      |> Enum.reduce({%{}, MapSet.new(), [], []}, fn {stage, i}, {stage_of, ids, compiled, errors} ->
         at = "#{id}: stages[#{i}]"
 
         if is_map(stage) and is_binary(stage["id"]) and stage["id"] != "" and is_list(stage["states"]) do
@@ -80,13 +80,35 @@ defmodule JourneyAtlas.Journeys do
               end
             end)
 
-          {stage_of, MapSet.put(ids, stage["id"]), errors}
+          {enter, errors} = check_enter(stage, at, events, errors)
+          entry = %{id: stage["id"], states: Enum.filter(stage["states"], &is_binary/1), enter: enter}
+          {stage_of, MapSet.put(ids, stage["id"]), [entry | compiled], errors}
         else
-          {stage_of, ids, ["#{at} must have an id and a list of states" | errors]}
+          {stage_of, ids, compiled, ["#{at} must have an id and a list of states" | errors]}
         end
       end)
 
-    {stage_of, Enum.reverse(errors)}
+    {stage_of, Enum.reverse(compiled), Enum.reverse(errors)}
+  end
+
+  # How a stage is entered from another one, such as by an address that names it.
+  defp check_enter(stage, at, events, errors) do
+    case Map.fetch(stage, "enter") do
+      :error ->
+        {nil, errors}
+
+      {:ok, %{"event" => event} = e} when is_binary(event) ->
+        values = Map.get(e, "values", %{})
+
+        cond do
+          not MapSet.member?(events, event) -> {nil, ["#{at}.enter.event: \"#{event}\" is not an event of any state" | errors]}
+          not is_map(values) -> {nil, ["#{at}.enter.values: must be an object of the values the event is sent" | errors]}
+          true -> {%{"event" => event, "values" => values}, errors}
+        end
+
+      {:ok, _} ->
+        {nil, ["#{at}.enter: must name an event, such as { \"event\": \"...\" }" | errors]}
+    end
   end
 
   defp do_compile(raw, id, machine, schemas, catalog, registry) do
@@ -223,7 +245,8 @@ defmodule JourneyAtlas.Journeys do
     errors = Enum.reverse(loop_errors(id, states)) ++ errors
     errors = Enum.reverse(fallback_errors(id, states)) ++ errors
 
-    {stage_of, stage_errors} = check_stages(raw["stages"], id, state_names)
+    events = MapSet.new(Enum.flat_map(Map.values(states), &Map.keys(&1.on)) ++ Map.keys(any_events))
+    {stage_of, stages, stage_errors} = check_stages(raw["stages"], id, state_names, events)
     errors = Enum.reverse(stage_errors) ++ errors
     {health, health_errors} = JourneyAtlas.Health.check(raw["health"])
     errors = Enum.reverse(Enum.map(health_errors, &"#{id}: #{&1}")) ++ errors
@@ -258,6 +281,7 @@ defmodule JourneyAtlas.Journeys do
          context_keys: Map.keys(raw["context"] || %{}),
          path: raw["path"] || raw["id"],
          stage_of: stage_of,
+         stages: stages,
          initial: machine["initial"],
          states: states,
          any_events: any_events,

@@ -1368,6 +1368,17 @@ test('a preview saves nothing and runs no side effect or provider', { skip: !pro
   assert.equal(lines(), before);
 });
 
+test('a journey\'s summary lists its stages, each with the event that enters it when it has one', async () => {
+  const mail = await call('GET', '/journeys/J-018');
+  assert.equal(mail.status, 200);
+  assert.deepEqual(mail.body.stages.find((s) => s.id === 'archive'), { id: 'archive', states: ['archive'], enter: { event: 'folder', values: { 'mail.folder': 'archive' } } });
+  assert.deepEqual(mail.body.stages.find((s) => s.id === 'write').enter, { event: 'compose', values: {} });
+  assert.deepEqual(mail.body.stages.find((s) => s.id === 'read'), { id: 'read', states: ['reading', 'not-found', 'move-failed'] });
+  assert.deepEqual(mail.body.stages.map((s) => s.id), ['inbox', 'sent', 'archive', 'trash', 'read', 'write', 'done']);
+  // Found by its path as by its id.
+  assert.deepEqual((await call('GET', '/journeys/mail')).body.stages, mail.body.stages);
+});
+
 test('a state\'s title is its copy in the step\'s language, in instances and previews, and null without one', async () => {
   const s = await start('J-018', undefined, { 'Accept-Language': 'sv' });
   assert.equal(s.body.title, 'Inkorg');

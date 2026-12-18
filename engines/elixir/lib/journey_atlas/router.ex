@@ -56,6 +56,10 @@ defmodule JourneyAtlas.Router do
         "locales" => j.locales,
         "initial" => j.initial,
         "states" => j.states |> Map.keys() |> Enum.sort(),
+        "stages" =>
+          Enum.map(j.stages, fn s ->
+            %{"id" => s.id, "states" => s.states} |> then(&if(s.enter, do: Map.put(&1, "enter", s.enter), else: &1))
+          end),
         "links" => %{
           "self" => %{"href" => "#{base()}/journeys/#{j.id}"},
           "instances" => %{"href" => "#{base()}/journeys/#{j.id}/instances", "method" => "POST"}

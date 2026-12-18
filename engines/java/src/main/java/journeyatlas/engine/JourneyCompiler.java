@@ -227,7 +227,9 @@ final class JourneyCompiler {
             }
         }
 
-        Map<String, String> stageOf = checkStages(raw.get("stages"), stateNames, err);
+        Set<String> events = new HashSet<>(anyEvents.keySet());
+        states.values().forEach(s -> events.addAll(s.on().keySet()));
+        Map<String, String> stageOf = checkStages(raw.get("stages"), stateNames, events, err);
         Map<String, Health.Threshold> health = Health.check(raw.get("health"), err::add);
         checkExamples(raw, err);
 
@@ -261,7 +263,7 @@ final class JourneyCompiler {
     private static final List<String> RESERVED_PATHS = List.of("journeys", "inspector", "assets");
 
     /** A journey's stages, when present: each names states the journey has, and no state is in two. */
-    private static Map<String, String> checkStages(Object stages, Set<String> stateNames, Errors err) {
+    private static Map<String, String> checkStages(Object stages, Set<String> stateNames, Set<String> events, Errors err) {
         Map<String, String> stageOf = new LinkedHashMap<>();
         if (stages == null) return stageOf;
         if (!(stages instanceof List<?> list)) {
@@ -281,6 +283,16 @@ final class JourneyCompiler {
                 if (!(state instanceof String name) || !stateNames.contains(name)) err.add(at + ".states: \"" + state + "\" is not a state");
                 else if (stageOf.containsKey(name)) err.add(at + ".states: \"" + name + "\" is already in stage \"" + stageOf.get(name) + "\"");
                 else stageOf.put(name, sid);
+            }
+            // How the stage is entered from another one, such as by an address that names it.
+            if (stage.containsKey("enter")) {
+                if (!(stage.get("enter") instanceof Map<?, ?> enter) || !(enter.get("event") instanceof String event)) {
+                    err.add(at + ".enter: must name an event, such as { \"event\": \"...\" }");
+                } else if (!events.contains(event)) {
+                    err.add(at + ".enter.event: \"" + event + "\" is not an event of any state");
+                } else if (enter.containsKey("values") && !(enter.get("values") instanceof Map<?, ?>)) {
+                    err.add(at + ".enter.values: must be an object of the values the event is sent");
+                }
             }
         }
         return stageOf;

@@ -2,7 +2,7 @@ import { setup } from 'xstate';
 import type { AnyStateMachine } from 'xstate';
 import type { Copy } from './copy.ts';
 import type { Found, Schemas } from './schemas.ts';
-import type { Json, JsonObject, Journey, Registry, State, TextRef, Timer, Transition, ViewNode } from './types.ts';
+import type { Json, JsonObject, Journey, Registry, Stage, State, TextRef, Timer, Transition, ViewNode } from './types.ts';
 import { checkHealth } from './health.ts';
 import { isPlainObject, parseDuration } from './util.ts';
 
@@ -227,7 +227,8 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     }
   }
 
-  const stageOf = checkStages(raw.stages, stateNames, err);
+  const events = new Set([...Object.values(states).flatMap((s) => Object.keys(s.on)), ...Object.keys(anyEvents)]);
+  const { stageOf, stages } = checkStages(raw.stages, stateNames, events, err);
   const health = checkHealth(raw.health, err);
   checkExamples(raw.examples, 'examples', contextKeys, err);
   // A state's own examples sit beside the journey's, so their names must not repeat the journey's.
@@ -253,6 +254,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     contextKeys: Object.keys(asObject(raw.context)),
     path: typeof raw.path === 'string' ? raw.path : id,
     stageOf,
+    stages,
     initial: initial as string,
     states,
     anyEvents,
@@ -269,15 +271,21 @@ const PATH = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RESERVED_PATHS = ['journeys', 'inspector', 'assets'];
 
 // A journey's stages, when present: each names states the journey has, and no state is in two.
-function checkStages(stages: Json | undefined, stateNames: string[], err: (msg: string) => void): Record<string, string> {
+function checkStages(
+  raw: Json | undefined,
+  stateNames: string[],
+  events: Set<string>,
+  err: (msg: string) => void,
+): { stageOf: Record<string, string>; stages: Stage[] } {
   const stageOf: Record<string, string> = {};
-  if (stages === undefined) return stageOf;
-  if (!Array.isArray(stages)) {
+  const stages: Stage[] = [];
+  if (raw === undefined) return { stageOf, stages };
+  if (!Array.isArray(raw)) {
     err('stages must be a list of stages');
-    return stageOf;
+    return { stageOf, stages };
   }
   const ids = new Set<string>();
-  stages.forEach((stage, i) => {
+  raw.forEach((stage, i) => {
     const at = `stages[${i}]`;
     if (!isPlainObject(stage) || typeof stage.id !== 'string' || stage.id === '' || !Array.isArray(stage.states)) {
       err(`${at} must have an id and a list of states`);
@@ -290,8 +298,18 @@ function checkStages(stages: Json | undefined, stateNames: string[], err: (msg: 
       else if (stageOf[state] !== undefined) err(`${at}.states: "${state}" is already in stage "${stageOf[state]}"`);
       else stageOf[state] = stage.id;
     }
+    // How the stage is entered from another one, such as by an address that names it.
+    let enter: Stage['enter'] = null;
+    if (stage.enter !== undefined) {
+      const e = stage.enter;
+      if (!isPlainObject(e) || typeof e.event !== 'string') err(`${at}.enter: must name an event, such as { "event": "..." }`);
+      else if (!events.has(e.event)) err(`${at}.enter.event: "${e.event}" is not an event of any state`);
+      else if (e.values !== undefined && !isPlainObject(e.values)) err(`${at}.enter.values: must be an object of the values the event is sent`);
+      else enter = { event: e.event, values: (e.values as JsonObject | undefined) ?? {} };
+    }
+    stages.push({ id: stage.id, states: stage.states.filter((s): s is string => typeof s === 'string'), enter });
   });
-  return stageOf;
+  return { stageOf, stages };
 }
 
 // A journey's or a state's examples, at `at`: named contexts for previews, each using only keys the journey declares.

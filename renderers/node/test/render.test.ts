@@ -123,7 +123,7 @@ test('the step section carries the actions, the ETag and the htmx wiring', () =>
   };
   const pages = createPages({ mapping: MAPPING, messages, base: '', actionEvent: DESIGN_SYSTEM.actionEvent, stylesheets: [], scripts: [] });
   const html = pages.stepSection(rep, { locale: 'en', etag: '"v1"' });
-  assert.match(html, /^<section id="journey" lang="en" data-journey="J-014" data-state="add-client" data-etag="&quot;v1&quot;" data-title="Who\?"/);
+  assert.match(html, /^<section id="journey" lang="en" data-journey="J-014" data-state="add-client" data-etag="&quot;v1&quot;" data-address="\/J-014\/i1" data-title="Who\?"/);
   assert.ok(html.includes(`data-actions="{&quot;save&quot;:&quot;/journeys/J-014/instances/i1/events/save&quot;}"`));
   assert.ok(html.includes('hx-trigger="acme-action"'));
   assert.ok(html.includes('<template data-offline-notice><acme-notice data-offline tone="critical">We couldn&#39;t reach the service.'));

@@ -126,7 +126,7 @@ test('J-014 from start to sent, in Swedish', async () => {
   assert.ok(!created.html.startsWith('<!doctype'), 'htmx gets the section alone');
   // The address follows the instance into its next stage.
   const invoice = path.replace(/\/set-up$/, '/invoice');
-  assert.equal(created.headers.get('hx-replace-url'), invoice);
+  assert.ok(created.html.includes(`data-address="${invoice}"`));
   for (const old of [path, self, path.replace(/\/set-up$/, '')]) {
     const moved = await fetch(`${base}${old}`, { redirect: 'manual' });
     assert.equal(moved.status, 302, old);

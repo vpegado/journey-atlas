@@ -283,7 +283,7 @@ If the `invoiceIsComplete` guard fails, the server leaves out the Send button, a
 
 - **Actions.** Each action becomes an element with `hx-post` to its URL. The response is the next step's fragment, swapped into `#journey`.
 - **Forms.** Input components are form-associated custom elements, so htmx includes their values in the event request like native inputs.
-- **History.** The server sends an `HX-Replace-Url` header with the instance's address, so the address bar follows the stage, and reload and shared links land on the current step. It replaces the history entry rather than adding one, since an earlier step cannot be gone back to through history. A page without JavaScript gets a redirect to the address instead.
+- **History.** Each step carries the instance's address, so the address bar follows the stage, and reload and shared links land on the current step. A person's action that leads to another state adds a history entry, which keeps the action and its values. The browser's back button sends the step's `back` event, and forward sends the entry's action again, each only when the state machine offers it on the step on screen; otherwise the browser returns to the entry it left. A step reached by a timer or from another window replaces the entry instead. A page without JavaScript gets a redirect to the address instead.
 - **Concurrency.** The step carries its `ETag` in `hx-headers`, so every event is sent with `If-Match`. A conflict returns the current step instead of applying the event.
 - **Language.** The browser sends `Accept-Language` on every request, so no client code is needed for localization.
 - **Focus and announcements.** After each swap, focus moves to the new step's heading so screen readers announce the change.

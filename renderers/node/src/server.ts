@@ -13,7 +13,9 @@ import type { EngineResult } from './engine.ts';
 import { createEditor, EDIT } from './editor.ts';
 import type { EditRequest } from './editor.ts';
 import { createInspector } from './inspector.ts';
-import { createPages } from './pages.ts';
+import { addressOf, createPages } from './pages.ts';
+
+export { addressOf };
 import type { Representation, Script, StepOptions } from './pages.ts';
 import type { WebMapping } from './mapping.ts';
 import type { Json } from './render.ts';
@@ -92,11 +94,6 @@ const ADDRESS = /^\/([^/]+)\/([^/]+)(?:\/([^/]+))?$/;
 /** First path segments the renderer serves other things under, which no journey path may be. */
 const RESERVED = new Set(['journeys', 'inspector', 'assets']);
 
-/** The address the browser shows for an instance: its journey's path, the instance, and its stage. */
-export function addressOf(rep: Representation, base = ''): string {
-  const stage = rep.stage ? `/${encodeURIComponent(rep.stage)}` : '';
-  return `${base}/${encodeURIComponent(rep.path ?? rep.journey)}/${encodeURIComponent(rep.instance)}${stage}`;
-}
 
 const CONTENT_TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
@@ -189,10 +186,10 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     const warn = (text: string) => log(`warning: ${rep.journey} ${rep.state}: ${text}`);
     const options = { ...opts, warn };
     if (htmx) {
-      // htmx swaps only 2xx answers, so a step shown again with a notice is still a 200.
-      // The address follows the step: a new stage shows in the address bar, without a history entry
-      // of its own, since an earlier step cannot be gone back to through history.
-      send(res, 200, stepSection(rep, options), { 'HX-Replace-Url': addressOf(rep, base) });
+      // htmx swaps only 2xx answers, so a step shown again with a notice is still a 200. The
+      // section carries the instance's address, and the client script puts it in the address bar
+      // and the browser's history.
+      send(res, 200, stepSection(rep, options));
     } else send(res, status, stepPage(rep, options));
   };
 

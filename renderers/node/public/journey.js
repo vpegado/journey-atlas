@@ -10,6 +10,7 @@
   var shownState = null; // the state on screen when the last request was sent
   var pending = null; // a user action that arrived while a request was in flight
   var behind = 0; // a newer version the engine announced while a request was in flight
+  var acted = null; // the action a person sent, with its values, while its request is in flight
 
   htmx.defineExtension('atlas-journey', {
     onEvent: function (name, evt) {
@@ -23,6 +24,7 @@
           return false;
         }
         shownState = evt.detail.elt.dataset.state || null;
+        if (!travel && !trigger.detail.auto) acted = { action: trigger.detail.action, values: trigger.detail.values || {} };
         evt.detail.path = href;
         evt.detail.headers['Content-Type'] = 'application/json';
         evt.detail.elt.dsValues = trigger.detail.values || {};
@@ -120,7 +122,11 @@
     });
   }
 
-  document.addEventListener('DOMContentLoaded', follow);
+  document.addEventListener('DOMContentLoaded', function () {
+    var section = document.getElementById('journey');
+    if (section) record(section);
+    follow();
+  });
   document.addEventListener('visibilitychange', follow);
 
   function focusStep(step) {
@@ -148,6 +154,7 @@
     var notice = section.querySelector('[data-renderer-notice]');
     var step = notice || section.querySelector('[data-step]');
     if (step && (notice || section.dataset.state !== shownState)) focusStep(step);
+    record(section);
     follow();
     if (pending) {
       var action = pending;
@@ -158,6 +165,75 @@
       behind = 0;
       sync(section);
     } else behind = 0;
+  });
+
+  // The browser's back and forward buttons move the journey where its state machine allows. A
+  // person's action that leads to another state adds a history entry at the step's address, and
+  // the entry keeps the action and its values. Back sends the step's `back` event, and forward
+  // sends the entry's action again with the same values, each only when the step on screen lists
+  // it. Otherwise, or while a request is in flight, the browser goes back to the entry it left, so
+  // the address bar always shows the step on screen. Entries count up from 0 in `i`.
+  var index = 0; // the position of the entry on screen
+  var travel = null; // the entry a back or forward step is going to, while its request is in flight
+  var bouncing = false; // a history step the script took itself, to undo one it refused
+
+  function entry(section, i, via) {
+    return { atlas: { i: i, instance: instanceOf(section), state: section.dataset.state || null, via: via || null } };
+  }
+
+  // Puts the step on screen in the address bar and the browser's history.
+  function record(section) {
+    var address = section.dataset.address;
+    var current = history.state && history.state.atlas;
+    var action = acted;
+    acted = null;
+    if (!address || !instanceOf(section)) return abandon();
+    if (travel) {
+      index = travel.i;
+      history.replaceState(entry(section, travel.i, travel.via), '', address);
+      travel = null;
+    } else if (action && current && current.instance === instanceOf(section) && current.state !== section.dataset.state) {
+      index = current.i + 1;
+      history.pushState(entry(section, index, action), '', address);
+    } else {
+      var same = current && current.instance === instanceOf(section);
+      index = same ? current.i : 0;
+      history.replaceState(entry(section, index, same ? current.via : null), '', address);
+    }
+  }
+
+  // A back or forward step that did not lead to a step: go back to the entry on screen.
+  function abandon() {
+    if (!travel) return;
+    var delta = index - travel.i;
+    travel = null;
+    bouncing = true;
+    history.go(delta);
+  }
+
+  window.addEventListener('popstate', function (e) {
+    if (bouncing) {
+      bouncing = false;
+      return;
+    }
+    var to = e.state && e.state.atlas;
+    var section = document.getElementById('journey');
+    if (!to || !section || !instanceOf(section)) return;
+    // An entry of another instance, from before a journey went on to the next one: show it.
+    if (to.instance !== instanceOf(section)) return location.reload();
+    var delta = to.i - index;
+    if (delta === 0) return;
+    var actions = JSON.parse(section.dataset.actions || '{}');
+    var move = null;
+    if (delta === -1 && actions.back) move = { action: 'back', values: {} };
+    else if (delta === 1 && to.via && actions[to.via.action]) move = to.via;
+    if (!move || travel || section.classList.contains('htmx-request')) {
+      bouncing = true;
+      history.go(-delta);
+      return;
+    }
+    travel = { i: to.i, via: to.via };
+    section.dispatchEvent(new CustomEvent(ACTION, { detail: { action: move.action, values: move.values }, bubbles: true, composed: true }));
   });
 
   // When the renderer cannot be reached, say so above the step instead of doing nothing, with the
@@ -171,6 +247,8 @@
   }
   document.addEventListener('htmx:sendError', offline);
   document.addEventListener('htmx:responseError', offline);
+  document.addEventListener('htmx:sendError', abandon);
+  document.addEventListener('htmx:responseError', abandon);
   document.addEventListener('htmx:beforeRequest', function () {
     var old = document.querySelector('#journey [data-offline]');
     if (old) old.remove();

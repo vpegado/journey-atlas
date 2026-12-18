@@ -236,10 +236,13 @@ test('an instance is shown at its address, and other addresses of it lead there'
       assert.equal(moved.status, 302, path);
       assert.equal(moved.headers.get('location'), '/atlas/test/i1/details', path);
     }
-    // The page script still fetches the step from the engine's URL, and the address bar follows it.
+    // The page script still fetches the step from the engine's URL; the step carries its address
+    // for the address bar, on a page as on a section.
+    assert.ok((await (await fetch(`${app.base}/atlas/test/i1/details`)).text()).includes('data-address="/atlas/test/i1/details"'));
     const synced = await fetch(`${app.base}/atlas/journeys/T-1/instances/i1`, { headers: { 'HX-Request': 'true' } });
     assert.equal(synced.status, 200);
-    assert.equal(synced.headers.get('hx-replace-url'), '/atlas/test/i1/details');
+    assert.equal(synced.headers.get('hx-replace-url'), null);
+    assert.ok((await synced.text()).includes('data-address="/atlas/test/i1/details"'));
     // A path that is no instance is left to the host.
     assert.equal(await (await fetch(`${app.base}/atlas/test/nope/details`)).text(), 'the host app');
     assert.equal(await (await fetch(`${app.base}/atlas/somewhere/else`)).text(), 'the host app');

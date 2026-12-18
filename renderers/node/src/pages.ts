@@ -57,6 +57,12 @@ export type Pages = ReturnType<typeof createPages>;
 
 const attr = (value: string) => escapeHtml(value);
 
+/** The address the browser shows for an instance: its journey's path, the instance, and its stage. */
+export function addressOf(rep: Representation, base = ''): string {
+  const stage = rep.stage ? `/${encodeURIComponent(rep.stage)}` : '';
+  return `${base}/${encodeURIComponent(rep.path ?? rep.journey)}/${encodeURIComponent(rep.instance)}${stage}`;
+}
+
 export function createPages(opts: PagesOptions) {
   const { mapping, messages, base, actionEvent } = opts;
   const text = (key: MessageKey, locale: string) => messages.text(key, locale);
@@ -89,7 +95,7 @@ export function createPages(opts: PagesOptions) {
     const body = rep.view ? renderNode(rep.view, ctx, undefined, ' data-step') : renderNotice('info', text('ended', step.locale), ctx, ' data-step');
     return `<section id="journey" lang="${attr(step.locale)}" data-journey="${attr(rep.journey)}" data-state="${attr(rep.state)}"${
       rep.outcome ? ` data-outcome="${attr(rep.outcome)}"` : ''
-    } data-etag="${attr(step.etag)}" data-title="${attr(viewTitle(rep.view) ?? rep.journey)}" data-actions="${attr(JSON.stringify(actions))}" hx-ext="atlas-journey, morph" hx-post="${attr(rep.links.self?.href ?? '')}" hx-trigger="${attr(actionEvent)}" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-headers="${attr(
+    } data-etag="${attr(step.etag)}" data-address="${attr(addressOf(rep, base))}" data-title="${attr(viewTitle(rep.view) ?? rep.journey)}" data-actions="${attr(JSON.stringify(actions))}" hx-ext="atlas-journey, morph" hx-post="${attr(rep.links.self?.href ?? '')}" hx-trigger="${attr(actionEvent)}" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-headers="${attr(
       JSON.stringify({ 'If-Match': step.etag }),
     )}">${offlineTemplate(step.locale)}${notice}${body}</section>`;
   }

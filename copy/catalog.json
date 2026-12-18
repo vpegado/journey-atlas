@@ -205,6 +205,11 @@
     "sv": "Meddelandet kunde inte flyttas. Försök igen om en stund."
   },
   "j018.signed-out": { "en": "You have signed out.", "sv": "Du har loggat ut." },
+  "j018.confirm-sign-out.title": { "en": "Sign out?", "sv": "Logga ut?" },
+  "j018.confirm-sign-out.description": {
+    "en": "To read your mail again, you will need to identify yourself again.",
+    "sv": "För att läsa din e-post igen behöver du identifiera dig på nytt."
+  },
   "j018.compose": { "en": "Compose", "sv": "Skriv nytt" },
   "j018.new-message": { "en": "New message", "sv": "Nytt meddelande" },
   "j018.to": { "en": "To", "sv": "Till" },

@@ -610,6 +610,9 @@ test('mail: the inbox lists its messages newest first, with unread counts', asyn
   assert.deepEqual(Object.keys(s.body.actions).sort(), ['compose', 'folder', 'open', 'sign-out']);
   assert.equal(s.body.view.component, 'SplitView@1');
   assert.deepEqual(s.body.view.props.sidebarAction.props, { label: 'Skriv nytt', action: 'compose', variant: 'primary' });
+  // Sign out is at the foot of the sidebar, not among the messages.
+  assert.deepEqual(s.body.view.props.sidebarFooter.props, { label: 'Logga ut', action: 'sign-out' });
+  assert.deepEqual(s.body.view.children.map((c) => c.component), ['ItemList@1']);
   assert.equal(s.body.view.props.title, 'E-post');
   assert.deepEqual(s.body.view.props.sidebar.children.map((c) => c.props.label), ['Inkorg', 'Skickat', 'Arkiv', 'Papperskorg']);
 });
@@ -752,9 +755,18 @@ test('mail: a message that fails to send is kept, and cancelling throws it away'
   assert.equal(typed.body.context.mail.folder, 'archive');
 });
 
-test('mail: signing out ends the journey', async () => {
+test('mail: signing out asks first, then ends the journey', async () => {
   const s = await start('J-018');
-  const done = await fire(s.body, 'sign-out');
+  const archive = await fire(s.body, 'folder', { 'mail.folder': 'archive' });
+  const asked = await fire(archive.body, 'sign-out');
+  expectState(asked, 200, 'confirm-sign-out');
+  assert.equal(asked.body.stage, 'sign-out');
+  assert.deepEqual(Object.keys(asked.body.actions).sort(), ['back', 'cancel', 'sign-out']);
+  // Cancel goes back to the folder it was asked from.
+  const stayed = await fire(asked.body, 'cancel');
+  expectState(stayed, 200, 'archive');
+  const again = await fire(stayed.body, 'sign-out');
+  const done = await fire(again.body, 'sign-out');
   expectState(done, 200, 'signed-out');
   assert.equal(done.body.outcome, 'success');
 });
@@ -1374,7 +1386,7 @@ test('a journey\'s summary lists its stages, each with the event that enters it 
   assert.deepEqual(mail.body.stages.find((s) => s.id === 'archive'), { id: 'archive', states: ['archive'], enter: { event: 'folder', values: { 'mail.folder': 'archive' } } });
   assert.deepEqual(mail.body.stages.find((s) => s.id === 'write').enter, { event: 'compose', values: {} });
   assert.deepEqual(mail.body.stages.find((s) => s.id === 'read'), { id: 'read', states: ['reading', 'not-found', 'move-failed'] });
-  assert.deepEqual(mail.body.stages.map((s) => s.id), ['inbox', 'sent', 'archive', 'trash', 'read', 'write', 'done']);
+  assert.deepEqual(mail.body.stages.map((s) => s.id), ['inbox', 'sent', 'archive', 'trash', 'read', 'write', 'sign-out', 'done']);
   // Found by its path as by its id.
   assert.deepEqual((await call('GET', '/journeys/mail')).body.stages, mail.body.stages);
 });

@@ -339,6 +339,7 @@ test('the inspector shows every state of J-014 to J-018 with the design system, 
   const reading = await get('/inspector/journeys/J-018/states/reading/frame?locale=en&example=reading');
   assert.match(reading, /<ds-article heading="Lunch on Friday\?" byline="Ada Lind" date="2026-12-14" body="Hi Kim,/);
   assert.match(reading, /<ds-button action="archive" data-action="archive">Archive<\/ds-button>/);
+  assert.match(inbox, /<ds-button slot="sidebar-footer" action="sign-out" data-action="sign-out">Logga ut<\/ds-button>/);
   assert.match(inbox, /<ds-button slot="sidebar-action" action="compose" variant="primary" data-action="compose">Skriv nytt<\/ds-button>/);
   const writing = await get('/inspector/journeys/J-018/states/composing/frame?locale=en&example=writing');
   assert.match(writing, /<ds-form heading="New message">/);

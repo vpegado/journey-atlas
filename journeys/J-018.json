@@ -3,7 +3,7 @@
   "id": "J-018",
   "name": "Mail read and filed",
   "path": "mail",
-  "version": 5,
+  "version": 6,
   "tier": "supporting",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -143,6 +143,7 @@
     },
     { "id": "read", "states": ["reading", "not-found", "move-failed"] },
     { "id": "write", "states": ["composing", "send-failed"], "enter": { "event": "compose" } },
+    { "id": "sign-out", "states": ["confirm-sign-out"], "enter": { "event": "sign-out" } },
     { "id": "done", "states": ["signed-out", "timed-out"] }
   ],
   "machine": {
@@ -214,6 +215,10 @@
                 "action": "compose",
                 "variant": "primary"
               }
+            },
+            "sidebarFooter": {
+              "component": "Button",
+              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
             }
           },
           "children": [
@@ -226,17 +231,13 @@
                 "action": "open",
                 "empty": { "key": "j018.empty" }
               }
-            },
-            {
-              "component": "Button",
-              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
             }
           ]
         },
         "on": {
           "folder": { "target": "choose-folder" },
           "open": { "target": "reading" },
-          "sign-out": { "target": "signed-out" },
+          "sign-out": { "target": "confirm-sign-out" },
           "compose": { "target": "composing" }
         }
       },
@@ -299,6 +300,10 @@
                 "action": "compose",
                 "variant": "primary"
               }
+            },
+            "sidebarFooter": {
+              "component": "Button",
+              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
             }
           },
           "children": [
@@ -311,17 +316,13 @@
                 "action": "open",
                 "empty": { "key": "j018.empty" }
               }
-            },
-            {
-              "component": "Button",
-              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
             }
           ]
         },
         "on": {
           "folder": { "target": "choose-folder" },
           "open": { "target": "reading" },
-          "sign-out": { "target": "signed-out" },
+          "sign-out": { "target": "confirm-sign-out" },
           "compose": { "target": "composing" }
         }
       },
@@ -384,6 +385,10 @@
                 "action": "compose",
                 "variant": "primary"
               }
+            },
+            "sidebarFooter": {
+              "component": "Button",
+              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
             }
           },
           "children": [
@@ -396,17 +401,13 @@
                 "action": "open",
                 "empty": { "key": "j018.empty" }
               }
-            },
-            {
-              "component": "Button",
-              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
             }
           ]
         },
         "on": {
           "folder": { "target": "choose-folder" },
           "open": { "target": "reading" },
-          "sign-out": { "target": "signed-out" },
+          "sign-out": { "target": "confirm-sign-out" },
           "compose": { "target": "composing" }
         }
       },
@@ -469,6 +470,10 @@
                 "action": "compose",
                 "variant": "primary"
               }
+            },
+            "sidebarFooter": {
+              "component": "Button",
+              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
             }
           },
           "children": [
@@ -481,17 +486,13 @@
                 "action": "open",
                 "empty": { "key": "j018.empty" }
               }
-            },
-            {
-              "component": "Button",
-              "props": { "label": { "key": "j018.sign-out" }, "action": "sign-out" }
             }
           ]
         },
         "on": {
           "folder": { "target": "choose-folder" },
           "open": { "target": "reading" },
-          "sign-out": { "target": "signed-out" },
+          "sign-out": { "target": "confirm-sign-out" },
           "compose": { "target": "composing" }
         }
       },
@@ -693,6 +694,33 @@
           }
         },
         "on": { "back": { "target": "reading" } }
+      },
+      "confirm-sign-out": {
+        "title": { "key": "j018.confirm-sign-out.title" },
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": { "key": "j018.confirm-sign-out.title" },
+            "description": { "key": "j018.confirm-sign-out.description" },
+            "submit": {
+              "component": "Button",
+              "props": {
+                "label": { "key": "j018.sign-out" },
+                "action": "sign-out",
+                "variant": "primary"
+              }
+            },
+            "secondaryAction": {
+              "component": "Button",
+              "props": { "label": { "key": "common.cancel" }, "action": "cancel" }
+            }
+          }
+        },
+        "on": {
+          "sign-out": { "target": "signed-out" },
+          "cancel": { "target": "choose-folder" },
+          "back": { "target": "choose-folder" }
+        }
       },
       "signed-out": {
         "type": "final",
@@ -930,6 +958,12 @@
       "date": "2026-12-18",
       "author": "pm-workspace",
       "reason": "An address that names a folder, or the new message, goes there, such as /mail/…/inbox from the archive"
+    },
+    {
+      "version": 6,
+      "date": "2026-12-18",
+      "author": "pm-workspace",
+      "reason": "Sign out is at the foot of the sidebar, and asks before signing out"
     }
   ]
 }

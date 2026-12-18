@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.26.0](https://github.com/vpegado/journey-atlas/compare/v0.25.0...v0.26.0) (2026-12-18)
+
+
+### Features
+
+* **design-system:** let a split view hold a button at the foot of its sidebar ([7e89c9a](https://github.com/vpegado/journey-atlas/commit/7e89c9adc55a884c15d18699e4efbebb62a3811c9134ed1fb4fb989e1d8e0c0f))
+* **journeys:** move Sign out to the foot of the mailbox sidebar, and ask before signing out ([9c4a95d](https://github.com/vpegado/journey-atlas/commit/9c4a95d08aafaa17d685008cde0bd94f4bcf91288522d744aeaeacf193d94dac))
+* **renderer:** add a dark mode to the journey inspector ([e9b89ab](https://github.com/vpegado/journey-atlas/commit/e9b89ab3bb06180427fd99d0a3ae497d6c95a1878e9ed89d82acd9bae7e6cf11))
+
 ## [0.25.0](https://github.com/vpegado/journey-atlas/compare/v0.24.0...v0.25.0) (2026-12-18)
 
 

@@ -1368,6 +1368,24 @@ test('a preview saves nothing and runs no side effect or provider', { skip: !pro
   assert.equal(lines(), before);
 });
 
+test('a state\'s title is its copy in the step\'s language, in instances and previews, and null without one', async () => {
+  const s = await start('J-018', undefined, { 'Accept-Language': 'sv' });
+  assert.equal(s.body.title, 'Inkorg');
+  const sent = await fire(s.body, 'folder', { 'mail.folder': 'sent' });
+  assert.equal(sent.body.title, 'Sent');
+  // A title reads the context, as a view's text does.
+  const reading = await fire(sent.body, 'open', { 'mail.open': 'm-5' });
+  assert.equal(reading.body.title, reading.body.context.mail.message.subject);
+  assert.ok(reading.body.title.length > 0);
+  // A state without a title has none.
+  const other = await start('J-014');
+  assert.ok('title' in other.body);
+  assert.equal(other.body.title, null);
+  // A preview has the state's title too, and a decision state, which is never shown, none.
+  assert.equal((await preview('J-018', 'trash', {}, { 'Accept-Language': 'sv' })).body.title, 'Papperskorg');
+  assert.equal((await preview('J-018', 'choose-folder', {})).body.title, null);
+});
+
 test('a preview checks its journey, state and context', async () => {
   expectProblem(await preview('J-404', 'add-client'), 404, 'not-found');
   expectProblem(await preview('J-014', 'nowhere'), 404, 'not-found');

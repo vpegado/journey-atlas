@@ -214,5 +214,14 @@
   "j018.send-failed": {
     "en": "The message could not be sent. It is still here, so you can try again.",
     "sv": "Meddelandet kunde inte skickas. Det finns kvar, så att du kan försöka igen."
+  },
+  "j018.state.reading": { "en": "{subject}", "sv": "{subject}" },
+  "j018.state.not-found": { "en": "Message not found", "sv": "Meddelandet hittades inte" },
+  "j018.state.move-failed": { "en": "Message not moved", "sv": "Meddelandet flyttades inte" },
+  "j018.state.send-failed": { "en": "Message not sent", "sv": "Meddelandet skickades inte" },
+  "j018.state.signed-out": { "en": "Signed out", "sv": "Utloggad" },
+  "j018.state.timed-out": {
+    "en": "Signed out after a while without use",
+    "sv": "Utloggad efter en stund utan aktivitet"
   }
 }

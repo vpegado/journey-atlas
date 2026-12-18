@@ -2,7 +2,7 @@ import { setup } from 'xstate';
 import type { AnyStateMachine } from 'xstate';
 import type { Copy } from './copy.ts';
 import type { Found, Schemas } from './schemas.ts';
-import type { Json, JsonObject, Journey, Registry, State, Timer, Transition, ViewNode } from './types.ts';
+import type { Json, JsonObject, Journey, Registry, State, TextRef, Timer, Transition, ViewNode } from './types.ts';
 import { checkHealth } from './health.ts';
 import { isPlainObject, parseDuration } from './util.ts';
 
@@ -107,8 +107,8 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
           always!.push(tr);
         });
         if (always.length && always.at(-1)!.guard !== null) err(`${at}.always: the last entry needs no guard, so the decision always moves on`);
-        if (final || Object.keys(on).length > 0 || s.view !== undefined || s.load !== undefined) {
-          err(`${at}: a decision state has only "always", no "on", view, load or final type`);
+        if (final || Object.keys(on).length > 0 || s.view !== undefined || s.load !== undefined || s.title !== undefined) {
+          err(`${at}: a decision state has only "always", no "on", view, title, load or final type`);
         }
         if (name === initial) err(`${at}: the initial state cannot be a decision state`);
       }
@@ -122,6 +122,18 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
         if (!(action in on) && !(action in anyEvents)) err(`${where}: action "${action}" is not a transition of ${name}`);
       }
       usedKeys.push(...found.copyKeys);
+    }
+    // What the state is called, for a page title: copy, as a view's text props are.
+    let title: TextRef | null = null;
+    if (s.title !== undefined) {
+      const t = s.title;
+      if (!isPlainObject(t) || typeof t.key !== 'string') err(`${at}.title: must be a copy key, such as { "key": "..." }`);
+      else if (t.args !== undefined && (!isPlainObject(t.args) || Object.values(t.args).some((v) => typeof v !== 'string'))) {
+        err(`${at}.title.args: must map argument names to context paths`);
+      } else {
+        title = t as unknown as TextRef;
+        usedKeys.push({ key: t.key, at: `${at}.title` });
+      }
     }
     // Context data providers, run whenever an instance comes to rest here.
     let load: string[] = [];
@@ -159,6 +171,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
       name,
       final,
       outcome: final && typeof s.outcome === 'string' ? s.outcome : null,
+      title,
       view: s.view === undefined ? null : (s.view as unknown as ViewNode),
       on,
       always,

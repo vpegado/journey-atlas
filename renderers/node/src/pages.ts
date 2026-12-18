@@ -14,6 +14,8 @@ export interface Representation {
   state: string;
   /** The stage the current state is in, or null. Older engines leave it out. */
   stage?: string | null;
+  /** What the current state is called, in the step's language, or null. Older engines leave it out. */
+  title?: string | null;
   outcome?: string | null;
   view: ViewNode | null;
   context: { [key: string]: Json };
@@ -57,6 +59,15 @@ export type Pages = ReturnType<typeof createPages>;
 
 const attr = (value: string) => escapeHtml(value);
 
+/**
+ * The page title of a step: the state's title, then the step's heading, such as "Sent – Mail",
+ * each when there is one and the two differ; the journey's id when there is neither.
+ */
+export function stepTitle(rep: Representation): string {
+  const parts = [rep.title?.trim() || null, viewTitle(rep.view)?.trim() || null].filter((p): p is string => Boolean(p));
+  return [...new Set(parts)].join(' – ') || rep.journey;
+}
+
 /** The address the browser shows for an instance: its journey's path, the instance, and its stage. */
 export function addressOf(rep: Representation, base = ''): string {
   const stage = rep.stage ? `/${encodeURIComponent(rep.stage)}` : '';
@@ -95,7 +106,7 @@ export function createPages(opts: PagesOptions) {
     const body = rep.view ? renderNode(rep.view, ctx, undefined, ' data-step') : renderNotice('info', text('ended', step.locale), ctx, ' data-step');
     return `<section id="journey" lang="${attr(step.locale)}" data-journey="${attr(rep.journey)}" data-state="${attr(rep.state)}"${
       rep.outcome ? ` data-outcome="${attr(rep.outcome)}"` : ''
-    } data-etag="${attr(step.etag)}" data-address="${attr(addressOf(rep, base))}" data-title="${attr(viewTitle(rep.view) ?? rep.journey)}" data-actions="${attr(JSON.stringify(actions))}" hx-ext="atlas-journey, morph" hx-post="${attr(rep.links.self?.href ?? '')}" hx-trigger="${attr(actionEvent)}" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-headers="${attr(
+    } data-etag="${attr(step.etag)}" data-address="${attr(addressOf(rep, base))}" data-title="${attr(stepTitle(rep))}" data-actions="${attr(JSON.stringify(actions))}" hx-ext="atlas-journey, morph" hx-post="${attr(rep.links.self?.href ?? '')}" hx-trigger="${attr(actionEvent)}" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-headers="${attr(
       JSON.stringify({ 'If-Match': step.etag }),
     )}">${offlineTemplate(step.locale)}${notice}${body}</section>`;
   }
@@ -146,7 +157,7 @@ ${workspace ? body : `<main>${body}</main>`}
   }
 
   function stepPage(rep: Representation, step: StepOptions): string {
-    return page(viewTitle(rep.view) ?? rep.journey, step.locale, stepSection(rep, step));
+    return page(stepTitle(rep), step.locale, stepSection(rep, step));
   }
 
   /** The start page: every journey the engine serves, each with a button that starts it. */

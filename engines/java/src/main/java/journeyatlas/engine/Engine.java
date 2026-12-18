@@ -408,6 +408,7 @@ final class Engine {
         rep.put("instance", instance.id());
         rep.put("state", instance.state());
         rep.put("stage", journey.stageOf().get(instance.state()));
+        rep.put("title", state.title() == null ? null : copy.text(state.title(), new Copy.Opts(locale, channel, instance.context())));
         if (state.fin()) rep.put("outcome", state.outcome());
         rep.putAll(drawStep(state.view(), new Copy.Opts(locale, channel, instance.context()), components, copy));
         rep.put("context", instance.context());
@@ -551,6 +552,7 @@ final class Engine {
         p.put("journey", journey.id());
         p.put("version", journey.version());
         p.put("state", state.name());
+        p.put("title", state.title() == null ? null : copy.text(state.title(), new Copy.Opts(locale, channel, context)));
         if (state.fin()) p.put("outcome", state.outcome());
         p.putAll(drawStep(state.view(), new Copy.Opts(locale, channel, context), components, copy));
         p.put("context", context);

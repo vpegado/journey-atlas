@@ -140,6 +140,7 @@
     },
     "states": {
       "inbox": {
+        "title": { "key": "j018.folder.inbox" },
         "load": "mail.mailbox",
         "view": {
           "component": "SplitView@1",
@@ -224,6 +225,7 @@
         }
       },
       "sent": {
+        "title": { "key": "j018.folder.sent" },
         "load": "mail.mailbox",
         "view": {
           "component": "SplitView@1",
@@ -308,6 +310,7 @@
         }
       },
       "archive": {
+        "title": { "key": "j018.folder.archive" },
         "load": "mail.mailbox",
         "view": {
           "component": "SplitView@1",
@@ -392,6 +395,7 @@
         }
       },
       "trash": {
+        "title": { "key": "j018.folder.trash" },
         "load": "mail.mailbox",
         "view": {
           "component": "SplitView@1",
@@ -484,6 +488,7 @@
         ]
       },
       "reading": {
+        "title": { "key": "j018.state.reading", "args": { "subject": "mail.message.subject" } },
         "load": "mail.message",
         "onLoadError": "not-found",
         "view": {
@@ -644,6 +649,7 @@
         }
       },
       "not-found": {
+        "title": { "key": "j018.state.not-found" },
         "view": {
           "component": "Notice@1",
           "props": {
@@ -658,6 +664,7 @@
         "on": { "back": { "target": "choose-folder" } }
       },
       "move-failed": {
+        "title": { "key": "j018.state.move-failed" },
         "view": {
           "component": "Notice@1",
           "props": {
@@ -674,13 +681,19 @@
       "signed-out": {
         "type": "final",
         "outcome": "success",
+        "title": { "key": "j018.state.signed-out" },
         "view": {
           "component": "Confirmation@1",
           "props": { "message": { "key": "j018.signed-out" } }
         }
       },
-      "timed-out": { "type": "final", "outcome": "abandoned" },
+      "timed-out": {
+        "type": "final",
+        "outcome": "abandoned",
+        "title": { "key": "j018.state.timed-out" }
+      },
       "composing": {
+        "title": { "key": "j018.new-message" },
         "view": {
           "component": "SplitView@1",
           "props": {
@@ -849,6 +862,7 @@
         }
       },
       "send-failed": {
+        "title": { "key": "j018.state.send-failed" },
         "view": {
           "component": "Notice@1",
           "props": {
@@ -893,7 +907,7 @@
       "version": 4,
       "date": "2026-12-18",
       "author": "pm-workspace",
-      "reason": "Each folder is a state of its own, so the address names it, such as /mail/…/sent"
+      "reason": "Each folder is a state of its own, so the address names it, such as /mail/…/sent, and every state has a title for the page"
     }
   ]
 }

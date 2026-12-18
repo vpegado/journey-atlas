@@ -198,6 +198,7 @@ defmodule JourneyAtlas.Journeys do
             {Schemas.empty_found(), errors}
           end
 
+        {title, title_keys, errors} = check_title(s, at, id, errors)
         {load, on_load_error, errors} = check_load(s, at, id, state_names, providers, errors)
         {then, errors} = check_then(s, at, id, final, Map.keys(raw["context"] || %{}), errors)
 
@@ -205,6 +206,7 @@ defmodule JourneyAtlas.Journeys do
           name: name,
           final: final,
           outcome: if(final, do: s["outcome"]),
+          title: title,
           view: s["view"],
           on: on,
           always: always,
@@ -214,7 +216,7 @@ defmodule JourneyAtlas.Journeys do
           then: then
         }
 
-        {Map.put(states, name, state), keys ++ found.copy_keys, errors}
+        {Map.put(states, name, state), keys ++ found.copy_keys ++ title_keys, errors}
       end)
 
     errors = reachability_errors(id, machine["initial"], states, any_events, timers) ++ errors
@@ -344,8 +346,8 @@ defmodule JourneyAtlas.Journeys do
         [
           (always != [] and List.last(always).guard != nil) &&
             "#{at}.always: the last entry needs no guard, so the decision always moves on",
-          (final or on != %{} or Map.has_key?(s, "view") or Map.has_key?(s, "load")) &&
-            "#{at}: a decision state has only \"always\", no \"on\", view, load or final type",
+          (final or on != %{} or Map.has_key?(s, "view") or Map.has_key?(s, "load") or Map.has_key?(s, "title")) &&
+            "#{at}: a decision state has only \"always\", no \"on\", view, title, load or final type",
           name == initial && "#{at}: the initial state cannot be a decision state"
         ]
         |> Enum.filter(& &1)
@@ -387,6 +389,24 @@ defmodule JourneyAtlas.Journeys do
 
             {%{journey: t["journey"], context: mapping}, Enum.reverse(missing) ++ errors}
         end
+    end
+  end
+
+  # What the state is called, for a page title: copy, as a view's text props are.
+  defp check_title(s, at, id, errors) do
+    case Map.fetch(s, "title") do
+      :error ->
+        {nil, [], errors}
+
+      {:ok, %{"key" => key} = t} when is_binary(key) ->
+        args = Map.get(t, "args")
+
+        if args == nil or (is_map(args) and Enum.all?(Map.values(args), &is_binary/1)),
+          do: {t, [{key, "#{at}.title"}], errors},
+          else: {nil, [], ["#{id}: #{at}.title.args: must map argument names to context paths" | errors]}
+
+      {:ok, _} ->
+        {nil, [], ["#{id}: #{at}.title: must be a copy key, such as { \"key\": \"...\" }" | errors]}
     end
   end
 

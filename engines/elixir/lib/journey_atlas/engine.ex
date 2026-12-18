@@ -619,6 +619,7 @@ defmodule JourneyAtlas.Engine do
       "instance" => instance.id,
       "state" => instance.state,
       "stage" => Map.get(journey.stage_of, instance.state),
+      "title" => state.title && Copy.text(rt.catalog, state.title, opts),
       "context" => instance.context,
       "actions" => actions,
       "links" => %{
@@ -700,6 +701,7 @@ defmodule JourneyAtlas.Engine do
       "journey" => journey.id,
       "version" => journey.version,
       "state" => state.name,
+      "title" => state.title && Copy.text(rt.catalog, state.title, opts),
       "context" => context,
       "actions" => actions,
       "links" => %{"journey" => %{"href" => href}, "definition" => %{"href" => "#{href}/definition"}}

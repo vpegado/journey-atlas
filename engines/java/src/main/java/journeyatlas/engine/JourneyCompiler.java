@@ -98,8 +98,8 @@ final class JourneyCompiler {
                     if (!always.isEmpty() && always.get(always.size() - 1).guard() != null) {
                         err.add(at + ".always: the last entry needs no guard, so the decision always moves on");
                     }
-                    if (fin || !on.isEmpty() || s.containsKey("view") || s.containsKey("load")) {
-                        err.add(at + ": a decision state has only \"always\", no \"on\", view, load or final type");
+                    if (fin || !on.isEmpty() || s.containsKey("view") || s.containsKey("load") || s.containsKey("title")) {
+                        err.add(at + ": a decision state has only \"always\", no \"on\", view, title, load or final type");
                     }
                     if (name.equals(initial)) err.add(at + ": the initial state cannot be a decision state");
                 }
@@ -116,6 +116,18 @@ final class JourneyCompiler {
                     }
                 }
                 usedKeys.addAll(found.copyKeys);
+            }
+            // What the state is called, for a page title: copy, as a view's text props are.
+            Map<String, Object> title = null;
+            if (s.containsKey("title")) {
+                if (!(s.get("title") instanceof Map<?, ?> t) || !(t.get("key") instanceof String key)) {
+                    err.add(at + ".title: must be a copy key, such as { \"key\": \"...\" }");
+                } else if (t.containsKey("args") && (!(t.get("args") instanceof Map<?, ?> args) || !args.values().stream().allMatch(v -> v instanceof String))) {
+                    err.add(at + ".title.args: must map argument names to context paths");
+                } else {
+                    title = Json.obj(t);
+                    usedKeys.add(new Schemas.Use(key, at + ".title"));
+                }
             }
             // Context data providers, run whenever an instance comes to rest here.
             List<String> load = List.of();
@@ -155,7 +167,7 @@ final class JourneyCompiler {
                 }
             }
             Map<String, Object> view = s.get("view") instanceof Map<?, ?> v ? Json.obj(v) : null;
-            states.put(name, new Journey.State(name, fin, fin ? (String) s.get("outcome") : null, view, on, always, found.inputs,
+            states.put(name, new Journey.State(name, fin, fin ? (String) s.get("outcome") : null, title, view, on, always, found.inputs,
                     load, onLoadError, then));
         });
 

@@ -158,6 +158,7 @@ At runtime a journey is a resource served as hypermedia. The convention is inspi
 | Part | Holds |
 | --- | --- |
 | `state`, `stage` | The current state of the journey's machine, and the stage it is in |
+| `title` | What the state is called, in the negotiated locale, for the page title, such as "Sent"; `null` without one |
 | `view` | The step specification, with copy resolved for the negotiated locale |
 | `context` | Journey data the view needs, such as the draft invoice |
 | `actions` | The transitions available now, each with method and URL; guards already applied |
@@ -173,6 +174,7 @@ Example response to `GET /journeys/J-014/instances/8f3c` with `Accept-Language: 
   "path": "send-first-invoice",
   "state": "confirm-details",
   "stage": "invoice",
+  "title": null,
   "view": {
     "component": "ReviewAndConfirm@2",
     "props": {

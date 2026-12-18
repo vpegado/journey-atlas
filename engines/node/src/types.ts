@@ -45,6 +45,8 @@ export interface State {
   name: string;
   final: boolean;
   outcome: string | null;
+  /** What the state is called, for a page title, as copy; null for none. */
+  title: TextRef | null;
   view: ViewNode | null;
   on: Record<string, Transition>;
   /** A decision state's transitions, tried in order; null for every other state. */

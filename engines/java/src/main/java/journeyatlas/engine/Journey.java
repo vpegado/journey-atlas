@@ -34,6 +34,8 @@ record Journey(
             String name,
             boolean fin,
             String outcome,
+            /** What the state is called, for a page title, as copy; null for none. */
+            Map<String, Object> title,
             Map<String, Object> view,
             Map<String, Transition> on,
             /** A decision state's transitions, tried in order; null for every other state. */

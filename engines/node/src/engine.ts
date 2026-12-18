@@ -74,6 +74,8 @@ export interface Representation {
   state: string;
   /** The stage the current state is in, or null. */
   stage: string | null;
+  /** What the current state is called, in the step's language, or null. */
+  title: string | null;
   outcome?: string | null;
   view: ViewNode | null;
   /** Instead of a view, when the app lacks a component the step needs. */
@@ -96,6 +98,7 @@ export interface Preview {
   version: number;
   state: string;
   outcome?: string | null;
+  title: string | null;
   view: ViewNode | null;
   context: JsonObject;
   actions: Record<string, PreviewTransition>;
@@ -549,6 +552,7 @@ export class Engine {
       instance: instance.id,
       state: instance.state,
       stage: journey.stageOf[instance.state] ?? null,
+      title: state.title ? this.copy.text(state.title, { locale, channel, context: instance.context }) : null,
       ...(state.final ? { outcome: state.outcome } : {}),
       ...step,
       context: instance.context,
@@ -587,6 +591,7 @@ export class Engine {
       version: journey.version,
       state: state.name,
       ...(state.final ? { outcome: state.outcome } : {}),
+      title: state.title ? copy.text(state.title, { locale, channel, context: ctx }) : null,
       ...this.drawStep(state.view, { locale, channel, components }, ctx, copy),
       context: ctx,
       actions,

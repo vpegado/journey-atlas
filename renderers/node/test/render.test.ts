@@ -4,7 +4,7 @@ import { escapeHtml, renderNode } from '../src/render.ts';
 import type { RenderContext, ViewNode } from '../src/render.ts';
 import { formatValue } from '../src/format.ts';
 import { Messages } from '../src/messages.ts';
-import { createPages } from '../src/pages.ts';
+import { createPages, stepTitle } from '../src/pages.ts';
 import type { Representation } from '../src/pages.ts';
 import { DESIGN_SYSTEM, MAPPING } from './fixture.ts';
 
@@ -185,4 +185,17 @@ test('a component whose mapping asks for a wide page says so on a step\'s root, 
   assert.match(root, /^<[a-z-]+ data-step data-layout="wide" /);
   assert.ok(!renderNode(view, ctx({ mapping })).includes('data-layout'));
   assert.ok(!renderNode(view, ctx(), undefined, ' data-step').includes('data-layout'));
+});
+
+test('the page title is the state\'s title, then the step\'s heading', () => {
+  const rep = (title: string | null | undefined, heading?: string): Representation => ({
+    journey: 'J-018', version: 1, instance: 'i1', state: 'sent', ...(title === undefined ? {} : { title }),
+    view: heading ? { component: 'Form', props: { title: heading } } : null, context: {}, actions: {}, links: {},
+  });
+  assert.equal(stepTitle(rep('Sent', 'Mail')), 'Sent – Mail');
+  assert.equal(stepTitle(rep('Mail', 'Mail')), 'Mail');
+  assert.equal(stepTitle(rep(null, 'Mail')), 'Mail');
+  assert.equal(stepTitle(rep(undefined, 'Mail')), 'Mail', 'an older engine sends no title');
+  assert.equal(stepTitle(rep('Signed out')), 'Signed out');
+  assert.equal(stepTitle(rep('  ')), 'J-018');
 });

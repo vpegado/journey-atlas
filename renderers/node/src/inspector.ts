@@ -187,6 +187,11 @@ ${main}
 ${journeys.join('\n')}
 </ul>
 <p class="inspector-no-match" hidden>${h(t('inspector.noMatch'))}</p>
+<label class="inspector-theme" hidden>${h(t('inspector.theme'))} <select>
+<option value="">${h(t('inspector.theme.system'))}</option>
+<option value="light">${h(t('inspector.theme.light'))}</option>
+<option value="dark">${h(t('inspector.theme.dark'))}</option>
+</select></label>
 </nav>`;
   }
 

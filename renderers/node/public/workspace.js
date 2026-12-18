@@ -4,6 +4,18 @@
 (function () {
   'use strict';
 
+  // The theme switch: System, Light or Dark, kept by theme.js, which the previews follow too.
+  var themeSwitch = document.querySelector('.inspector-theme');
+  var themes = window.atlasInspectorTheme;
+  if (themeSwitch && themes) {
+    var select = themeSwitch.querySelector('select');
+    select.value = themes.get() || '';
+    select.addEventListener('change', function () {
+      themes.set(select.value || null);
+    });
+    themeSwitch.hidden = false;
+  }
+
   // The sidebar's search: "/" goes to it, Escape clears it.
   var search = document.querySelector('.inspector-search');
   var input = search && search.querySelector('input');

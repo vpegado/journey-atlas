@@ -82,6 +82,7 @@ const OWN_ASSETS: Record<string, string> = {
   'inspector.js': here('../public/inspector.js'),
   'inspector.css': here('../public/inspector.css'),
   'workspace.js': here('../public/workspace.js'),
+  'theme.js': here('../public/theme.js'),
   'editor.js': here('../public/editor.js'),
 };
 

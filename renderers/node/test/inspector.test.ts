@@ -160,6 +160,11 @@ test('the journey list shows each journey with its record and health', async () 
     assert.ok(html.includes('<div class="atlas-inspector inspector-shell">\n<nav class="inspector-sidebar" aria-label="Journeys">'));
     assert.ok(html.includes('<main class="inspector-main" data-layout="document">'));
     assert.ok(html.includes('<script src="/atlas/assets/renderer/workspace.js" defer></script>'));
+    // The theme script runs before the page is drawn, and the switch, which needs it, starts hidden.
+    assert.ok(html.includes('<script src="/atlas/assets/renderer/theme.js"></script>\n<script src="/atlas/assets/renderer/workspace.js" defer></script>'));
+    assert.ok(html.includes('<label class="inspector-theme" hidden>Theme <select>\n<option value="">System</option>\n<option value="light">Light</option>\n<option value="dark">Dark</option>'));
+    assert.equal((await app.get('/atlas/assets/renderer/theme.js')).status, 200);
+    assert.ok((await app.get('/atlas/inspector/', { 'Accept-Language': 'sv' })).html.includes('Tema <select>\n<option value="">System</option>\n<option value="light">Ljust</option>\n<option value="dark">Mörkt</option>'));
     assert.equal((await app.get('/atlas/inspector')).status, 200);
     assert.equal((await app.get('/atlas/inspector/', { 'Accept-Language': 'sv' })).html.includes('<h1>Resinspektör</h1>'), true);
   } finally {
@@ -372,6 +377,8 @@ test('the frame draws the view with the design system, and its actions lead to s
     assert.ok(html.includes('<link rel="stylesheet" href="/atlas/assets/acme.css">'));
     assert.ok(html.includes('<script type="module" src="https://cdn.example.com/acme.js"></script>'));
     assert.ok(html.includes('<script src="/atlas/assets/renderer/inspector.js" data-action-event="acme-action"></script>'));
+    // A preview takes the inspector's theme.
+    assert.ok(html.includes('<script src="/atlas/assets/renderer/theme.js"></script>'));
     assert.ok(!html.includes('htmx') && !html.includes('journey.js'));
     assert.ok(html.includes('<acme-form data-step heading="Vem är du?"><acme-button slot="submit" action="save" data-action="save">Spara</acme-button>'));
     assert.ok(html.includes('<acme-text-field name="name" label="Namn" value="Kim"></acme-text-field>'));

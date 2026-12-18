@@ -99,6 +99,8 @@ test('pages load the design system and the renderer under the base path', async 
     assert.ok(html.includes('<script type="module" src="https://cdn.example.com/acme.js"></script>'));
     assert.ok(html.includes('<script src="/atlas/assets/legacy.js"></script>'));
     assert.ok(html.includes('<script src="/atlas/assets/renderer/journey.js" data-action-event="acme-action"></script>'));
+    // The inspector's theme is the inspector's: journeys follow the design system's own.
+    assert.ok(!html.includes('theme.js'));
     assert.ok(html.includes('action="/atlas/journeys/T-1/instances"'));
     assert.deepEqual(calls, ['GET /atlas/journeys']);
 

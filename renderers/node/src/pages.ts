@@ -139,8 +139,12 @@ export function createPages(opts: PagesOptions) {
             `<script src="${base}/assets/renderer/journey.js" data-action-event="${attr(actionEvent)}"></script>`,
           ]
         : kind === 'frame'
-          ? [`<script src="${base}/assets/renderer/inspector.js" data-action-event="${attr(actionEvent)}"></script>`]
+          ? [
+              `<script src="${base}/assets/renderer/theme.js"></script>`,
+              `<script src="${base}/assets/renderer/inspector.js" data-action-event="${attr(actionEvent)}"></script>`,
+            ]
           : [
+              `<script src="${base}/assets/renderer/theme.js"></script>`,
               `<script src="${base}/assets/renderer/workspace.js" defer></script>`,
               ...(kind === 'editor' ? [`<script src="${base}/assets/renderer/editor.js" defer></script>`] : []),
             ];

@@ -1,3 +1,59 @@
+/* The inspector's colours, light and dark. Its pages load no host styles, so it sets the
+   renderer's colour variables itself. Dark follows the operating system, unless the inspector's
+   theme switch sets data-theme="light" or data-theme="dark" on the page. */
+:root {
+  color-scheme: light dark;
+  --atlas-color-background: #ffffff;
+  --atlas-color-surface: #f5f6f8;
+  --atlas-color-border: #d3d8df;
+  --atlas-color-text: #15181e;
+  --atlas-color-text-muted: #525a68;
+  --atlas-color-accent: #2c57cc;
+  --atlas-color-accent-hover: #2246a8;
+  --atlas-color-on-accent: #ffffff;
+  --atlas-color-focus: #2c57cc;
+  --atlas-color-critical: #b3261e;
+  --atlas-color-success: #16763a;
+  --atlas-color-warning: #835400;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --atlas-color-background: #111318;
+    --atlas-color-surface: #191c22;
+    --atlas-color-border: #353b47;
+    --atlas-color-text: #eef0f4;
+    --atlas-color-text-muted: #a9b0bd;
+    --atlas-color-accent: #8eacff;
+    --atlas-color-accent-hover: #adc3ff;
+    --atlas-color-on-accent: #0c1222;
+    --atlas-color-focus: #8eacff;
+    --atlas-color-critical: #ff8f86;
+    --atlas-color-success: #72d39d;
+    --atlas-color-warning: #f0c45e;
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --atlas-color-background: #111318;
+  --atlas-color-surface: #191c22;
+  --atlas-color-border: #353b47;
+  --atlas-color-text: #eef0f4;
+  --atlas-color-text-muted: #a9b0bd;
+  --atlas-color-accent: #8eacff;
+  --atlas-color-accent-hover: #adc3ff;
+  --atlas-color-on-accent: #0c1222;
+  --atlas-color-focus: #8eacff;
+  --atlas-color-critical: #ff8f86;
+  --atlas-color-success: #72d39d;
+  --atlas-color-warning: #f0c45e;
+}
+
 /* The journey inspector's pages, on top of renderer.css. Like it, every value is an --atlas-*
    custom property with a default, so a host's theme applies here too. */
 /* The workspace: the sidebar beside the page, which fills the window. A state page's main is
@@ -146,6 +202,32 @@
   margin: 0;
   padding: 0 var(--atlas-space-2, 0.5rem);
   color: var(--atlas-color-text-muted, #525a68);
+}
+/* The theme switch, at the foot of the sidebar. */
+.inspector-theme {
+  display: flex;
+  align-items: center;
+  gap: var(--atlas-space-2, 0.5rem);
+  margin-top: auto;
+  padding: var(--atlas-space-2, 0.5rem) var(--atlas-space-2, 0.5rem) 0;
+  color: var(--atlas-color-text-muted, #525a68);
+}
+.inspector-theme[hidden] {
+  display: none;
+}
+.inspector-theme select {
+  flex: 1;
+  min-height: 2rem;
+  padding: 0 var(--atlas-space-2, 0.5rem);
+  font: inherit;
+  border: var(--atlas-border-width, 1px) solid var(--atlas-color-border, #d3d8df);
+  border-radius: var(--atlas-radius-sm, 4px);
+  background: var(--atlas-color-background, #ffffff);
+  color: var(--atlas-color-text, #15181e);
+}
+.inspector-theme select:focus-visible {
+  outline: var(--atlas-focus-width, 3px) solid var(--atlas-color-focus, #2c57cc);
+  outline-offset: 0;
 }
 
 /* A state page: the toolbar, the canvas, and the panel. */

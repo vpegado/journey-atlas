@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.25.0](https://github.com/vpegado/journey-atlas/compare/v0.24.0...v0.25.0) (2026-12-18)
+
+
+### Features
+
+* **engines:** give states a title, which the web renderer puts in the page title ([5327cb0](https://github.com/vpegado/journey-atlas/commit/5327cb0d98c11cb943776c53c6578054776803e978ac71e572f9c52f89dcf907))
+* **engines:** let a stage say how it is entered, and list stages in the journey summary ([16ebecc](https://github.com/vpegado/journey-atlas/commit/16ebecca42c4acc72a734768dd0033fe937cb95f6c7dbe3e41c78026d7a12272))
+* **journeys:** let the browser's back button leave a new message in the mailbox ([435b8ad](https://github.com/vpegado/journey-atlas/commit/435b8ad516d44b45950eb19c4543af7291da6d226476c0114c4b7a9d21221b41))
+* **journeys:** make each mailbox folder a state, so the address names it ([7c125f1](https://github.com/vpegado/journey-atlas/commit/7c125f1d094a48fa6c77da47c4adaf75268b7de51d1c10e9c59d35da94e99564))
+* **renderer:** let the browser's back and forward buttons move the journey ([858c10b](https://github.com/vpegado/journey-atlas/commit/858c10ba13557e102ff8721a713582d6a6aa6fb3435c91e8e363e6aea88fe8e0))
+* **renderer:** move the journey by its address and by back and forward between stages ([3ca37b4](https://github.com/vpegado/journey-atlas/commit/3ca37b478ccd30a6c404b8cb8c3daaee3c954d4c0974bfa2451a820a948d991b))
+
 ## [0.24.0](https://github.com/vpegado/journey-atlas/compare/v0.23.0...v0.24.0) (2026-12-18)
 
 

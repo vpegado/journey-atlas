@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { compile, createEngine, JourneyValidationError, Problem } from '../src/index.ts';
 import type { AnalyticsEvent, EngineOptions, JsonObject } from '../src/index.ts';
-import { components, copy, order, queue, throwawayDatabase } from './fixture.ts';
+import { caller, components, copy, order, queue, throwawayDatabase } from './fixture.ts';
 
 const quiet = { warn() {}, error() {} };
 const opts = { channel: 'test' };
@@ -160,6 +160,31 @@ test('a provider without onLoadError fails the transition and saves nothing; on 
     assert.equal(over.state, 'over');
     assert.deepEqual(over.context.receipt, { id: 'r-1' });
     assert.equal(calls.receipt, 3);
+  });
+});
+
+test('a caller that could not go on when the journey it called ended does at a later sweep', async () => {
+  await withEngine({ journeys: [order, caller] }, async ({ engine }, { failing }, events) => {
+    const started = await engine.start('T-4', undefined, 'web');
+    const waiting = await engine.fire('T-4', started.id, 'order', {}, opts);
+    assert.equal(waiting.state, 'ordering');
+    await engine.fire('T-1', waiting.call!.id, 'save', { name: 'Kim' }, opts);
+    // The receipt fails, so the called journey ends but its caller still waits.
+    const done = await engine.fire('T-1', waiting.call!.id, 'send', {}, { channel: 'ios', client: 'app/1' });
+    assert.equal(done.state, 'done');
+    await engine.sweep();
+    assert.equal((await engine.get('T-4', started.id)).etag, 2);
+
+    failing.receipt = false;
+    // Two sweeps at once move it on once.
+    await Promise.all([engine.sweep(), engine.sweep()]);
+    const ordered = await engine.get('T-4', started.id);
+    assert.deepEqual([ordered.state, ordered.etag, ordered.call], ['ordered', 3, null]);
+    assert.deepEqual(ordered.context, { who: 'Kim', receipt: { id: 'r-1' } });
+    // It is recorded as returned by whoever ended the called journey, not by the sweeper.
+    const { event, channel, client } = (await engine.history('T-4', started.id)).at(-1)!;
+    assert.deepEqual({ event, channel, client }, { event: 'return:success', channel: 'ios', client: 'app/1' });
+    assert.equal(events.filter((e) => e.event === 'return:success').length, 1);
   });
 });
 

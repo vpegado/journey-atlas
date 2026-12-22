@@ -1,0 +1,49 @@
+{
+  "id": "J-908",
+  "name": "Nested calling fixture",
+  "version": 1,
+  "tier": "supporting",
+  "channels": ["web"],
+  "locales": ["en"],
+  "health": {
+    "effectiveness": { "metric": "success_rate", "green": 0.8, "amber": 0.5 },
+    "efficiency": { "metric": "median_minutes_to_final", "green": 5, "amber": 10 },
+    "satisfaction": { "metric": "task_csat", "green": 4.2, "amber": 3.8 },
+    "coverage": { "metric": "transitions_tested", "green": 1, "amber": 0.8 },
+    "inclusion": { "metric": "max_completion_gap_between_groups", "green": 0.05, "amber": 0.1 }
+  },
+  "context": { "name": {}, "answer": {} },
+  "machine": {
+    "initial": "start",
+    "anyState": { "timeout": { "after": "PT1S", "target": "expired" } },
+    "states": {
+      "start": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": { "key": "j906.start" },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "j906.ask" }, "action": "ask" }
+            }
+          }
+        },
+        "on": { "ask": "asking" }
+      },
+      "asking": {
+        "call": {
+          "journey": "J-906",
+          "context": { "name": "name" },
+          "on": {
+            "success": { "target": "finished", "context": { "answer": "answer.text" } },
+            "abandoned": "start"
+          },
+          "onError": "start"
+        }
+      },
+      "finished": { "type": "final", "outcome": "success" },
+      "expired": { "type": "final", "outcome": "abandoned" }
+    }
+  }
+}

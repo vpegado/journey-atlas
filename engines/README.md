@@ -48,9 +48,10 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - A transition, `onError` or `anyState` target names an unknown state, or a transition's `checkRequired` is not `true` or `false`.
 - A guard is not declared in `machine.guards`, or the engine has no implementation for it.
 - An `invoke` names a side effect the engine does not implement.
-- A `load` is not a provider name or a non-empty list of them, or names a provider the engine does not implement. A decision state has `load`. An `onLoadError` names an unknown state, is on a state without `load`, or names a decision state or a state with a `load` of its own.
-- A non-final state has no transitions (a dead end), a final state has transitions, or a state cannot be reached from the initial state.
+- A `load` is not a provider name or a non-empty list of them, or names a provider the engine does not implement. A decision state has `load`. An `onLoadError` names an unknown state, is on a state without `load`, or names a decision state, a call state or a state with a `load` of its own.
+- A non-final state has no transitions and no `call` (a dead end), a final state has transitions, or a state cannot be reached from the initial state.
 - A `then` is on a state that is not final, names a journey that is not loaded, or maps from a path whose first key is not in this journey's `context`, or to one whose first key is not in the next journey's. A draft in the [journey editor](#authoring) may go on to a loaded journey or to itself.
+- A call state (one with `call`) also has `on`, `always`, a `view`, a `title`, `load`, `onLoadError` or a `type`, or is the initial state. A call names a journey that is not loaded, or one with a final state that has no `outcome`; has no target for an outcome the journey can end in; or maps to or from a path whose first key the journey it belongs to does not declare. Its `onError` is missing, or names an unknown state, a decision state, a call state or a state with a `load` of its own. See [Calling another journey](#calling-another-journey).
 - A decision state (one with `always`) also has `on`, a `view`, a `title` or `type: "final"`, is the initial state, has an entry with `invoke`, or has a guard on its last entry. Decision states that lead to each other through `always` in a loop also fail.
 - A view uses an unknown component or a major version that is not kept, lacks a required prop, has an unknown prop, a prop of the wrong type, a nested component of the wrong kind, or children that are not allowed or too few.
 - A button's `action` is not a transition of its state.
@@ -128,13 +129,15 @@ Applying event `e` to an instance in state `s`:
 
 1. If the instance is in a final state: `409 journey-finished`.
 2. If `If-Match` is sent and does not match the current `ETag`: `412`, with the current representation as the body.
-3. If `e` is not in `s.on` or a non-timer `anyState` entry: `409 event-not-allowed`. Timers cannot be fired by clients.
+3. If `e` is not in `s.on` or a non-timer `anyState` entry, or `s` is a [call state](#calling-another-journey): `409 event-not-allowed`. Timers cannot be fired by clients.
 4. The request body is a JSON object of bind path to value, such as `{"client.name": "Acme AB"}`. Each key must be the `bind` of an input component in the current view, and each value must match that component's input type (`string`, `number`, `date` as `YYYY-MM-DD`, `array`). A field with `required: true` must be non-empty, unless the transition has `"checkRequired": false`. Otherwise `422 invalid-input` with `errors`. Valid values are written into a copy of the context.
 5. The guard is evaluated on that copy. If it fails: `422 guard-failed`, and nothing is saved.
 6. If the transition names `invoke`, the side effect runs with the copy. On success its result is merged into the context and the instance moves to `target`. On failure it moves to `onError`, or, without one, the engine answers `502 invoke-failed` and saves nothing. A side effect that has not answered within `INVOKE_TIMEOUT_MS` has failed: the engine stops waiting for it and tries to cancel it, but a request it already sent may still take effect.
 7. If the new state is a decision state, its `always` entries pick the state the instance rests in, as above.
 8. If the state it rests in has `load`, its providers run, as in [Loading data on entering a state](#loading-data-on-entering-a-state).
-9. The new state, context and version are saved, one history entry and one analytics event are written, and the timeout deadline is reset (or cleared in a final state).
+9. If the state it rests in has `call`, the journey it calls is started, or, when that fails, the instance rests in the call's `onError`.
+10. The new state, context and version are saved, one history entry and one analytics event are written, and the timeout deadline is reset (or cleared in a final state).
+11. If the instance ended and was called, its caller goes on, as in [Calling another journey](#calling-another-journey).
 
 The response is the new state's representation.
 
@@ -155,9 +158,9 @@ The response is the new state's representation.
 | `fallback` | Only when the app cannot draw the step: `{ "reason": "update", "components": ["Form@4"] }`, with `view` `null`. See [Fallback steps](#fallback-steps) |
 | `context` | The instance's context |
 | `actions` | Available transitions, each `{ "method": "POST", "href": … }` |
-| `links` | `self`, `journey` and `history`, and `next` once the instance has [gone on to another journey](#going-on-to-another-journey) |
+| `links` | `self`, `journey` and `history`, and `next` once the instance has [gone on to another journey](#going-on-to-another-journey), `call` while it waits for a [journey it called](#calling-another-journey), and `return` once a called instance has ended |
 
-An action is listed when its guard passes on the current context. If the current view has input fields, a guarded action is listed anyway, because the submitted values decide the guard, and it is checked again when the event arrives. Final states and fallback steps have no actions.
+An action is listed when its guard passes on the current context. If the current view has input fields, a guarded action is listed anyway, because the submitted values decide the guard, and it is checked again when the event arrives. Final states, call states and fallback steps have no actions.
 
 Headers: `ETag: "v<n>"` where `n` starts at 1 and grows by one per transition, `Content-Language`, and `Vary: Accept-Language, Journey-Components`.
 
@@ -240,7 +243,7 @@ On the journey benchmark, with 1 and 16 connections, throughput moved by between
 
 Two endpoints let a tool such as the web renderer's journey inspector show every state of a journey without starting an instance. They show how journeys work inside, such as guard names, side effects and the context's shape, so they exist only when the host turns them on: the `inspector` option of each engine, `INSPECTOR=true` in the hosts here. Without it, both answer `404 not-found`, like any other unknown path.
 
-`GET /journeys/{id}/definition` is the journey file of the current version, as loaded, with every transition in object form: a state name in `on`, `always` or `anyState` becomes `{ "target": … }`. Everything else is as written, including `examples`, and views keep their copy keys. The order of an object's keys carries no meaning, as everywhere in the API; `machine.initial` and `stages` give the order of states.
+`GET /journeys/{id}/definition` is the journey file of the current version, as loaded, with every transition in object form: a state name in `on`, `always`, `anyState` or a call's `on` becomes `{ "target": … }`. Everything else is as written, including `examples`, and views keep their copy keys. The order of an object's keys carries no meaning, as everywhere in the API; `machine.initial` and `stages` give the order of states.
 
 `POST /journeys/{id}/states/{state}/preview` draws a state of the current version on the context in the body, a JSON object, or `{}` without one. Nothing is saved, and no history entry, analytics event, side effect, provider or timer comes of it. Guards run on the context, and a guard that fails with an error counts as not holding. Copy is resolved for `Accept-Language` and `Journey-Channel`, and the view fitted to `Journey-Components`, as for an instance, and the answer has `Content-Language` and `Vary: Accept-Language, Journey-Components`, but no `ETag`.
 
@@ -251,7 +254,7 @@ Two endpoints let a tool such as the web renderer's journey inspector show every
 | `outcome` | Only in a final state: its outcome |
 | `view` | The state's view with every copy key resolved, or `null` |
 | `context` | The context given |
-| `actions` | Every event of the state, its own and the `anyState` events it has no own transition for, each `{ "target", "guard", "passes" }`: `guard` is its name or `null`, and `passes` whether it holds on the context. An instance offers only the events that pass, or every one on a step with input fields. Final and decision states have none |
+| `actions` | Every event of the state, its own and the `anyState` events it has no own transition for, each `{ "target", "guard", "passes" }`: `guard` is its name or `null`, and `passes` whether it holds on the context. An instance offers only the events that pass, or every one on a step with input fields. Final, decision and call states have none |
 | `always` | Only in a decision state: its entries in order, each `{ "target", "guard", "passes" }` |
 | `next` | Only in a decision state: the state an instance would rest in, following decision states that lead to others |
 | `links` | `journey` and `definition` |
@@ -294,7 +297,7 @@ The metric catalogue:
 
 - **Instances** count from the database, across all versions of the journey. Each is grouped by the channel of its `start` history entry.
 - **Fallbacks.** An instance that was shown a [fallback step](#fallback-steps) and then ended without success was left behind by the app, not the journey: it counts as `started` but not as `finished`, here or in `channels`. `fallbacks` counts, among the instances created in the period, those shown a fallback (`instances`) and those left behind (`stranded`).
-- **Transitions** are what analytics records: `(from, event, to)`, where `to` is the state the instance rests in. They are the start, `(null, "start", initial)`, and for every state that is neither final nor a decision state, every event of its `on`, of `anyState` and every timer, to its `target` and its `onError`. A decision state stands for every state its `always` entries can lead to, followed through further decisions, and a state with `onLoadError` stands for itself and that state.
+- **Transitions** are what analytics records: `(from, event, to)`, where `to` is the state the instance rests in. They are the start, `(null, "start", initial)`, and for every state that is neither final nor a decision state, every event of its `on`, of `anyState` and every timer, to its `target` and its `onError`. A decision state stands for every state its `always` entries can lead to, followed through further decisions, a state with `onLoadError` stands for itself and that state, and a call state for itself and its call's `onError`. A call state has no `anyState` events, but a transition `return:<outcome>` for each outcome in its call's `on`.
 - **Rating.** A value at or better than `green` is green, at or better than `amber` is amber, and otherwise red. A dimension is `"no data"` when its value is `null` or the journey has no `health` block, and `"too few"` when it is effectiveness or efficiency and fewer than `min` instances finished.
 
 ```json
@@ -458,6 +461,45 @@ A final state can name a journey the instance goes on to, with `then`, and what 
 When a transition ends in that state, the engine starts the next journey as `POST /journeys/{id}/instances` would, with the same channel and `Journey-Client`, and then saves the transition with a link to it: the representation's `links.next` is the new instance's URL from then on. It is started while the ending instance is locked, so once, and only the next journey's own initial context is taken from the ending one, so nothing else crosses over. If the next journey cannot start, such as when its initial state's provider fails, the instance still ends, without `links.next`, and the engine logs why.
 
 The next instance is a journey of its own: its history starts with `start`, its health counts it as started, and the ending journey's outcome stays its own. A renderer that is shown an instance with `links.next` takes the person there.
+
+### Calling another journey
+
+A state can call another journey, wait for it to end, and go on by how it ended. The called journey is a journey like any other, so it can also be started on its own, and several journeys can call it.
+
+```json
+"composing": {
+  "call": {
+    "journey": "J-019",
+    "context": { "identity": "identity" },
+    "on": {
+      "success": { "target": "choose-folder", "context": { "mail.folder": "mail.folder" } },
+      "abandoned": "choose-folder"
+    },
+    "onError": "compose-unavailable"
+  }
+}
+```
+
+| Field | Holds |
+| --- | --- |
+| `journey` | The journey to call |
+| `context` | Optional: what it starts with, as paths in its context mapped to paths in this one's, as in `then` |
+| `on` | For each `outcome` the journey's final states have, the state to go on to, or an object with `target` and optionally `context`: paths in this journey's context mapped to paths in the called one's. A path with no value, or `null`, is left out |
+| `onError` | Where to go when the journey cannot start, or ends in an outcome not in `on`, as one that has changed since the caller's version was loaded may |
+
+A call state has nothing else: no view, title, transitions or `load`. A stage may hold it.
+
+**Calling.** When a transition comes to rest in the state, the engine starts the called instance as `POST /journeys/{id}/instances` would, with the same channel and `Journey-Client`, on the journey's current version, before it saves the transition. When it cannot start, the engine logs why and the instance rests in `onError` instead, in the same transition.
+
+**Waiting.** The caller's representation has `view` `null`, no actions, and `links.call`, the called instance's URL. It takes no events, not even those of `anyState`: they are `409 event-not-allowed`. Its own timer runs on, so a caller never waits longer than its journey allows; when it fires, the caller moves on, and the called instance no longer has anyone waiting for it.
+
+**Returning.** When the called instance ends, by an event or a timer, and its transition is saved, the engine moves the caller on: it copies the values, takes the outcome's `target`, follows decisions and runs `load`, as for any transition. This is done before the event that ended the called instance is answered. That answer has `links.return`, the caller's URL. The caller's history and analytics have it as the event `return:<outcome>`, such as `return:success`, with the channel and client of the event that ended the called instance.
+
+The two saves are separate. If the second fails, such as when a provider without `onLoadError` does or the process stops in between, the caller still waits, and the timer sweeper of any engine process tries again until it goes on. Until then a client that follows `links.return` finds `links.call` leading back, and should say the journey is unavailable for now rather than follow it again.
+
+An instance that was called goes back instead of on: the `then` of the final state it ends in is not followed. A called journey may call others. Each instance keeps its own history, version, timer and health; the time a caller waits counts towards its own time to finish.
+
+**In a client.** A renderer follows `links.next`, `links.call` and `links.return` to the instance that has a step to show.
 
 ### Providers for J-902
 

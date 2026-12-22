@@ -1,0 +1,124 @@
+{
+  "id": "J-906",
+  "name": "Calling fixture",
+  "version": 1,
+  "tier": "supporting",
+  "channels": ["web"],
+  "locales": ["en"],
+  "context": { "name": {}, "mode": {}, "answer": {}, "loaded": {} },
+  "machine": {
+    "initial": "start",
+    "anyState": {
+      "timeout": { "after": "PT5S", "target": "expired" },
+      "leave": { "target": "left" }
+    },
+    "states": {
+      "start": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": { "key": "j906.start" },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "j906.ask" }, "action": "ask" }
+            }
+          }
+        },
+        "on": {
+          "ask": "asking",
+          "strict": "asking-strictly",
+          "broken": "calling-broken",
+          "instant": "calling-instant"
+        }
+      },
+      "asking": {
+        "call": {
+          "journey": "J-907",
+          "context": { "asked.name": "name" },
+          "on": {
+            "success": { "target": "choose", "context": { "answer.text": "reply.text" } },
+            "abandoned": "start"
+          },
+          "onError": "no-answer"
+        }
+      },
+      "choose": { "always": [{ "target": "answered" }] },
+      "asking-strictly": {
+        "call": {
+          "journey": "J-907",
+          "on": {
+            "success": { "target": "checked", "context": { "mode": "reply.text" } },
+            "abandoned": { "target": "start" }
+          },
+          "onError": "no-answer"
+        }
+      },
+      "calling-broken": {
+        "call": {
+          "journey": "J-902",
+          "context": { "mode": "mode" },
+          "on": { "success": "start" },
+          "onError": "no-answer"
+        }
+      },
+      "calling-instant": {
+        "call": {
+          "journey": "J-909",
+          "context": { "mode": "mode" },
+          "on": {
+            "success": "start",
+            "refused": { "target": "answered", "context": { "answer.text": "why" } }
+          },
+          "onError": "no-answer"
+        }
+      },
+      "answered": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "success",
+            "message": { "key": "j906.answered", "args": { "answer": "answer.text" } },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "j906.finish" }, "action": "finish" }
+            }
+          }
+        },
+        "on": { "finish": "finished", "again": "asking" }
+      },
+      "checked": {
+        "load": "conformance.check",
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "success",
+            "message": { "key": "j906.answered", "args": { "answer": "mode" } },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "j906.finish" }, "action": "finish" }
+            }
+          }
+        },
+        "on": { "finish": "finished" }
+      },
+      "no-answer": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "warning",
+            "message": { "key": "j906.no-answer" },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "j906.back" }, "action": "back" }
+            }
+          }
+        },
+        "on": { "back": "start" }
+      },
+      "finished": { "type": "final", "outcome": "success" },
+      "left": { "type": "final", "outcome": "abandoned" },
+      "expired": { "type": "final", "outcome": "abandoned" }
+    }
+  }
+}

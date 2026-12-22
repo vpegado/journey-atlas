@@ -108,7 +108,7 @@ public final class JourneyModel {
     busy = true
     defer { busy = false }
     do {
-      let next = try await fetch()
+      let next = try await client.shown(try await fetch())
       failure = nil
       reachedEngine()
       show(next, replacing: true)
@@ -164,7 +164,11 @@ public final class JourneyModel {
     busy = true
     let result: EventResult
     do {
-      result = try await client.send(href, values: values, etag: current.etag)
+      switch try await client.send(href, values: values, etag: current.etag) {
+      case .step(let next): result = .step(try await client.shown(next))
+      case .conflict(let next): result = .conflict(try await client.shown(next))
+      case .problem(let problem): result = .problem(problem)
+      }
     } catch {
       busy = false
       offline = error.isUnreachable
@@ -174,9 +178,9 @@ public final class JourneyModel {
     reachedEngine()
     switch result {
     case .step(let next):
-      show(next, replacing: next.state != current.state)
+      show(next, replacing: replaces(next, current))
     case .conflict(let next):
-      show(next, replacing: next.state != current.state)
+      show(next, replacing: replaces(next, current))
       notice = Notice(key: .conflict, tone: .warning, text: messages.text(.conflict, next.language))
     case .problem(let problem):
       await refused(problem, sent: values)
@@ -201,9 +205,9 @@ public final class JourneyModel {
     let key = keys[problem.slug] ?? (problem.status == 404 ? .notFound : .unavailable)
     let keep = problem.slug == "invalid-input" || problem.slug == "guard-failed"
     // Show the current step again, with what the person typed when the event was refused for it.
-    if let href = step?.href, let current = try? await client.step(href) {
+    if let before = step, let fetched = try? await client.step(before.href), let current = try? await client.shown(fetched) {
       let typed = keep ? edited.merging(values) { _, sent in sent } : [:]
-      show(current, replacing: current.state != step?.state)
+      show(current, replacing: replaces(current, before))
       edited = typed
     }
     let language = step?.language ?? language
@@ -212,7 +216,6 @@ public final class JourneyModel {
     notice = Notice(key: key, tone: tone, text: messages.text(key, language))
   }
 
-  /// Puts a step on screen. A new state replaces the old step; the same state is updated in place.
   /// A request got an answer: the engine is reachable, so actions work again and the notice
   /// that said otherwise goes.
   private func reachedEngine() {
@@ -220,7 +223,13 @@ public final class JourneyModel {
     if notice?.key == .offline { notice = nil }
   }
 
+  /// Whether a step takes another's place on screen: another state, or another instance.
+  private func replaces(_ next: Step, _ shown: Step) -> Bool { next.href != shown.href || next.state != shown.state }
+
+  /// Puts a step on screen. A new state replaces the old step; the same state is updated in place.
   private func show(_ next: Step, replacing: Bool) {
+    // A version announced for the instance before says nothing about this one.
+    if next.href != step?.href { behind = 0 }
     cache?.store(next, at: client.url(next.href))
     step = next
     notice = nil
@@ -257,13 +266,13 @@ public final class JourneyModel {
   /// Fetches the current step. A fetch that finds the version already shown changes nothing, so a
   /// notice or what the person was typing stays.
   public func sync() async {
-    guard let href = step?.href, !busy else { return }
+    guard let shown = step, !busy else { return }
     busy = true
     defer { busy = false }
     do {
-      let current = try await client.step(href)
+      let current = try await client.shown(try await client.step(shown.href))
       reachedEngine()
-      if current.etag != step?.etag { show(current, replacing: current.state != step?.state) }
+      if current.href != shown.href || current.etag != shown.etag { show(current, replacing: replaces(current, shown)) }
     } catch {
       if error.isUnreachable {
         offline = true
@@ -275,17 +284,19 @@ public final class JourneyModel {
   /// Follows the instance's change stream until the task is cancelled or the journey ends, so a
   /// change made elsewhere shows here: on another device, in another window, or by a timer. Run it
   /// while the journey is on screen and the app is in the foreground. It reconnects after a
-  /// dropped connection, and the stream's first event catches it up.
+  /// dropped connection, and the stream's first event catches it up. When another instance takes
+  /// its place on screen, such as a journey it called, it follows that one.
   public func follow(retryAfter delay: Duration = .seconds(2)) async {
     var wait = delay
-    while !Task.isCancelled && !isPreview {
+    following: while !Task.isCancelled && !isPreview {
       guard let href = step?.href, step?.finished == false else { return }
       do {
         for try await etag in client.changes(href) {
           reachedEngine()
           wait = delay
-          await announced(etag)
+          if step?.href == href { await announced(etag) }
           if step?.finished == true { return }
+          if step?.href != href { continue following }
         }
       } catch {}
       try? await Task.sleep(for: wait)

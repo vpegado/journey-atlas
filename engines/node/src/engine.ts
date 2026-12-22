@@ -4,7 +4,7 @@ import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
 import type { AppComponents, Schemas } from './schemas.ts';
 import type { Save, StoredEntry, Store } from './store.ts';
-import type { AnalyticsEvent, FallbackEvent, HistoryEntry, Instance, Journey, Json, JsonObject, Registry, Service, Then, Transition, ViewNode } from './types.ts';
+import type { AnalyticsEvent, Call, FallbackEvent, HistoryEntry, Instance, InstanceRef, Journey, Json, JsonObject, Registry, Service, Then, Transition, ViewNode } from './types.ts';
 import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
 
 
@@ -82,7 +82,7 @@ export interface Representation {
   fallback?: Fallback;
   context: JsonObject;
   actions: Record<string, { method: 'POST'; href: string }>;
-  links: Record<'self' | 'journey' | 'history', { href: string }> & { next?: { href: string } };
+  links: Record<'self' | 'journey' | 'history', { href: string }> & Partial<Record<'next' | 'call' | 'return', { href: string }>>;
 }
 
 /** Where a transition leads, and whether its guard holds on the context given. */
@@ -125,6 +125,9 @@ export interface EngineDeps {
   /** Where errors the engine handles on its own, such as a timer that could not fire, are reported. */
   onError?: (error: unknown, what: string) => void;
 }
+
+/** The most callers one event moves on; the sweeper takes the rest. */
+const MAX_RETURNS = 16;
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -266,18 +269,63 @@ export class Engine {
    * When it cannot start, the instance still ends, without a next one, and the host hears why.
    */
   private async startNext(journey: Journey, then: Then, context: JsonObject, channel: string, client: string | null): Promise<Instance['next']> {
-    const initial: JsonObject = {};
-    for (const [to, from] of Object.entries(then.context)) {
-      const value = getPath(context, from);
-      if (value !== undefined) setPath(initial, to, value);
-    }
     try {
-      const next = await this.start(then.journey, initial, channel, client);
+      const next = await this.start(then.journey, copyPaths(then.context, context, {}), channel, client);
       return { journey: next.journey, id: next.id };
     } catch (e) {
       this.onError(e, `${journey.id} could not go on to ${then.journey}`);
       return null;
     }
+  }
+
+  /** Starts the journey a call state calls, before the caller's transition is saved, as startNext does; null when it cannot start. */
+  private async startCall(journey: Journey, caller: Instance, call: Call, context: JsonObject, channel: string, client: string | null): Promise<InstanceRef | null> {
+    try {
+      const called = await this.start(call.journey, copyPaths(call.context, context, {}), channel, client, { journey: caller.journey, id: caller.id });
+      return { journey: called.journey, id: called.id };
+    } catch (e) {
+      this.onError(e, `${journey.id} could not call ${call.journey}`);
+      return null;
+    }
+  }
+
+  /**
+   * After a saved transition: when the instance ended and was called, its caller goes on; when it
+   * called a journey that ended as it started, it goes on itself. That can end a caller that was
+   * called too, and so on. A caller that cannot go on now is tried again by the sweeper, which
+   * also takes what is left of a chain of calls that each end at once.
+   */
+  private async settleCalls(instance: Instance): Promise<void> {
+    let at: Instance | null = instance;
+    try {
+      for (let i = 0; at && i < MAX_RETURNS; i++) {
+        let called: Instance | null = at;
+        if (at.call) called = await this.store.get(at.call.id);
+        if (!called?.final || !called.caller) return;
+        at = await this.returnTo(called.caller, called);
+      }
+    } catch (e) {
+      this.onError(e, `the caller of instance ${instance.id} did not go on`);
+    }
+  }
+
+  // Moves a caller on by the outcome of the instance it called, if it still waits for that one:
+  // its own timer may have moved it. Runs under the caller's lock only, never the called one's.
+  private async returnTo(caller: InstanceRef, called: Instance): Promise<Instance | null> {
+    const ended = (await this.store.history(called.id)).at(-1)!;
+    const saved = await this.withLock(caller.id, () =>
+      this.store.locked(caller.id, async (instance, save) => {
+        if (!instance || instance.final || instance.call?.id !== called.id) return null;
+        const journey = await this.load(instance);
+        const call = journey.states[instance.state]!.call!;
+        const taken = called.outcome !== null && Object.hasOwn(call.on, called.outcome) ? call.on[called.outcome]! : { target: call.onError, context: {} };
+        const context = copyPaths(taken.context, called.context, structuredClone(instance.context));
+        const arrived = await this.arrive(journey, this.decide(journey, taken.target, context), context);
+        return this.commit(journey, instance, `return:${called.outcome}`, arrived.state, arrived.context, ended.channel, ended.client, save);
+      }));
+    if (!saved) return null;
+    this.emit(saved.journey, saved.instance, saved.entry);
+    return saved.instance;
   }
 
   // The timer of a state just entered, which also ends any fallback.
@@ -287,7 +335,7 @@ export class Engine {
     return { timerEvent: next.event, timerDue: now + next.after, timerLeft: null, fallbackSince: null };
   }
 
-  async start(journeyId: string, initialContext: Json | undefined, channel: string, client: string | null = null): Promise<Instance> {
+  async start(journeyId: string, initialContext: Json | undefined, channel: string, client: string | null = null, caller: InstanceRef | null = null): Promise<Instance> {
     const journey = this.journey(journeyId);
     const context = checkContext(journey, initialContext, 'initial context');
     const arrived = await this.arrive(journey, journey.initial, context);
@@ -305,6 +353,8 @@ export class Engine {
       outcome: initial.outcome,
       ...this.timerFor(journey, arrived.state, now),
       next: null,
+      call: null,
+      caller,
     };
     const entry: HistoryEntry = { event: 'start', from: null, to: instance.state, channel, client, at };
     await this.store.insert(instance, entry);
@@ -360,6 +410,11 @@ export class Engine {
       return this.store.locked(id, async (locked, save) => this.attempt(this.found(journeyId, id, locked), event, body, opts, save));
     });
     this.emit(saved.journey, saved.instance, saved.entry);
+    if (saved.instance.call || (saved.instance.final && saved.instance.caller)) {
+      await this.settleCalls(saved.instance);
+      // A called journey that ended at once has already moved this instance on.
+      if (saved.instance.call) return this.get(journeyId, id);
+    }
     return saved.instance;
   }
 
@@ -370,7 +425,8 @@ export class Engine {
     if (opts.ifMatch && !etagMatches(opts.ifMatch, instance.etag)) throw new PreconditionFailed(instance);
 
     const state = journey.states[instance.state]!;
-    const tr = state.on[event] ?? journey.anyEvents[event];
+    // An instance waiting for a journey it called takes no events: that journey does.
+    const tr = state.call ? undefined : (state.on[event] ?? journey.anyEvents[event]);
     if (!tr) throw new Problem(409, 'event-not-allowed', 'Event not allowed', `"${event}" is not allowed in "${instance.state}"`);
 
     // Inputs: only the current step's fields, of the right type, required ones non-empty unless the
@@ -411,7 +467,8 @@ export class Engine {
     }
     const [next] = transition(journey.machine, snapshot, { type: firedEvent });
     const arrived = await this.arrive(journey, this.decide(journey, next.value as string, context), context, optimistic);
-    if (optimistic && journey.states[arrived.state]!.then) throw new NeedsLock();
+    const rests = journey.states[arrived.state]!;
+    if (optimistic && (rests.then || rests.call)) throw new NeedsLock();
     return this.commit(journey, instance, event, arrived.state, arrived.context, opts.channel, opts.client ?? null, save);
   }
 
@@ -469,18 +526,25 @@ export class Engine {
   ): Promise<Saved> {
     const now = this.clock();
     const at = new Date(now).toISOString();
-    const targetState = journey.states[target]!;
+    let targetState = journey.states[target]!;
+    let call: InstanceRef | null = null;
+    if (targetState.call) {
+      call = await this.startCall(journey, instance, targetState.call, context, channel, client);
+      if (!call) targetState = journey.states[targetState.call.onError]!;
+    }
     const updated: Instance = {
       ...instance,
-      state: target,
+      state: targetState.name,
       context,
       etag: instance.etag + 1,
       final: targetState.final,
       outcome: targetState.outcome,
-      ...this.timerFor(journey, target, now),
-      next: targetState.then ? await this.startNext(journey, targetState.then, context, channel, client) : instance.next,
+      ...this.timerFor(journey, targetState.name, now),
+      call,
+      // An instance that was called goes back to its caller instead of on.
+      next: targetState.then && !instance.caller ? await this.startNext(journey, targetState.then, context, channel, client) : instance.next,
     };
-    const entry: HistoryEntry = { event, from: instance.state, to: target, channel, client, at };
+    const entry: HistoryEntry = { event, from: instance.state, to: targetState.name, channel, client, at };
     await save(updated, entry);
     return { journey, instance: updated, entry };
   }
@@ -507,6 +571,12 @@ export class Engine {
         });
       if (saved) this.emit(saved.journey, saved.instance, saved.entry);
     }
+    // Callers not yet moved on: a timer above ended the instance they called, or an earlier try
+    // failed, as when a provider did or its process stopped in between.
+    for (const id of await this.store.endedCalls()) {
+      const called = await this.store.get(id);
+      if (called) await this.settleCalls(called);
+    }
   }
 
   private emit(journey: Journey, instance: Instance, entry: HistoryEntry): void {
@@ -531,7 +601,7 @@ export class Engine {
     const state = journey.states[instance.state]!;
     const base = `${this.basePath}/journeys/${journey.id}/instances/${instance.id}`;
     const actions: Representation['actions'] = {};
-    if (!state.final) {
+    if (!state.final && !state.call) {
       const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
       const hasInputs = state.inputs.length > 0;
       const events = [...Object.entries(state.on), ...Object.entries(journey.anyEvents).filter(([e]) => !(e in state.on))];
@@ -561,9 +631,15 @@ export class Engine {
         self: { href: base },
         journey: { href: `${this.basePath}/journeys/${journey.id}` },
         history: { href: `${base}/history` },
-        ...(instance.next ? { next: { href: `${this.basePath}/journeys/${instance.next.journey}/instances/${instance.next.id}` } } : {}),
+        ...(instance.next ? { next: { href: this.hrefOf(instance.next) } } : {}),
+        ...(instance.call ? { call: { href: this.hrefOf(instance.call) } } : {}),
+        ...(instance.final && instance.caller ? { return: { href: this.hrefOf(instance.caller) } } : {}),
       },
     };
+  }
+
+  private hrefOf({ journey, id }: InstanceRef): string {
+    return `${this.basePath}/journeys/${journey}/instances/${id}`;
   }
 
   /**
@@ -581,7 +657,7 @@ export class Engine {
     const ctx = checkContext(journey, context, 'context');
     const passes = (tr: Transition): PreviewTransition => ({ target: tr.target, guard: tr.guard, passes: this.guardHolds(tr, ctx) });
     const actions: Preview['actions'] = {};
-    if (!state.final && !state.always) {
+    if (!state.final && !state.always && !state.call) {
       for (const [event, tr] of Object.entries(state.on)) actions[event] = passes(tr);
       for (const [event, tr] of Object.entries(journey.anyEvents)) if (!(event in state.on)) actions[event] = passes(tr);
     }
@@ -659,6 +735,15 @@ export class Engine {
       return false;
     }
   }
+}
+
+// Copies the values at paths of one context to paths of another, `to` → `from`, leaving out those with none or null.
+function copyPaths(mapping: Record<string, string>, from: JsonObject, into: JsonObject): JsonObject {
+  for (const [to, path] of Object.entries(mapping)) {
+    const value = getPath(from, path);
+    if (value !== undefined && value !== null) setPath(into, to, structuredClone(value));
+  }
+  return into;
 }
 
 // A context sent to the engine: a JSON object with only the top-level keys the journey declares.

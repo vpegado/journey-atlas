@@ -87,8 +87,9 @@ export function transitions(journey: Journey): Edge[] {
   const add = (from: string | null, event: string, target: string | null) => {
     if (target === null) return;
     for (const rest of restsIn(target)) {
-      // A state whose providers fail sends the instance on to its onLoadError state instead.
-      for (const to of [rest, journey.states[rest]?.onLoadError ?? null]) {
+      // A state whose providers fail sends the instance on to its onLoadError state instead, and
+      // one whose journey cannot start, to its call's onError.
+      for (const to of [rest, journey.states[rest]?.onLoadError ?? null, journey.states[rest]?.call?.onError ?? null]) {
         if (to !== null) edges.set(edgeKey({ from, event, to }), { from, event, to });
       }
     }
@@ -100,8 +101,9 @@ export function transitions(journey: Journey): Edge[] {
       add(s.name, event, t.target);
       add(s.name, event, t.onError);
     }
+    for (const [outcome, t] of Object.entries(s.call?.on ?? {})) add(s.name, `return:${outcome}`, t.target);
     for (const [event, t] of Object.entries(journey.anyEvents)) {
-      if (event in s.on) continue;
+      if (event in s.on || s.call) continue;
       add(s.name, event, t.target);
       add(s.name, event, t.onError);
     }

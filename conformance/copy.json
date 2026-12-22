@@ -54,5 +54,14 @@
   "j904.heading": {
     "en": "Stamped with a heading",
     "sv": "Stämplad med en rubrik"
-  }
+  },
+  "j906.start": {"en": "Ready to ask"},
+  "j906.ask": {"en": "Ask"},
+  "j906.answered": {"en": "The answer is {answer}"},
+  "j906.finish": {"en": "Finish"},
+  "j906.no-answer": {"en": "There is no answer"},
+  "j906.back": {"en": "Back"},
+  "j907.ask": {"en": "What do you say, {name}?"},
+  "j907.reply": {"en": "Reply"},
+  "j907.send": {"en": "Send"}
 }

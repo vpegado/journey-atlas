@@ -25,6 +25,11 @@ ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallback_ms bigint NOT NULL DEFAU
 ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallbacks integer NOT NULL DEFAULT 0;
 ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_journey text;
 ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_id text;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS call_journey text;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS call_id text;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_journey text;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_id text;
+CREATE INDEX IF NOT EXISTS instances_call_id ON instances (call_id) WHERE call_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL;
 CREATE TABLE IF NOT EXISTS history (
   instance text NOT NULL, seq integer NOT NULL, event text NOT NULL,
@@ -40,15 +45,15 @@ ALTER TABLE history ADD COLUMN IF NOT EXISTS client text;
 // reads them. A transition ends a fallback: the time since fallback_since is added to fallback_ms.
 const INSERT = `
 WITH i AS (
-  INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15))
+  INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at, caller_journey, caller_id)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15, $17, $18))
 INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at) VALUES ($1, $6, $11, $12, $13, $14, $16, $15)`;
 
 const UPDATE = `
 WITH u AS (
   UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7, timer_event = $8, timer_due = $9, timer_left = NULL,
     fallback_ms = fallback_ms + COALESCE($16::bigint - fallback_since, 0), fallback_since = NULL, updated_at = $14,
-    next_journey = $17, next_id = $18
+    next_journey = $17, next_id = $18, call_journey = $19, call_id = $20
   WHERE id = $1 AND etag = $2 RETURNING id)
 INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at)
 SELECT id, $5, $10, $11, $12, $13, $15, $14 FROM u`;
@@ -56,7 +61,7 @@ SELECT id, $5, $10, $11, $12, $13, $15, $14 FROM u`;
 // Announces several saves in one statement; see announcement below.
 const NOTIFY = `SELECT pg_notify('${CHANNEL}', p) FROM unnest($1::text[]) AS p`;
 // Only the columns an instance needs, which makes each read cheaper to decode.
-const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id FROM instances WHERE id = $1';
+const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id, call_journey, call_id, caller_journey, caller_id FROM instances WHERE id = $1';
 
 interface InstanceRow {
   journey: string;
@@ -72,6 +77,10 @@ interface InstanceRow {
   fallback_since: number | null;
   next_journey: string | null;
   next_id: string | null;
+  call_journey: string | null;
+  call_id: string | null;
+  caller_journey: string | null;
+  caller_id: string | null;
 }
 
 export interface StoredEntry extends HistoryEntry {
@@ -119,7 +128,7 @@ export class Store {
 
   async insert(i: Instance, h: HistoryEntry): Promise<void> {
     await this.query(this.pool, INSERT, [i.id, i.journey, i.version, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome,
-      i.timerEvent, i.timerDue, h.event, h.from, h.to, h.channel, h.at, h.client]);
+      i.timerEvent, i.timerDue, h.event, h.from, h.to, h.channel, h.at, h.client, i.caller?.journey ?? null, i.caller?.id ?? null]);
   }
 
   async get(id: string): Promise<Instance | null> {
@@ -136,7 +145,8 @@ export class Store {
       name: statementName(UPDATE),
       text: UPDATE,
       values: [i.id, expected, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome, i.timerEvent, i.timerDue,
-        h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at), i.next?.journey ?? null, i.next?.id ?? null],
+        h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at), i.next?.journey ?? null, i.next?.id ?? null,
+        i.call?.journey ?? null, i.call?.id ?? null],
     });
     if (res.rowCount !== 1) return false;
     this.announce(`${i.id} ${i.etag}`);
@@ -182,7 +192,8 @@ export class Store {
           name: statementName(UPDATE),
           text: UPDATE,
           values: [i.id, instance?.etag, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome, i.timerEvent, i.timerDue,
-            h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at), i.next?.journey ?? null, i.next?.id ?? null],
+            h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at), i.next?.journey ?? null, i.next?.id ?? null,
+        i.call?.journey ?? null, i.call?.id ?? null],
         });
         if (res.rowCount !== 1) throw new Error(`instance ${id} changed while locked`);
         saved = i.etag;
@@ -232,6 +243,13 @@ export class Store {
   async dueTimers(now: number): Promise<string[]> {
     const rows = await this.query<{ id: string }>(this.pool,
       'SELECT id FROM instances WHERE timer_due IS NOT NULL AND timer_due <= $1 ORDER BY timer_due', [now]);
+    return rows.map((r) => r.id);
+  }
+
+  /** The ended instances whose caller still waits for them. */
+  async endedCalls(): Promise<string[]> {
+    const rows = await this.query<{ id: string }>(this.pool,
+      'SELECT called.id FROM instances caller JOIN instances called ON called.id = caller.call_id WHERE caller.call_id IS NOT NULL AND called.final', []);
     return rows.map((r) => r.id);
   }
 
@@ -297,5 +315,7 @@ function fromRow(id: string, r: InstanceRow): Instance {
     timerLeft: r.timer_left,
     fallbackSince: r.fallback_since,
     next: r.next_journey && r.next_id ? { journey: r.next_journey, id: r.next_id } : null,
+    call: r.call_journey && r.call_id ? { journey: r.call_journey, id: r.call_id } : null,
+    caller: r.caller_journey && r.caller_id ? { journey: r.caller_journey, id: r.caller_id } : null,
   };
 }

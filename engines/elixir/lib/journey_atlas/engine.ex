@@ -53,7 +53,7 @@ defmodule JourneyAtlas.Engine do
     errors =
       errors ++
         for {_, j} <- Enum.sort(journeys),
-            e <- Journeys.path_errors(j, journeys) ++ Journeys.then_errors(j, journeys),
+            e <- Journeys.path_errors(j, journeys) ++ Journeys.then_errors(j, journeys) ++ Journeys.call_errors(j, journeys),
             do: "#{j.id}: #{e}"
 
     options = %{
@@ -157,7 +157,7 @@ defmodule JourneyAtlas.Engine do
 
   ## Instances
 
-  def start(journey_id, context, channel, client \\ nil) do
+  def start(journey_id, context, channel, client \\ nil, caller \\ nil) do
     journey = journey!(journey_id)
     context = check_context!(journey, context, "initial context")
 
@@ -181,7 +181,8 @@ defmodule JourneyAtlas.Engine do
           context: context,
           etag: 1,
           final: initial.final,
-          outcome: initial.outcome
+          outcome: initial.outcome,
+          caller: caller
         },
         timer_for(journey, state_name, now)
       )
@@ -216,8 +217,75 @@ defmodule JourneyAtlas.Engine do
     if current.final, do: raise(finished(current))
 
     case Instance.call(id, {:fire, event, body, opts}) do
-      {:error, %Problem{} = p} -> raise p
-      other -> other
+      {:error, %Problem{} = p} ->
+        raise p
+
+      {:ok, updated} ->
+        settle_calls(updated)
+        # A called journey that ended at once has already moved this instance on.
+        {:ok, if(Map.get(updated, :call), do: get!(journey_id, id), else: updated)}
+
+      other ->
+        other
+    end
+  end
+
+  # The most callers one event moves on; the sweeper takes the rest.
+  @max_returns 16
+
+  @doc """
+  After a saved transition: when the instance ended and was called, its caller goes on; when it
+  called a journey that ended as it started, it goes on itself. That can end a caller that was
+  called too, and so on. A caller that cannot go on now is tried again by the sweeper. Never call
+  it from an instance's process: it calls the caller's.
+  """
+  def settle_calls(instance), do: settle_calls(instance, @max_returns)
+
+  defp settle_calls(_instance, 0), do: :ok
+
+  defp settle_calls(instance, left) do
+    called = if call = Map.get(instance, :call), do: Store.get(call.id), else: instance
+
+    with %{final: true, caller: %{id: id}} <- called do
+      case Instance.call(id, {:return, called}) do
+        {:ok, caller} ->
+          settle_calls(caller, left - 1)
+
+        {:error, reason} ->
+          require Logger
+          Logger.error("the caller of instance #{called.id} did not go on: #{if is_exception(reason), do: Exception.message(reason), else: inspect(reason)}")
+          :ok
+
+        :noop ->
+          :ok
+      end
+    else
+      _ -> :ok
+    end
+  catch
+    kind, reason ->
+      require Logger
+      Logger.error("the caller of instance #{instance.id} did not go on: #{inspect({kind, reason})}")
+      :ok
+  end
+
+  @doc """
+  Moves a caller on by the outcome of the instance it called, inside its own process. :noop when it
+  no longer waits for that one, as when its own timer has moved it.
+  """
+  def apply_return(instance, called) do
+    if instance.final or get_in(instance, [:call, :id]) != called.id do
+      :noop
+    else
+      journey = definition_for(instance)
+      call = journey.states[instance.state].call
+      taken = Map.get(call.on, called.outcome) || %{target: call.on_error, context: %{}}
+      context = copy_paths(taken.context, called.context, instance.context)
+      ended = List.last(Store.history(called.id))
+
+      with {:ok, target, context} <- arrive(journey, decide(journey, taken.target, context), context) do
+        commit(journey, instance, "return:#{called.outcome}", target, context, ended["channel"], ended["client"])
+      end
     end
   end
 
@@ -226,7 +294,8 @@ defmodule JourneyAtlas.Engine do
   def apply_event(instance, event, body, opts) do
     journey = definition_for(instance)
     state = journey.states[instance.state]
-    tr = Map.get(state.on, event) || Map.get(journey.any_events, event)
+    # An instance waiting for a journey it called takes no events: that journey does.
+    tr = if state.call == nil, do: Map.get(state.on, event) || Map.get(journey.any_events, event)
 
     cond do
       instance.final ->
@@ -431,9 +500,13 @@ defmodule JourneyAtlas.Engine do
     now = now()
     at = iso(now)
     target_state = journey.states[target]
+    call = target_state.call && start_call(journey, instance, target_state.call, context, channel, client)
+    target = if target_state.call && call == nil, do: target_state.call.on_error, else: target
+    target_state = journey.states[target]
 
+    # An instance that was called goes back to its caller instead of on.
     next =
-      if target_state.then,
+      if target_state.then && Map.get(instance, :caller) == nil,
         do: start_next(journey, target_state.then, context, channel, client),
         else: Map.get(instance, :next)
 
@@ -444,7 +517,8 @@ defmodule JourneyAtlas.Engine do
         etag: instance.etag + 1,
         final: target_state.final,
         outcome: target_state.outcome,
-        next: next
+        next: next,
+        call: call
       })
       |> Map.merge(timer_for(journey, target, now))
 
@@ -462,23 +536,35 @@ defmodule JourneyAtlas.Engine do
   # before the transition that ends here is saved. When it cannot start, the instance still ends,
   # without a next one, and the reason is logged.
   defp start_next(journey, then, context, channel, client) do
-    initial =
-      Enum.reduce(Enum.sort(then.context), %{}, fn {to, from}, acc ->
-        case Util.get_path(context, from) do
-          nil -> acc
-          value -> Util.set_path(acc, to, value)
-        end
-      end)
+    next = start(then.journey, copy_paths(then.context, context, %{}), channel, client)
+    %{journey: next.journey, id: next.id}
+  rescue
+    e ->
+      require Logger
+      Logger.error("#{journey.id} could not go on to #{then.journey}: #{Exception.message(e)}")
+      nil
+  end
 
-    try do
-      next = start(then.journey, initial, channel, client)
-      %{journey: next.journey, id: next.id}
-    rescue
-      e ->
-        require Logger
-        Logger.error("#{journey.id} could not go on to #{then.journey}: #{Exception.message(e)}")
-        nil
-    end
+  # Starts the journey a call state calls, before the caller's transition is saved, as start_next
+  # does; nil when it cannot start.
+  defp start_call(journey, caller, call, context, channel, client) do
+    called = start(call.journey, copy_paths(call.context, context, %{}), channel, client, %{journey: caller.journey, id: caller.id})
+    %{journey: called.journey, id: called.id}
+  rescue
+    e ->
+      require Logger
+      Logger.error("#{journey.id} could not call #{call.journey}: #{Exception.message(e)}")
+      nil
+  end
+
+  # Copies the values at paths of one context to paths of another, to => from, leaving out those with none.
+  defp copy_paths(mapping, from, into) do
+    Enum.reduce(Enum.sort(mapping), into, fn {to, path}, acc ->
+      case Util.get_path(from, path) do
+        nil -> acc
+        value -> Util.set_path(acc, to, value)
+      end
+    end)
   end
 
   defp timer_for(journey, state_name, now) do
@@ -592,7 +678,7 @@ defmodule JourneyAtlas.Engine do
     base = "#{rt.base_path}/journeys/#{journey.id}/instances/#{instance.id}"
 
     actions =
-      if state.final do
+      if state.final or state.call != nil do
         %{}
       else
         has_inputs = state.inputs != []
@@ -627,7 +713,9 @@ defmodule JourneyAtlas.Engine do
         "journey" => %{"href" => "#{rt.base_path}/journeys/#{journey.id}"},
         "history" => %{"href" => "#{base}/history"}
       }
-      |> Map.merge(next_link(rt, Map.get(instance, :next)))
+      |> Map.merge(link(rt, "next", Map.get(instance, :next)))
+      |> Map.merge(link(rt, "call", Map.get(instance, :call)))
+      |> Map.merge(link(rt, "return", if(instance.final, do: Map.get(instance, :caller))))
     }
     |> Map.merge(draw_step(state.view, rt, opts, components))
     # A step the app cannot draw offers no actions, so nothing is sent from a step nobody saw.
@@ -654,6 +742,12 @@ defmodule JourneyAtlas.Engine do
       Map.new(machine["states"], fn {name, s} ->
         s = if is_map(s["on"]), do: Map.put(s, "on", Map.new(s["on"], fn {e, t} -> {e, as_transition.(t)} end)), else: s
         s = if is_list(s["always"]), do: Map.put(s, "always", Enum.map(s["always"], as_transition)), else: s
+
+        s =
+          if is_map(s["call"]) and is_map(s["call"]["on"]),
+            do: put_in(s, ["call", "on"], Map.new(s["call"]["on"], fn {o, t} -> {o, as_transition.(t)} end)),
+            else: s
+
         {name, s}
       end)
 
@@ -687,7 +781,7 @@ defmodule JourneyAtlas.Engine do
     passes = fn tr -> %{"target" => tr.target, "guard" => tr.guard, "passes" => guard_holds?(tr, context)} end
 
     actions =
-      if state.final or state.always != nil do
+      if state.final or state.always != nil or state.call != nil do
         %{}
       else
         any = Map.drop(journey.any_events, Map.keys(state.on))
@@ -800,7 +894,7 @@ defmodule JourneyAtlas.Engine do
     # A draft may go on to a loaded journey, or to itself, and its path must not be another journey's.
     then_errors = fn journey ->
       journeys = Map.put(journeys(), journey.id, journey)
-      Journeys.path_errors(journey, journeys) ++ Journeys.then_errors(journey, journeys)
+      Journeys.path_errors(journey, journeys) ++ Journeys.then_errors(journey, journeys) ++ Journeys.call_errors(journey, journeys)
     end
 
     case {copy_errors, Journeys.compile(raw, rt.schemas, catalog, rt.registry)} do
@@ -810,6 +904,6 @@ defmodule JourneyAtlas.Engine do
     end
   end
 
-  defp next_link(_rt, nil), do: %{}
-  defp next_link(rt, next), do: %{"next" => %{"href" => "#{rt.base_path}/journeys/#{next.journey}/instances/#{next.id}"}}
+  defp link(_rt, _name, nil), do: %{}
+  defp link(rt, name, ref), do: %{name => %{"href" => "#{rt.base_path}/journeys/#{ref.journey}/instances/#{ref.id}"}}
 end

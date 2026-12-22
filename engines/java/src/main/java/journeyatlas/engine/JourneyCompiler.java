@@ -105,7 +105,16 @@ final class JourneyCompiler {
                 }
             }
             if (fin && !on.isEmpty()) err.add(at + ": a final state cannot have transitions");
-            if (!fin && always == null && on.isEmpty()) err.add(at + ": dead end; a state that is not final needs a transition");
+            // A call state: another journey runs, and its outcome picks where this one goes on.
+            Journey.Call call = null;
+            if (s.containsKey("call")) {
+                call = checkCall(s.get("call"), at + ".call", stateNames, Json.objOrEmpty(raw.get("context")).keySet(), err);
+                if (List.of("on", "always", "view", "title", "load", "onLoadError", "type").stream().anyMatch(s::containsKey)) {
+                    err.add(at + ": a call state has only \"call\", no \"on\", \"always\", view, title, load or final type");
+                }
+                if (name.equals(initial)) err.add(at + ": the initial state cannot be a call state");
+            }
+            if (!fin && always == null && !s.containsKey("call") && on.isEmpty()) err.add(at + ": dead end; a state that is not final needs a transition");
             Schemas.Found found = new Schemas.Found();
             if (s.containsKey("view")) {
                 schemas.validate(s.get("view"), at + ".view", found);
@@ -168,7 +177,7 @@ final class JourneyCompiler {
             }
             Map<String, Object> view = s.get("view") instanceof Map<?, ?> v ? Json.obj(v) : null;
             states.put(name, new Journey.State(name, fin, fin ? (String) s.get("outcome") : null, title, view, on, always, found.inputs,
-                    load, onLoadError, then));
+                    load, onLoadError, then, call));
         });
 
         // Reachability from the initial state; anyState targets are reachable once any non-final state is.
@@ -186,11 +195,17 @@ final class JourneyCompiler {
             });
             if (s.always() != null) s.always().forEach(t -> next.add(t.target()));
             next.add(s.onLoadError());
+            if (s.call() != null) {
+                s.call().on().values().forEach(t -> next.add(t.target()));
+                next.add(s.call().onError());
+            }
             if (!s.fin()) {
-                anyEvents.values().forEach(t -> {
-                    next.add(t.target());
-                    next.add(t.onError());
-                });
+                if (s.call() == null) {
+                    anyEvents.values().forEach(t -> {
+                        next.add(t.target());
+                        next.add(t.onError());
+                    });
+                }
                 timers.forEach(t -> next.add(t.target()));
             }
             next.stream().filter(n -> n != null && states.containsKey(n) && !reached.contains(n)).forEach(queue::add);
@@ -208,10 +223,9 @@ final class JourneyCompiler {
 
         // A failed load moves the instance once: its fallback loads nothing and decides nothing, so it rests there.
         for (Journey.State s : states.values()) {
-            Journey.State fallback = s.onLoadError() == null ? null : states.get(s.onLoadError());
-            if (fallback == null) continue;
-            if (fallback.always() != null) err.add("machine.states." + s.name() + ".onLoadError: \"" + fallback.name() + "\" is a decision state");
-            if (!fallback.load().isEmpty()) err.add("machine.states." + s.name() + ".onLoadError: \"" + fallback.name() + "\" has a load of its own");
+            checkFallback("machine.states." + s.name() + ".onLoadError", s.onLoadError(), states, err);
+            // The same holds for a call that fails.
+            if (s.call() != null) checkFallback("machine.states." + s.name() + ".call.onError", s.call().onError(), states, err);
         }
 
         Object tier = raw.get("tier");
@@ -255,6 +269,62 @@ final class JourneyCompiler {
 
     private interface Errors {
         void add(String message);
+    }
+
+    private static void checkFallback(String at, String target, Map<String, Journey.State> states, Errors err) {
+        Journey.State fallback = target == null ? null : states.get(target);
+        if (fallback == null) return;
+        if (fallback.always() != null) err.add(at + ": \"" + target + "\" is a decision state");
+        if (fallback.call() != null) err.add(at + ": \"" + target + "\" is a call state");
+        if (!fallback.load().isEmpty()) err.add(at + ": \"" + target + "\" has a load of its own");
+    }
+
+    /**
+     * A state's call: the journey's name, the context it starts with, and a target for each outcome.
+     * What needs the called journey itself is checked by callErrors.
+     */
+    private static Journey.Call checkCall(Object raw, String at, Set<String> stateNames, Set<String> contextKeys, Errors err) {
+        Map<String, Object> c = Json.objOrEmpty(raw);
+        if (!(c.get("journey") instanceof String called) || called.isEmpty()) {
+            err.add(at + ".journey: must name a journey");
+            return null;
+        }
+        Map<String, String> context = checkMapping(c, at + ".context", "must map context paths of " + called + " to context paths of this journey", err);
+        context.values().forEach(from -> checkDeclared(from, contextKeys, "this journey", at + ".context", err::add));
+        Map<String, Object> outcomes = Json.objOrEmpty(c.get("on"));
+        if (outcomes.isEmpty()) err.add(at + ".on: must map the outcomes of " + called + " to where this journey goes on");
+        Map<String, Journey.Return> on = new LinkedHashMap<>();
+        outcomes.forEach((outcome, t) -> {
+            String where = at + ".on." + outcome;
+            Map<String, Object> tr = t instanceof String name ? Map.of("target", name) : Json.objOrEmpty(t);
+            if (!(tr.get("target") instanceof String target)) {
+                err.add(where + ": must be a state name or an object with a target");
+                return;
+            }
+            if (!stateNames.contains(target)) err.add(where + ": target \"" + target + "\" is not a state");
+            Map<String, String> taken = checkMapping(tr, where + ".context", "must map context paths of this journey to context paths of " + called, err);
+            taken.keySet().forEach(to -> checkDeclared(to, contextKeys, "this journey", where + ".context", err::add));
+            on.put(outcome, new Journey.Return(target, taken));
+        });
+        String onError = c.get("onError") instanceof String e ? e : null;
+        if (onError == null || !stateNames.contains(onError)) err.add(at + ".onError: \"" + c.get("onError") + "\" is not a state");
+        return new Journey.Call(called, context, on, onError);
+    }
+
+    private static Map<String, String> checkMapping(Map<String, Object> from, String at, String must, Errors err) {
+        Map<String, String> out = new java.util.TreeMap<>();
+        if (!from.containsKey("context")) return out;
+        Map<String, Object> mapping = Json.objOrEmpty(from.get("context"));
+        if (mapping.isEmpty() || !mapping.values().stream().allMatch(v -> v instanceof String)) {
+            err.add(at + ": " + must);
+            return out;
+        }
+        mapping.forEach((k, v) -> out.put(k, (String) v));
+        return out;
+    }
+
+    private static void checkDeclared(String path, java.util.Collection<String> keys, String journey, String at, Errors err) {
+        if (!keys.contains(path.split("\\.")[0])) err.add(at + ": \"" + path + "\" is not in " + journey + "'s context");
     }
 
     /** What a journey's {@code path} may be: lower-case words joined by single hyphens. */
@@ -398,6 +468,33 @@ final class JourneyCompiler {
             state.then().context().keySet().stream().sorted().forEach(to -> {
                 if (!next.contextKeys().contains(to.split("\\.")[0])) errors.add(at + ".context: \"" + to + "\" is not in " + next.id() + "'s context");
             });
+        });
+        return errors;
+    }
+
+    /**
+     * The journeys a journey's states call: each must be among the journeys given, take the context it
+     * is given and have the context taken from it, and end only in outcomes the call has a target for.
+     */
+    static List<String> callErrors(Journey journey, Map<String, Journey> journeys) {
+        List<String> errors = new ArrayList<>();
+        journey.states().values().stream().filter(s -> s.call() != null).sorted((a, b) -> a.name().compareTo(b.name())).forEach(state -> {
+            Journey.Call call = state.call();
+            String at = "machine.states." + state.name() + ".call";
+            Journey called = journeys.get(call.journey());
+            if (called == null) {
+                errors.add(at + ".journey: \"" + call.journey() + "\" is not a journey");
+                return;
+            }
+            call.context().keySet().forEach(to -> checkDeclared(to, called.contextKeys(), called.id(), at + ".context", errors::add));
+            call.on().forEach((outcome, t) -> t.context().values()
+                    .forEach(from -> checkDeclared(from, called.contextKeys(), called.id(), at + ".on." + outcome + ".context", errors::add)));
+            Set<String> missing = new java.util.TreeSet<>();
+            called.states().values().stream().filter(Journey.State::fin).forEach(s -> {
+                if (s.outcome() == null) errors.add(at + ".journey: " + called.id() + "'s final state \"" + s.name() + "\" has no outcome");
+                else if (!call.on().containsKey(s.outcome())) missing.add(s.outcome());
+            });
+            missing.forEach(o -> errors.add(at + ".on: " + called.id() + " can end in \"" + o + "\", which has no target"));
         });
         return errors;
     }

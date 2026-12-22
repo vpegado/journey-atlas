@@ -105,6 +105,24 @@ export const queue = {
   },
 };
 
+/** Calls T-1, and fetches a receipt when it returns, with nowhere to go when that fails. */
+export const caller = {
+  id: 'T-4',
+  name: 'Caller',
+  version: 1,
+  locales: ['en'],
+  context: { who: {}, receipt: {} },
+  machine: {
+    initial: 'ready',
+    states: {
+      ready: { view: page('edit.title', action('send', 'order')), on: { order: 'ordering', cancel: 'over' } },
+      ordering: { call: { journey: 'T-1', on: { success: { target: 'ordered', context: { who: 'name' } } }, onError: 'over' } },
+      ordered: { type: 'final', outcome: 'success', load: 'receipt.fetch', view: page('done.title') },
+      over: { type: 'final', outcome: 'abandoned', view: page('over.title') },
+    },
+  },
+};
+
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const DATABASE_URL = process.env.DATABASE_URL ?? `postgres://atlas@localhost/postgres?host=${encodeURIComponent(`${ROOT}engines/.postgres`)}`;
 

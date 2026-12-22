@@ -104,6 +104,10 @@ final class Engine {
     }
 
     Instance start(String journeyId, Object initialContext, String channel, String client) throws SQLException {
+        return start(journeyId, initialContext, channel, client, null);
+    }
+
+    private Instance start(String journeyId, Object initialContext, String channel, String client, Instance.Ref caller) throws SQLException {
         Journey journey = journey(journeyId);
         Object ctx = initialContext;
         Map<String, Object> context = checkContext(journey, ctx, "initial context");
@@ -116,7 +120,7 @@ final class Engine {
         RANDOM.nextBytes(bytes);
         Instance instance = new Instance(HexFormat.of().formatHex(bytes), journey.id(), journey.version(), arrived.state(),
                 arrived.context(), 1, initial.fin(), initial.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after(), null, null, null);
+                timer == null ? null : now + timer.after(), null, null, null, null, caller);
         Store.Entry entry = new Store.Entry("start", null, instance.state(), channel, client, at);
         store.insert(instance, entry);
         emit(journey, instance, entry);
@@ -142,6 +146,53 @@ final class Engine {
 
     Instance fire(String journeyId, String id, String event, Object body, String ifMatch, String channel, String client)
             throws SQLException {
+        Instance saved = apply(journeyId, id, event, body, ifMatch, channel, client);
+        settleCalls(saved);
+        // A called journey that ended at once has already moved this instance on.
+        return saved.call() == null ? saved : get(journeyId, id);
+    }
+
+    /** The most callers one event moves on; the sweeper takes the rest. */
+    private static final int MAX_RETURNS = 16;
+
+    /**
+     * After a saved transition: when the instance ended and was called, its caller goes on; when it called
+     * a journey that ended as it started, it goes on itself. That can end a caller that was called too, and
+     * so on. A caller that cannot go on now is tried again by the sweeper. Never call it holding an
+     * instance's lock: it takes the caller's.
+     */
+    private void settleCalls(Instance instance) {
+        try {
+            Instance at = instance;
+            for (int i = 0; at != null && i < MAX_RETURNS; i++) {
+                Instance called = at.call() == null ? at : store.get(at.call().id());
+                if (called == null || !called.fin() || called.caller() == null) return;
+                at = returnTo(called.caller(), called);
+            }
+        } catch (RuntimeException | SQLException e) {
+            log.error("the caller of instance {} did not go on: {}", instance.id(), e.getMessage());
+        }
+    }
+
+    /** Moves a caller on by the outcome of the instance it called; null when it no longer waits for that one, as when its timer moved it. */
+    private Instance returnTo(Instance.Ref caller, Instance called) throws SQLException {
+        Map<String, Object> ended = store.history(called.id()).getLast();
+        synchronized (lockFor(caller.id())) {
+            Instance instance = store.get(caller.id());
+            if (instance == null || instance.fin() || instance.call() == null || !instance.call().id().equals(called.id())) return null;
+            Journey journey = definitionFor(instance);
+            Journey.Call call = journey.states().get(instance.state()).call();
+            Journey.Return taken = called.outcome() == null ? null : call.on().get(called.outcome());
+            if (taken == null) taken = new Journey.Return(call.onError(), Map.of());
+            Map<String, Object> context = copyPaths(taken.context(), called.context(), Json.obj(Json.deepCopy(instance.context())));
+            Arrival arrived = arrive(journey, decide(journey, taken.target(), context), context);
+            return commit(journey, instance, "return:" + called.outcome(), arrived.state(), arrived.context(),
+                    (String) ended.get("channel"), (String) ended.get("client"));
+        }
+    }
+
+    private Instance apply(String journeyId, String id, String event, Object body, String ifMatch, String channel, String client)
+            throws SQLException {
         journey(journeyId);
         synchronized (lockFor(id)) {
             Instance instance = get(journeyId, id);
@@ -152,7 +203,8 @@ final class Engine {
             if (ifMatch != null && !etagMatches(ifMatch, instance.etag())) throw new Problem.PreconditionFailed(instance);
 
             Journey.State state = journey.states().get(instance.state());
-            Journey.Transition tr = state.on().getOrDefault(event, journey.anyEvents().get(event));
+            // An instance waiting for a journey it called takes no events: that journey does.
+            Journey.Transition tr = state.call() != null ? null : state.on().getOrDefault(event, journey.anyEvents().get(event));
             if (tr == null) {
                 throw new Problem(409, "event-not-allowed", "Event not allowed",
                         "\"" + event + "\" is not allowed in \"" + instance.state() + "\"");
@@ -298,16 +350,20 @@ final class Engine {
         return tr.guard() == null || registry.guards().get(tr.guard()).test(ctx);
     }
 
-    private Instance commit(Journey journey, Instance instance, String event, String target, Map<String, Object> context,
+    private Instance commit(Journey journey, Instance instance, String event, String arrivedIn, Map<String, Object> context,
             String channel, String client) throws SQLException {
         long now = System.currentTimeMillis();
         String at = Instant.ofEpochMilli(now).toString();
+        Journey.Call calls = journey.states().get(arrivedIn).call();
+        Instance.Ref call = calls == null ? null : startCall(journey, instance, calls, context, channel, client);
+        String target = calls != null && call == null ? calls.onError() : arrivedIn;
         Journey.State targetState = journey.states().get(target);
         Journey.Timer timer = timerFor(journey, target);
-        Instance.Next next = targetState.then() != null ? startNext(journey, targetState.then(), context, channel, client) : instance.next();
+        // An instance that was called goes back to its caller instead of on.
+        Instance.Ref next = targetState.then() != null && instance.caller() == null ? startNext(journey, targetState.then(), context, channel, client) : instance.next();
         Instance updated = new Instance(instance.id(), instance.journey(), instance.version(), target, context,
                 instance.etag() + 1, targetState.fin(), targetState.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after(), null, null, next);
+                timer == null ? null : now + timer.after(), null, null, next, call, instance.caller());
         Store.Entry entry = new Store.Entry(event, instance.state(), target, channel, client, at);
         if (!store.update(updated, instance.etag(), entry)) throw new Problem.PreconditionFailed(store.get(instance.id()));
         emit(journey, updated, entry);
@@ -319,19 +375,35 @@ final class Engine {
      * before the transition that ends here is saved; it runs under the instance's lock, so once.
      * When it cannot start, the instance still ends, without a next one, and the reason is logged.
      */
-    private Instance.Next startNext(Journey journey, Journey.Then then, Map<String, Object> context, String channel, String client) {
-        Map<String, Object> initial = new LinkedHashMap<>();
-        then.context().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(m -> {
-            Object value = Json.getPath(context, m.getValue());
-            if (value != null) Json.setPath(initial, m.getKey(), Json.deepCopy(value));
-        });
+    private Instance.Ref startNext(Journey journey, Journey.Then then, Map<String, Object> context, String channel, String client) {
         try {
-            Instance next = start(then.journey(), initial, channel, client);
-            return new Instance.Next(next.journey(), next.id());
+            Instance next = start(then.journey(), copyPaths(then.context(), context, new LinkedHashMap<>()), channel, client);
+            return new Instance.Ref(next.journey(), next.id());
         } catch (RuntimeException | SQLException e) {
             log.error("{} could not go on to {}: {}", journey.id(), then.journey(), e.getMessage());
             return null;
         }
+    }
+
+    /** Starts the journey a call state calls, before the caller's transition is saved, as startNext does; null when it cannot start. */
+    private Instance.Ref startCall(Journey journey, Instance caller, Journey.Call call, Map<String, Object> context, String channel, String client) {
+        try {
+            Instance called = start(call.journey(), copyPaths(call.context(), context, new LinkedHashMap<>()), channel, client,
+                    new Instance.Ref(caller.journey(), caller.id()));
+            return new Instance.Ref(called.journey(), called.id());
+        } catch (RuntimeException | SQLException e) {
+            log.error("{} could not call {}: {}", journey.id(), call.journey(), e.getMessage());
+            return null;
+        }
+    }
+
+    /** Copies the values at paths of one context to paths of another, to → from, leaving out those with none. */
+    private static Map<String, Object> copyPaths(Map<String, String> mapping, Map<String, Object> from, Map<String, Object> into) {
+        mapping.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(m -> {
+            Object value = Json.getPath(from, m.getValue());
+            if (value != null) Json.setPath(into, m.getKey(), Json.deepCopy(value));
+        });
+        return into;
     }
 
     private static Journey.Timer timerFor(Journey journey, String stateName) {
@@ -365,6 +437,9 @@ final class Engine {
                         });
             }
         }
+        // Callers not yet moved on: a timer above ended the instance they called, or an earlier try
+        // failed, as when a provider did or its process stopped in between.
+        for (String id : store.endedCalls()) settleCalls(store.get(id));
     }
 
     static String etag(Instance instance) {
@@ -389,7 +464,7 @@ final class Engine {
         Journey.State state = journey.states().get(instance.state());
         String base = options.basePath() + "/journeys/" + journey.id() + "/instances/" + instance.id();
         Map<String, Object> actions = new LinkedHashMap<>();
-        if (!state.fin()) {
+        if (!state.fin() && state.call() == null) {
             boolean hasInputs = !state.inputs().isEmpty();
             Map<String, Journey.Transition> events = new LinkedHashMap<>(state.on());
             journey.anyEvents().forEach(events::putIfAbsent);
@@ -418,11 +493,15 @@ final class Engine {
         links.put("self", Map.of("href", base));
         links.put("journey", Map.of("href", options.basePath() + "/journeys/" + journey.id()));
         links.put("history", Map.of("href", base + "/history"));
-        if (instance.next() != null) {
-            links.put("next", Map.of("href", options.basePath() + "/journeys/" + instance.next().journey() + "/instances/" + instance.next().id()));
-        }
+        if (instance.next() != null) links.put("next", hrefOf(instance.next()));
+        if (instance.call() != null) links.put("call", hrefOf(instance.call()));
+        if (instance.fin() && instance.caller() != null) links.put("return", hrefOf(instance.caller()));
         rep.put("links", links);
         return rep;
+    }
+
+    private Map<String, Object> hrefOf(Instance.Ref ref) {
+        return Map.of("href", options.basePath() + "/journeys/" + ref.journey() + "/instances/" + ref.id());
     }
 
     /** A context sent to the engine: a JSON object with only the top-level keys the journey declares. */
@@ -450,6 +529,7 @@ final class Engine {
             Map<String, Object> state = Json.obj(s);
             if (state.get("on") instanceof Map) Json.obj(state.get("on")).replaceAll((event, t) -> asTransition(t));
             if (state.get("always") instanceof List<?> always) state.put("always", always.stream().map(Engine::asTransition).toList());
+            if (Json.objOrEmpty(state.get("call")).get("on") instanceof Map<?, ?> outcomes) Json.obj(outcomes).replaceAll((outcome, t) -> asTransition(t));
         }
         if (machine.get("anyState") instanceof Map) Json.obj(machine.get("anyState")).replaceAll((event, t) -> asTransition(t));
         return def;
@@ -542,7 +622,7 @@ final class Engine {
         if (state == null) throw new Problem(404, "not-found", "State not found", "No state \"" + stateName + "\" in " + journey.id());
         Map<String, Object> context = checkContext(journey, body, "context");
         Map<String, Object> actions = new LinkedHashMap<>();
-        if (!state.fin() && state.always() == null) {
+        if (!state.fin() && state.always() == null && state.call() == null) {
             Map<String, Journey.Transition> events = new LinkedHashMap<>(state.on());
             journey.anyEvents().forEach(events::putIfAbsent);
             events.forEach((event, tr) -> actions.put(event, previewOf(tr, context)));

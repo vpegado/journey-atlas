@@ -194,6 +194,10 @@
   border-style: double;
   border-width: 3px;
 }
+.inspector-tree a[data-kind='call']::before {
+  border-width: 1.5px 3px;
+  border-radius: 1px;
+}
 .inspector-tree a[data-kind='overview']::before {
   border-width: 1.5px 1.5px 1.5px 3px;
   border-radius: 1px;

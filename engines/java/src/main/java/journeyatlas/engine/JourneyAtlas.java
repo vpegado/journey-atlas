@@ -315,6 +315,7 @@ public final class JourneyAtlas implements AutoCloseable {
             for (Journey journey : compiled.values()) {
                 JourneyCompiler.pathErrors(journey, compiled).forEach(e -> errors.add(journey.id() + ": " + e));
                 JourneyCompiler.thenErrors(journey, compiled).forEach(e -> errors.add(journey.id() + ": " + e));
+                JourneyCompiler.callErrors(journey, compiled).forEach(e -> errors.add(journey.id() + ": " + e));
             }
             return new Compiled(compiled, schemas, catalog, registry, errors);
         }

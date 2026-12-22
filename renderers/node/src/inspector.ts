@@ -7,7 +7,7 @@ import type { WebMapping } from './mapping.ts';
 import type { MessageKey, Messages } from './messages.ts';
 import type { PageKind } from './pages.ts';
 import { nextJourneyId } from './editor.ts';
-import { flowChart } from './flow.ts';
+import { flowChart, kindOf } from './flow.ts';
 import { escapeHtml, renderNode, renderNotice } from './render.ts';
 import type { Json, RenderContext, ViewNode } from './render.ts';
 
@@ -61,10 +61,6 @@ function stateGroups(def: JourneyDefinition): { stage: string | null; states: st
   return rest.length ? [...groups, { stage: null, states: rest }] : groups;
 }
 
-function kindOf(state: DefinitionState): 'final' | 'decision' | 'step' {
-  return state.type === 'final' ? 'final' : state.always ? 'decision' : 'step';
-}
-
 /** Every state a state can lead to, in order, without repeats. */
 function targetsOf(state: DefinitionState): string[] {
   const out = new Set<string>();
@@ -73,6 +69,7 @@ function targetsOf(state: DefinitionState): string[] {
     if (t.onError) out.add(t.onError);
   }
   if (state.onLoadError) out.add(state.onLoadError);
+  if (state.call) for (const target of [...Object.values(state.call.on).map((tr) => tr.target), state.call.onError]) out.add(target);
   return [...out];
 }
 
@@ -378,6 +375,10 @@ ${rows.join('\n')}
       (s.always ?? []).forEach((tr) => {
         if (tr.target === name) items.push(`${stateLink(def, from, choice)}: ${h(t('inspector.decision').toLowerCase())}${tr.guard ? ` <code>${h(tr.guard)}</code>` : ''}`);
       });
+      for (const [outcome, tr] of Object.entries(s.call?.on ?? {})) {
+        if (tr.target === name) items.push(`${stateLink(def, from, choice)}: ${h(t('inspector.call').toLowerCase())} <code>${h(outcome)}</code>`);
+      }
+      if (s.call?.onError === name) items.push(`${stateLink(def, from, choice)}: ${h(t('inspector.call').toLowerCase())}, ${h(t('inspector.onError').toLowerCase())}`);
       if (s.onLoadError === name) items.push(`${stateLink(def, from, choice)}: ${h(t('inspector.onLoadError'))}`);
     }
     for (const [event, tr] of Object.entries(def.machine.anyState ?? {})) {
@@ -441,6 +442,13 @@ ${rows.join('\n')}
 <h2>${h(t('inspector.decision'))}</h2>
 <ol class="inspector-list">${branches.join('')}</ol>
 ${preview.next ? `<p>${h(t('inspector.decisionNext'))} ${stateLink(def, preview.next, choice)}.</p>` : ''}
+</div>`;
+    } else if (s.call) {
+      const outcomes = Object.entries(s.call.on).map(([outcome, tr]) => `<li><code>${h(outcome)}</code>: ${stateLink(def, tr.target, choice)}</li>`);
+      shown = `<div class="inspector-decision">
+<h2>${h(t('inspector.call'))}</h2>
+<p>${h(t('inspector.calls'))} <a href="${h(journeyHref(s.call.journey))}">${h(s.call.journey)}</a></p>
+<ul class="inspector-list">${outcomes.join('')}<li>${h(t('inspector.onError'))}: ${stateLink(def, s.call.onError, choice)}</li></ul>
 </div>`;
     } else {
       const frame = `${journeyHref(id)}/states/${enc(name)}/frame?${query(choice)}`;

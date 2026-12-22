@@ -1,0 +1,41 @@
+{
+  "id": "J-907",
+  "name": "Called fixture",
+  "version": 1,
+  "tier": "supporting",
+  "channels": ["web"],
+  "locales": ["en"],
+  "context": { "asked": {}, "reply": {} },
+  "machine": {
+    "initial": "ask",
+    "anyState": { "timeout": { "after": "PT2S", "target": "expired" } },
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": { "key": "j907.ask", "args": { "name": "asked.name" } },
+            "submit": {
+              "component": "Button",
+              "props": { "label": { "key": "j907.send" }, "action": "send" }
+            }
+          },
+          "children": [
+            {
+              "component": "TextField@2",
+              "props": { "bind": "reply.text", "label": { "key": "j907.reply" }, "required": true }
+            }
+          ]
+        },
+        "on": { "send": "sent", "cancel": { "target": "cancelled", "checkRequired": false } }
+      },
+      "sent": {
+        "type": "final",
+        "outcome": "success",
+        "then": { "journey": "J-900", "context": { "who": "reply.text" } }
+      },
+      "cancelled": { "type": "final", "outcome": "abandoned" },
+      "expired": { "type": "final", "outcome": "abandoned" }
+    }
+  }
+}

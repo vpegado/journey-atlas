@@ -90,6 +90,7 @@ final class Authoring {
             with.put(result.journey().id(), result.journey());
             errors.addAll(JourneyCompiler.pathErrors(result.journey(), with));
             errors.addAll(JourneyCompiler.thenErrors(result.journey(), with));
+            errors.addAll(JourneyCompiler.callErrors(result.journey(), with));
         }
         if (!errors.isEmpty() || result.journey() == null) return new Draft(null, null, errors);
         return new Draft(result.journey(), copy, List.of());

@@ -71,6 +71,9 @@ public enum EventResult: Sendable, Equatable {
 public struct EngineClient: Sendable {
   public static let mediaType = "application/vnd.journey-atlas+json; version=1"
 
+  /// How long to wait, each time, for a caller to go on after the journey it called has ended.
+  private static let returnWaits: [Duration] = [.milliseconds(50), .milliseconds(100), .milliseconds(200), .milliseconds(400), .milliseconds(800)]
+
   public let configuration: EngineConfiguration
   public let transport: HTTPTransport
 
@@ -146,6 +149,25 @@ public struct EngineClient: Sendable {
     let response = try await exchange(await request("GET", url(href)))
     guard response.status == 200 else { throw .problem(Problem(data: response.body, status: response.status)) }
     return try step(from: response)
+  }
+
+  /// The step to show for one the engine answered with: that step, or the one its links lead to,
+  /// when its instance went on to another journey, called one, or was called and has ended. A
+  /// caller goes on just after the journey it called has ended, so links that lead back to an
+  /// instance already seen are followed again after a moment, a few times; then it is unavailable.
+  public func shown(_ step: Step) async throws(EngineError) -> Step {
+    var seen: Set<URL> = [url(step.href)]
+    var waits = Self.returnWaits[...]
+    var current = step
+    while let href = current.leadsTo {
+      if !seen.insert(url(href)).inserted {
+        guard let wait = waits.popFirst() else { throw .problem(Problem(status: 503, slug: "unavailable")) }
+        try? await Task.sleep(for: wait)
+        seen = [url(href)]
+      }
+      current = try await self.step(href)
+    }
+    return current
   }
 
   /// Posts an event to an action's URL, with field values by `bind` and the step's `ETag`.

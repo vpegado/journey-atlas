@@ -17,7 +17,7 @@ export interface FlowOptions {
   words: { otherwise: string; onError: string; onLoadError: string };
 }
 
-type NodeKind = 'step' | 'decision' | 'final' | 'start';
+type NodeKind = 'step' | 'decision' | 'call' | 'final' | 'start';
 type EdgeKind = 'event' | 'decision' | 'error';
 
 interface Node {
@@ -50,13 +50,18 @@ const textWidth = (text: string, size: number) => Math.ceil(text.length * size *
 const START = '\u0000start';
 const round = (n: number) => Math.round(n * 10) / 10;
 
+/** What a state is: a step to show, a decision, a call of another journey, or an end. */
+export function kindOf(state: DefinitionState): 'final' | 'decision' | 'call' | 'step' {
+  return state.type === 'final' ? 'final' : state.always ? 'decision' : state.call ? 'call' : 'step';
+}
+
 function nodeOf(name: string, state: DefinitionState): Node {
-  const kind: NodeKind = state.type === 'final' ? 'final' : state.always ? 'decision' : 'step';
-  const second = kind === 'final' ? (state.outcome ?? '') : kind === 'step' ? (state.view?.component.split('@')[0] ?? '') : '';
+  const kind = kindOf(state);
+  const second = kind === 'final' ? (state.outcome ?? '') : kind === 'call' ? state.call!.journey : kind === 'step' ? (state.view?.component.split('@')[0] ?? '') : '';
   const lines = second ? [name, second] : [name];
   const text = Math.max(...lines.map((l) => textWidth(l, NODE_FONT)));
   if (kind === 'decision') return { kind, lines, width: Math.round(text * 1.6) + 40, height: 64 };
-  return { kind, lines, width: text + 32, height: lines.length === 2 ? 48 : 36 };
+  return { kind, lines, width: text + (kind === 'call' ? 44 : 32), height: lines.length === 2 ? 48 : 36 };
 }
 
 function edgeOf(kind: EdgeKind, lines: string[]): Edge {
@@ -127,6 +132,10 @@ export function flowChart(def: JourneyDefinition, opts: FlowOptions): string {
     (state.always ?? []).forEach((tr, i) => {
       if (states[tr.target]) g.setEdge(name, tr.target, edgeOf('decision', [tr.guard ? `[${tr.guard}]` : opts.words.otherwise]), `always:${i}`);
     });
+    for (const [outcome, tr] of Object.entries(state.call?.on ?? {})) {
+      if (states[tr.target]) g.setEdge(name, tr.target, edgeOf('event', [outcome]), `call:${outcome}`);
+    }
+    if (state.call && states[state.call.onError]) g.setEdge(name, state.call.onError, edgeOf('error', [opts.words.onError]), 'call-error');
     if (state.onLoadError && states[state.onLoadError]) g.setEdge(name, state.onLoadError, edgeOf('error', [opts.words.onLoadError]), 'load-error');
   }
 
@@ -166,6 +175,8 @@ export function flowChart(def: JourneyDefinition, opts: FlowOptions): string {
       shape = `<polygon points="${round(x)},${round(top)} ${round(left + n.width)},${round(y)} ${round(x)},${round(top + n.height)} ${round(left)},${round(y)}"></polygon>`;
     } else {
       shape = `<rect x="${round(left)}" y="${round(top)}" width="${n.width}" height="${n.height}" rx="8"></rect>`;
+      // A call: another journey runs inside it, as the bars at its sides say.
+      if (n.kind === 'call') shape += [left + 6, left + n.width - 6].map((bar) => `<path class="flow-inner" d="M${round(bar)},${round(top)} V${round(top + n.height)}"></path>`).join('');
       if (n.kind === 'final') shape += `<rect class="flow-inner" x="${round(left + 4)}" y="${round(top + 4)}" width="${n.width - 8}" height="${n.height - 8}" rx="5"></rect>`;
     }
     const label = (n.lines ?? [name]).join(', ');

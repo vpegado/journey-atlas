@@ -134,6 +134,9 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/** How long to wait, each time, for a caller to go on after the journey it called has ended. */
+const RETURN_WAITS_MS = [50, 100, 200, 400, 800];
+
 /** The web renderer, in front of one engine, with the host's design system. */
 export function createRenderer(opts: RendererOptions): RendererHandler {
   const engine = typeof opts.engine === 'string' ? new EngineClient(opts.engine) : opts.engine;
@@ -169,10 +172,46 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     res.end(html);
   };
 
-  /** The address of the instance at an engine URL, such as a `next` link; the URL itself when it cannot be read. */
-  const addressAt = async (href: string, acceptLanguage: string | undefined) => {
-    const found = await engine.get(href, acceptLanguage);
-    return found.kind === 'ok' ? addressOf(found.rep, base) : href;
+  /** Where an instance with no step of its own to show leads: the journey it went on to or called, or its caller. */
+  const leadsTo = (rep: Representation) => (rep.links.next ?? rep.links.call ?? rep.links.return)?.href;
+
+  /**
+   * Follows an instance's links to the one that has a step to show: `href` is where the last link
+   * led, and `found` what is there. A caller goes on just after the journey it called has ended, so
+   * when the links lead back to an instance already seen, follows them again after a moment; null
+   * when they still do after a few times.
+   */
+  const follow = async (rep: Representation, acceptLanguage: string | undefined): Promise<{ href: string; found: EngineResult } | null> => {
+    const seen = new Set([rep.links.self?.href]);
+    const waits = [...RETURN_WAITS_MS];
+    let href = leadsTo(rep)!;
+    for (;;) {
+      if (seen.has(href)) {
+        const wait = waits.shift();
+        if (wait === undefined) return null;
+        await new Promise((r) => setTimeout(r, wait));
+        seen.clear();
+      }
+      seen.add(href);
+      const found = await engine.get(href, acceptLanguage);
+      const onwards = found.kind === 'ok' ? leadsTo(found.rep) : undefined;
+      if (!onwards) return { href, found };
+      href = onwards;
+    }
+  };
+
+  /**
+   * An address that names another stage of an instance waiting for a journey it called, as the
+   * browser's back button gives: leaves that journey by its step's own `back`, when it offers one,
+   * and answers with the instance as it then is.
+   */
+  const leaveCall = async (waiting: EngineResult & { kind: 'ok' }, acceptLanguage: string | undefined) => {
+    const called = (await follow(waiting.rep, acceptLanguage))?.found;
+    const back = called?.kind === 'ok' ? called.rep.actions.back : undefined;
+    if (called?.kind !== 'ok' || !back) return waiting;
+    await engine.post(back.href, {}, { acceptLanguage, ifMatch: called.etag });
+    const now = await engine.get(waiting.rep.links.self!.href, acceptLanguage);
+    return now.kind === 'ok' ? now : waiting;
   };
 
   // A journey's stages, from its summary, kept for each version an instance is seen on. An engine
@@ -218,10 +257,12 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
 
   /** A step as a page or, for htmx, as the section that replaces the current one. */
   const sendStep = async (res: ServerResponse, htmx: boolean, rep: Representation, opts: StepOptions, status = 200, acceptLanguage?: string) => {
-    // An instance that ended by going on to another journey takes the person there.
-    const next = rep.links.next?.href;
-    if (next) {
-      const to = await addressAt(next, acceptLanguage);
+    // An instance that went on to another journey, called one or was called takes the person to
+    // the one with a step to show.
+    if (leadsTo(rep)) {
+      const shown = await follow(rep, acceptLanguage);
+      if (!shown) return sendError(res, htmx, 503, 'unavailable', opts.locale);
+      const to = shown.found.kind === 'ok' ? addressOf(shown.found.rep, base) : shown.href;
       if (htmx) return void res.writeHead(200, { 'HX-Redirect': to, 'Cache-Control': 'no-store' }).end();
       return void res.writeHead(303, { Location: to, 'Cache-Control': 'no-store' }).end();
     }
@@ -400,7 +441,7 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
       const result: EngineResult = await engine.get(full, acceptLanguage);
       if (result.kind === 'ok') {
         // The page script fetches the step here; a person who comes here is sent to its address.
-        if (!htmx && !result.rep.links.next) {
+        if (!htmx && !leadsTo(result.rep)) {
           res.writeHead(302, { Location: addressOf(result.rep, base), 'Cache-Control': 'no-store' }).end();
           return true;
         }
@@ -435,11 +476,12 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
       }
       const wanted = match[3] === undefined ? null : decodeURIComponent(match[3]);
       if (!htmx && wanted !== null && wanted !== result.rep.stage && !result.rep.outcome) {
+        if (result.rep.links.call) result = await leaveCall(result, acceptLanguage);
         const moved = await enterStage(result.rep, result.etag, wanted, acceptLanguage);
         if (moved) result = moved;
       }
       const address = addressOf(result.rep, base);
-      if (!htmx && !result.rep.links.next && full !== address) {
+      if (!htmx && !leadsTo(result.rep) && full !== address) {
         res.writeHead(302, { Location: address, 'Cache-Control': 'no-store' }).end();
         return true;
       }

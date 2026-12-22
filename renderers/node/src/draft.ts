@@ -103,6 +103,10 @@ export function referencesTo(j: JsonObject, name: string): string[] {
       if (asObject(t).target === name) out.push(`${from}: branch ${i + 1}`);
     });
     if (s.onLoadError === name) out.push(`${from}: on load error`);
+    if (isObject(s.call)) {
+      for (const [outcome, t] of Object.entries(isObject(s.call.on) ? s.call.on : {})) if (asObject(t).target === name) out.push(`${from}: call, ${outcome}`);
+      if (s.call.onError === name) out.push(`${from}: call, on error`);
+    }
   }
   for (const [event, t] of Object.entries(isObject(m.anyState) ? m.anyState : {})) {
     if (asObject(t).target === name) out.push(`any step: ${event}`);
@@ -129,6 +133,12 @@ function renameState(j: JsonObject, from: string, to: string): void {
     if (isObject(s.on)) s.on = Object.fromEntries(Object.entries(s.on).map(([e, t]) => [e, retarget(t)]));
     if (Array.isArray(s.always)) s.always = s.always.map(retarget);
     if (s.onLoadError === from) s.onLoadError = to;
+    if (isObject(s.call)) {
+      const call: JsonObject = { ...s.call };
+      if (isObject(call.on)) call.on = Object.fromEntries(Object.entries(call.on).map(([o, t]) => [o, retarget(t)]));
+      if (call.onError === from) call.onError = to;
+      s.call = call;
+    }
   }
   if (isObject(m.anyState)) m.anyState = Object.fromEntries(Object.entries(m.anyState).map(([e, t]) => [e, retarget(t)]));
   for (const stage of stagesOf(j)) {

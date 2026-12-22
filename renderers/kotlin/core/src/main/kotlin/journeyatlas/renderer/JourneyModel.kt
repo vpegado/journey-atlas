@@ -132,7 +132,7 @@ public class JourneyModel(
     private suspend fun load(fetch: suspend () -> Step) {
         _state.update { it.copy(busy = true) }
         try {
-            val next = fetch()
+            val next = client.shown(fetch())
             _state.update { it.copy(failure = null) }
             reachedEngine()
             show(next, replacing = true)
@@ -183,7 +183,11 @@ public class JourneyModel(
         if (current.offline && auto) return
         _state.update { it.copy(busy = true) }
         val result = try {
-            client.send(href, values, step.etag)
+            when (val answer = client.send(href, values, step.etag)) {
+                is EventResult.Next -> EventResult.Next(client.shown(answer.step))
+                is EventResult.Conflict -> EventResult.Conflict(client.shown(answer.step))
+                is EventResult.Refused -> answer
+            }
         } catch (e: EngineException) {
             val unreachable = e is EngineException.Unreachable
             _state.update {
@@ -196,9 +200,9 @@ public class JourneyModel(
         }
         reachedEngine()
         when (result) {
-            is EventResult.Next -> show(result.step, replacing = result.step.state != step.state)
+            is EventResult.Next -> show(result.step, replacing = result.step.replaces(step))
             is EventResult.Conflict -> {
-                show(result.step, replacing = result.step.state != step.state)
+                show(result.step, replacing = result.step.replaces(step))
                 _state.update {
                     it.copy(notice = Notice(Messages.Key.Conflict, Notice.Tone.Warning, messages.text(Messages.Key.Conflict, result.step.language)))
                 }
@@ -224,10 +228,10 @@ public class JourneyModel(
         val keep = problem.slug == "invalid-input" || problem.slug == "guard-failed"
         // Show the current step again, with what the person typed when the event was refused for it.
         val shown = current.step
-        val fresh = shown?.let { runCatching { client.step(it.href) }.getOrNull() }
+        val fresh = shown?.let { runCatching { client.shown(client.step(it.href)) }.getOrNull() }
         if (fresh != null) {
             val typed = if (keep) current.typed + sent else emptyMap()
-            show(fresh, replacing = fresh.state != shown.state)
+            show(fresh, replacing = fresh.replaces(shown))
             _state.update { it.copy(typed = typed) }
         }
         val language = current.step?.language ?: language
@@ -245,8 +249,13 @@ public class JourneyModel(
         _state.update { it.copy(offline = false, notice = it.notice?.takeUnless { n -> n.key == Messages.Key.Offline }) }
     }
 
+    /** Whether a step takes another's place on screen: another state, or another instance. */
+    private fun Step.replaces(other: Step) = href != other.href || state != other.state
+
     /** Puts a step on screen. A new state replaces the old step; the same state is updated in place. */
     private fun show(next: Step, replacing: Boolean) {
+        // A version announced for the instance before says nothing about this one.
+        if (next.href != current.step?.href) behind = 0
         if (next.href.isNotEmpty()) cache?.store(client.url(next.href).toString(), next)
         _state.update {
             it.copy(
@@ -292,9 +301,9 @@ public class JourneyModel(
         if (current.busy) return
         _state.update { it.copy(busy = true) }
         try {
-            val fresh = client.step(shown.href)
+            val fresh = client.shown(client.step(shown.href))
             reachedEngine()
-            if (fresh.etag != current.step?.etag) show(fresh, replacing = fresh.state != current.step?.state)
+            if (fresh.href != shown.href || fresh.etag != shown.etag) show(fresh, replacing = fresh.replaces(shown))
         } catch (e: EngineException) {
             if (e is EngineException.Unreachable) {
                 _state.update { it.copy(offline = true, notice = Notice(Messages.Key.Offline, Notice.Tone.Critical, text(Messages.Key.Offline))) }
@@ -308,7 +317,8 @@ public class JourneyModel(
      * Follows the instance's change stream until the coroutine is cancelled or the journey ends, so
      * a change made elsewhere shows here: on another device, in another window, or by a timer. Run
      * it while the journey is on screen and the app is in the foreground. It reconnects after a
-     * dropped connection, and the stream's first event catches it up.
+     * dropped connection, and the stream's first event catches it up. When another instance takes
+     * its place on screen, such as a journey it called, it follows that one.
      */
     public suspend fun follow(retryAfter: Duration = 2.seconds) {
         var wait = retryAfter
@@ -319,11 +329,11 @@ public class JourneyModel(
                 client.changes(step.href).collect { etag ->
                     reachedEngine()
                     wait = retryAfter
-                    announced(etag)
-                    if (current.step?.finished == true) throw Finished()
+                    if (current.step?.href == step.href) announced(etag)
+                    if (current.step?.finished == true || current.step?.href != step.href) throw Moved()
                 }
-            } catch (_: Finished) {
-                return
+            } catch (_: Moved) {
+                continue
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -334,6 +344,6 @@ public class JourneyModel(
         }
     }
 
-    private class Finished : Exception()
-
+    /** The stream's instance has ended, or is no longer the one on screen. */
+    private class Moved : Exception()
 }

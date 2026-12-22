@@ -87,3 +87,11 @@ test('a journey without stages or a known initial state still draws', () => {
   assert.equal(count(svg, '<a href='), 1);
   assert.ok(!svg.includes('flow-stage') && !svg.includes('flow-start'));
 });
+
+test('a call state is a node with the journey it calls, and an edge for each outcome', () => {
+  const call = { journey: 'F-2', on: { success: { target: 'done' }, abandoned: { target: 'ask' } }, onError: 'oops' };
+  const svg = flowChart({ ...DEF, machine: { ...DEF.machine, states: { ...DEF.machine.states, check: { call } } } }, OPTIONS);
+  assert.ok(svg.includes('<a href="/states/check" class="flow-node" data-kind="call" aria-label="check, F-2"><rect'));
+  for (const label of ['success', 'abandoned', 'on error']) assert.ok(svg.includes(`>${label}</text>`), label);
+  assert.equal(count(svg, 'marker-end="url(#atlas-flow-arrow-error)"'), 3);
+});

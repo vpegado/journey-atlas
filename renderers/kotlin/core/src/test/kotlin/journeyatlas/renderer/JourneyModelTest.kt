@@ -210,4 +210,83 @@ class JourneyModelTest {
         model.follow(retryAfter = 1.milliseconds)
         assertEquals("invoice-sent", state.step?.state)
     }
+
+    /** A step of an instance, `m1` or `c1`, with links and an action. */
+    private fun rep(instance: String, state: String, etag: String = "\"v1\"", action: String? = null, link: Pair<String, String>? = null, outcome: String? = null): MockResponse {
+        val self = "/journeys/T/instances/$instance"
+        val links = listOfNotNull("self" to self, link?.let { it.first to "/journeys/T/instances/${it.second}" })
+            .joinToString(",") { (k, v) -> """"$k":{"href":"$v"}""" }
+        val actions = action?.let { """"$it":{"href":"$self/events/$it"}""" }.orEmpty()
+        return MockResponse.Builder().addHeader("ETag", etag).addHeader("Content-Language", "en").body(
+            """{"journey":"T","version":1,"instance":"$instance","state":"$state","outcome":${outcome?.let { "\"$it\"" }},"view":null,"context":{},"actions":{$actions},"links":{$links}}""",
+        ).build()
+    }
+
+    private val mailbox = "/journeys/T/instances/m1"
+    private val message = "/journeys/T/instances/c1"
+
+    @Test
+    fun aCalledJourneyTakesTheCallersPlaceAndGivesItBack() = runTest {
+        routes["GET $mailbox"] = { rep("m1", "step", "\"v5\"", action = "compose") }
+        model.open(mailbox)
+        routes["POST $mailbox/events/compose"] = { rep("m1", "composing", "\"v6\"", link = "call" to "c1") }
+        routes["GET $message"] = { rep("c1", "step", action = "send") }
+        model.fire("compose")
+        assertEquals("c1", state.step?.instance)
+        assertEquals(2, state.stepIdentity, "another instance is another step, though its state has the same name")
+        // The called instance's versions are its own.
+        routes["GET $message"] = { rep("c1", "failed", "\"v2\"", action = "send") }
+        model.announced("\"v2\"")
+        assertEquals("failed", state.step?.state)
+        routes["POST $message/events/send"] = { rep("c1", "sent", "\"v3\"", link = "return" to "m1", outcome = "success") }
+        routes["GET $mailbox"] = { rep("m1", "inbox", "\"v7\"") }
+        model.fire("send")
+        assertEquals("m1", state.step?.instance)
+        assertEquals("inbox", state.step?.state)
+        assertNull(state.notice)
+    }
+
+    @Test
+    fun openingAnInstanceFollowsItsLinks() = runTest {
+        routes["GET $mailbox"] = { rep("m1", "over", link = "next" to "c1", outcome = "success") }
+        routes["GET $message"] = { rep("c1", "writing") }
+        model.open(mailbox)
+        assertEquals("c1", state.step?.instance)
+    }
+
+    @Test
+    fun aCallerThatGoesOnAMomentLaterIsWaitedFor() = runTest {
+        var reads = 0
+        routes["GET $mailbox"] = { if (++reads < 3) rep("m1", "composing", link = "call" to "c1") else rep("m1", "inbox", "\"v2\"") }
+        routes["GET $message"] = { rep("c1", "sent", link = "return" to "m1", outcome = "success") }
+        model.open(message)
+        assertEquals("inbox", state.step?.state)
+    }
+
+    @Test
+    fun aCallerThatHasNotGoneOnIsUnavailable() = runTest {
+        routes["GET $mailbox"] = { rep("m1", "composing", link = "call" to "c1") }
+        routes["GET $message"] = { rep("c1", "sent", link = "return" to "m1", outcome = "success") }
+        model.open(mailbox)
+        assertNull(state.step)
+        assertEquals(Messages.Key.Unavailable, state.failure?.key)
+    }
+
+    @Test
+    fun followMovesToTheInstanceOnScreen() = runTest {
+        fun stream(etag: String) = MockResponse.Builder().addHeader("Content-Type", "text/event-stream")
+            .body("event: change\ndata: {\"etag\":\"\\\"$etag\\\"\"}\n\n").build()
+        routes["GET $mailbox"] = { rep("m1", "inbox") }
+        model.open(mailbox)
+        routes["GET $mailbox"] = { rep("m1", "composing", "\"v2\"", link = "call" to "c1") }
+        routes["GET $message"] = { rep("c1", "writing") }
+        routes["GET $mailbox/changes"] = { stream("v2") }
+        routes["GET $message/changes"] = {
+            routes["GET $message"] = { rep("c1", "sent", "\"v2\"", outcome = "success") }
+            stream("v2")
+        }
+        model.follow(retryAfter = 1.milliseconds)
+        assertEquals("c1", state.step?.instance)
+        assertEquals("sent", state.step?.state)
+    }
 }

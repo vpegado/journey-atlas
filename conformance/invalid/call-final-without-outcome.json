@@ -1,0 +1,45 @@
+{
+  "id": "X-100",
+  "name": "Validation fixture",
+  "version": 1,
+  "tier": "supporting",
+  "locales": ["en", "sv"],
+  "context": { "mine": {} },
+  "machine": {
+    "initial": "a",
+    "guards": {},
+    "states": {
+      "a": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": { "key": "j900.done" },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "j900.finish" }, "action": "go" }
+            }
+          }
+        },
+        "on": { "go": "b", "other": "c" }
+      },
+      "b": { "type": "final" },
+      "c": { "call": { "journey": "X-100", "on": { "success": "b" }, "onError": "d" } },
+      "d": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": { "key": "j900.done" },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "j900.finish" }, "action": "go" }
+            }
+          }
+        },
+        "on": { "go": "b" }
+      }
+    }
+  },
+  "$expect": "machine.states.c.call.journey: X-100's final state \"b\" has no outcome"
+}

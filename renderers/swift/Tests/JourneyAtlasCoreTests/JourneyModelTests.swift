@@ -204,6 +204,81 @@ private final class Routes: @unchecked Sendable {
   }
 }
 
+@Suite @MainActor struct LinkedInstances {
+  private let mailbox = "/journeys/T/instances/m1"
+  private let message = "/journeys/T/instances/c1"
+
+  /// A step of an instance, `m1` or `c1`, with a link to the other and an action.
+  private func rep(
+    _ instance: String, _ state: String, etag: String = "\"v1\"", action: String? = nil, link: (String, String)? = nil, outcome: String? = nil
+  ) -> HTTPResponse {
+    let me = "/journeys/T/instances/\(instance)"
+    var links = ["self": ["href": me]]
+    if let link { links[link.0] = ["href": "/journeys/T/instances/\(link.1)"] }
+    var body: [String: Any] = [
+      "journey": "T", "version": 1, "instance": instance, "state": state, "context": [String: Any](), "links": links,
+      "actions": action.map { [$0: ["href": "\(me)/events/\($0)"]] } ?? [:],
+    ]
+    if let outcome { body["outcome"] = outcome }
+    let data = (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+    return HTTPResponse(status: 200, headers: ["etag": etag, "content-language": "en"], body: data)
+  }
+
+  @Test func aCalledJourneyTakesTheCallersPlaceAndGivesItBack() async throws {
+    let routes = Routes()
+    let model = JourneyModel(client: client(routes.engine()))
+    routes["GET \(mailbox)"] = { rep("m1", "step", etag: "\"v5\"", action: "compose") }
+    await model.open(mailbox)
+    routes["POST \(mailbox)/events/compose"] = { rep("m1", "composing", etag: "\"v6\"", link: ("call", "c1")) }
+    routes["GET \(message)"] = { rep("c1", "step", action: "send") }
+    await model.fire("compose")
+    #expect(model.step?.instance == "c1")
+    #expect(model.stepIdentity == 2, "another instance is another step, though its state has the same name")
+    // The called instance's versions are its own.
+    routes["GET \(message)"] = { rep("c1", "failed", etag: "\"v2\"", action: "send") }
+    await model.announced("\"v2\"")
+    #expect(model.step?.state == "failed")
+    routes["POST \(message)/events/send"] = { rep("c1", "sent", etag: "\"v3\"", link: ("return", "m1"), outcome: "success") }
+    routes["GET \(mailbox)"] = { rep("m1", "inbox", etag: "\"v7\"") }
+    await model.fire("send")
+    #expect(model.step?.instance == "m1" && model.step?.state == "inbox")
+    #expect(model.notice == nil)
+  }
+
+  @Test func openingAnInstanceFollowsItsLinks() async throws {
+    let routes = Routes()
+    let model = JourneyModel(client: client(routes.engine()))
+    routes["GET \(mailbox)"] = { rep("m1", "over", link: ("next", "c1"), outcome: "success") }
+    routes["GET \(message)"] = { rep("c1", "writing") }
+    await model.open(mailbox)
+    #expect(model.step?.instance == "c1")
+  }
+
+  @Test func aCallerThatGoesOnAMomentLaterIsWaitedFor() async throws {
+    let routes = Routes()
+    let engine = routes.engine()
+    let model = JourneyModel(client: client(engine))
+    routes["GET \(mailbox)"] = {
+      // This read, and the one before it, came before the caller went on.
+      let reads = engine.requests.filter { $0.url.path == mailbox }.count
+      return reads < 3 ? rep("m1", "composing", link: ("call", "c1")) : rep("m1", "inbox", etag: "\"v2\"")
+    }
+    routes["GET \(message)"] = { rep("c1", "sent", link: ("return", "m1"), outcome: "success") }
+    await model.open(message)
+    #expect(model.step?.state == "inbox")
+  }
+
+  @Test func aCallerThatHasNotGoneOnIsUnavailable() async throws {
+    let routes = Routes()
+    let model = JourneyModel(client: client(routes.engine()))
+    routes["GET \(mailbox)"] = { rep("m1", "composing", link: ("call", "c1")) }
+    routes["GET \(message)"] = { rep("c1", "sent", link: ("return", "m1"), outcome: "success") }
+    await model.open(mailbox)
+    #expect(model.step == nil)
+    #expect(model.failure?.key == .unavailable)
+  }
+}
+
 @Suite @MainActor struct Previews {
   @Test func aPreviewShowsItsStepAndSendsNothing() async throws {
     let step = try Fixtures.step("J-014/create-invoice/filled-in.en")

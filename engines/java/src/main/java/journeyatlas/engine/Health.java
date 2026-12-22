@@ -107,8 +107,9 @@ final class Health {
                 add(journey, edges, s.name(), event, t.target());
                 add(journey, edges, s.name(), event, t.onError());
             });
+            if (s.call() != null) s.call().on().forEach((outcome, t) -> add(journey, edges, s.name(), "return:" + outcome, t.target()));
             journey.anyEvents().forEach((event, t) -> {
-                if (s.on().containsKey(event)) return;
+                if (s.on().containsKey(event) || s.call() != null) return;
                 add(journey, edges, s.name(), event, t.target());
                 add(journey, edges, s.name(), event, t.onError());
             });
@@ -127,7 +128,9 @@ final class Health {
     private static List<String> restsIn(Journey journey, String name, Set<String> seen) {
         Journey.State s = journey.states().get(name);
         if (s == null) return List.of(name);
-        // A state whose providers fail sends the instance on to its onLoadError state instead.
+        // A state whose providers fail sends the instance on to its onLoadError state instead, and one
+        // whose journey cannot start, to its call's onError.
+        if (s.call() != null) return List.of(name, s.call().onError());
         if (s.always() == null) return s.onLoadError() == null ? List.of(name) : List.of(name, s.onLoadError());
         if (!seen.add(name)) return List.of();
         List<String> out = new ArrayList<>();

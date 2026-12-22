@@ -202,7 +202,7 @@ defmodule JourneyAtlas.Journeys do
         errors =
           cond do
             final and on != %{} -> ["#{id}: #{at}: a final state cannot have transitions" | errors]
-            not final and always == nil and on == %{} -> ["#{id}: #{at}: dead end; a state that is not final needs a transition" | errors]
+            not final and always == nil and on == %{} and not Map.has_key?(s, "call") -> ["#{id}: #{at}: dead end; a state that is not final needs a transition" | errors]
             true -> errors
           end
 
@@ -222,6 +222,8 @@ defmodule JourneyAtlas.Journeys do
 
         {title, title_keys, errors} = check_title(s, at, id, errors)
         {load, on_load_error, errors} = check_load(s, at, id, state_names, providers, errors)
+        {call, call_errors} = check_call(s, name, at, machine["initial"], state_names, Map.keys(raw["context"] || %{}))
+        errors = Enum.reverse(Enum.map(call_errors, &"#{id}: #{&1}")) ++ errors
         {then, errors} = check_then(s, at, id, final, Map.keys(raw["context"] || %{}), errors)
 
         state = %{
@@ -235,7 +237,8 @@ defmodule JourneyAtlas.Journeys do
           inputs: found.inputs,
           load: load,
           on_load_error: on_load_error,
-          then: then
+          then: then,
+          call: call
         }
 
         {Map.put(states, name, state), keys ++ found.copy_keys ++ title_keys, errors}
@@ -416,6 +419,73 @@ defmodule JourneyAtlas.Journeys do
     end
   end
 
+  # A call state: another journey runs, and its outcome picks where this one goes on. What needs the
+  # called journey itself is checked by call_errors/2.
+  defp check_call(%{"call" => c} = s, name, at, initial, state_names, context_keys) do
+    misplaced =
+      if(Enum.any?(~w(on always view title load onLoadError type), &Map.has_key?(s, &1)),
+        do: ["#{at}: a call state has only \"call\", no \"on\", \"always\", view, title, load or final type"],
+        else: []
+      ) ++ if(name == initial, do: ["#{at}: the initial state cannot be a call state"], else: [])
+
+    c = if is_map(c), do: c, else: %{}
+    at = "#{at}.call"
+    called = c["journey"]
+
+    if not is_binary(called) or called == "" do
+      {nil, misplaced ++ ["#{at}.journey: must name a journey"]}
+    else
+      {context, context_errors} =
+        check_mapping(c, "#{at}.context", "must map context paths of #{called} to context paths of this journey", &Map.values/1, context_keys)
+
+      outcomes = if is_map(c["on"]), do: c["on"], else: %{}
+      none = if outcomes == %{}, do: ["#{at}.on: must map the outcomes of #{called} to where this journey goes on"], else: []
+
+      {on, on_errors} =
+        Enum.reduce(Enum.sort(outcomes), {%{}, []}, fn {outcome, t}, {on, errors} ->
+          where = "#{at}.on.#{outcome}"
+
+          case if(is_binary(t), do: %{"target" => t}, else: t) do
+            %{"target" => target} = t when is_binary(target) ->
+              unknown = if target in state_names, do: [], else: ["#{where}: target \"#{target}\" is not a state"]
+
+              {mapping, mapping_errors} =
+                check_mapping(t, "#{where}.context", "must map context paths of this journey to context paths of #{called}", &Map.keys/1, context_keys)
+
+              {Map.put(on, outcome, %{target: target, context: mapping}), errors ++ unknown ++ mapping_errors}
+
+            _ ->
+              {on, errors ++ ["#{where}: must be a state name or an object with a target"]}
+          end
+        end)
+
+      on_error = c["onError"]
+
+      unknown =
+        if is_binary(on_error) and on_error in state_names, do: [], else: ["#{at}.onError: #{inspect(on_error)} is not a state"]
+
+      {%{journey: called, context: context, on: on, on_error: on_error}, misplaced ++ context_errors ++ none ++ on_errors ++ unknown}
+    end
+  end
+
+  defp check_call(_s, _name, _at, _initial, _state_names, _context_keys), do: {nil, []}
+
+  # A "context" that maps paths to paths, whose paths of this journey, as `own` picks them, it must declare.
+  defp check_mapping(from, at, must, own, context_keys) do
+    case Map.fetch(from, "context") do
+      :error ->
+        {%{}, []}
+
+      {:ok, mapping} ->
+        if is_map(mapping) and mapping != %{} and Enum.all?(Map.values(mapping), &is_binary/1) do
+          {mapping,
+           for(path <- own.(mapping), hd(String.split(path, ".")) not in context_keys, do: "#{at}: \"#{path}\" is not in this journey's context")}
+        else
+          {%{}, ["#{at}: #{must}"]}
+        end
+    end
+  end
+
   # What the state is called, for a page title: copy, as a view's text props are.
   defp check_title(s, at, id, errors) do
     case Map.fetch(s, "title") do
@@ -476,16 +546,19 @@ defmodule JourneyAtlas.Journeys do
   end
 
   # A failed load moves the instance once: its fallback loads nothing and decides nothing, so it rests there.
+  # The same holds for a call that fails.
   defp fallback_errors(id, states) do
-    for {name, %{on_load_error: target}} <- Enum.sort(states),
+    for {name, s} <- Enum.sort(states),
+        {where, target} <- [{"onLoadError", s.on_load_error}, {"call.onError", s.call && s.call.on_error}],
         fallback = target && states[target],
         fallback != nil,
         message <- [
           fallback.always != nil && "\"#{target}\" is a decision state",
+          fallback.call != nil && "\"#{target}\" is a call state",
           fallback.load != [] && "\"#{target}\" has a load of its own"
         ],
         message,
-        do: "#{id}: machine.states.#{name}.onLoadError: #{message}"
+        do: "#{id}: machine.states.#{name}.#{where}: #{message}"
   end
 
   # Decision states that lead to each other in a loop would never come to rest.
@@ -527,12 +600,11 @@ defmodule JourneyAtlas.Journeys do
 
       own =
         Enum.flat_map(Map.values(s.on) ++ (s.always || []), &[&1.target, &1.on_error]) ++
-          [s.on_load_error]
+          [s.on_load_error] ++
+          if(s.call, do: [s.call.on_error | Enum.map(Map.values(s.call.on), & &1.target)], else: [])
 
-      global =
-        if s.final,
-          do: [],
-          else: Enum.flat_map(Map.values(any), &[&1.target, &1.on_error]) ++ Enum.map(timers, & &1.target)
+      events = if s.final or s.call, do: [], else: Enum.flat_map(Map.values(any), &[&1.target, &1.on_error])
+      global = if s.final, do: [], else: events ++ Enum.map(timers, & &1.target)
 
       next = Enum.filter(own ++ global, & &1)
       walk(rest ++ next, MapSet.put(reached, name), states, any, timers)
@@ -565,5 +637,35 @@ defmodule JourneyAtlas.Journeys do
     for to <- Enum.sort(Map.keys(then.context)),
         hd(String.split(to, ".")) not in next.context_keys,
         do: "machine.states.#{name}.then.context: \"#{to}\" is not in #{next.id}'s context"
+  end
+
+  @doc """
+  The journeys a journey's states call: each must be among `journeys`, take the context it is given
+  and have the context taken from it, and end only in outcomes the call has a target for.
+  """
+  def call_errors(journey, journeys) do
+    for {name, %{call: call}} <- Enum.sort(journey.states),
+        call != nil,
+        error <- call_error("machine.states.#{name}.call", call, journeys[call.journey]),
+        do: error
+  end
+
+  defp call_error(at, call, nil), do: ["#{at}.journey: \"#{call.journey}\" is not a journey"]
+
+  defp call_error(at, call, called) do
+    undeclared = fn paths, at ->
+      for path <- Enum.sort(paths), hd(String.split(path, ".")) not in called.context_keys, do: "#{at}: \"#{path}\" is not in #{called.id}'s context"
+    end
+
+    finals = for {_, s} <- Enum.sort(called.states), s.final, do: s
+
+    undeclared.(Map.keys(call.context), "#{at}.context") ++
+      Enum.flat_map(Enum.sort(call.on), fn {outcome, t} -> undeclared.(Map.values(t.context), "#{at}.on.#{outcome}.context") end) ++
+      for(%{outcome: nil} = s <- finals, do: "#{at}.journey: #{called.id}'s final state \"#{s.name}\" has no outcome") ++
+      for(
+        outcome <- finals |> Enum.map(& &1.outcome) |> Enum.uniq(),
+        outcome != nil and not Map.has_key?(call.on, outcome),
+        do: "#{at}.on: #{called.id} can end in \"#{outcome}\", which has no target"
+      )
   end
 end

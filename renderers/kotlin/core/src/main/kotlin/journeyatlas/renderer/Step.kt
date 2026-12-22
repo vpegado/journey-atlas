@@ -31,7 +31,7 @@ public data class Step(
     val context: JsonElement = JsonObject(emptyMap()),
     /** The actions the engine offers now, by name, each with the URL its event is posted to. */
     val actions: Map<String, String> = emptyMap(),
-    /** `self`, `journey` and `history`, as URLs. */
+    /** `self`, `journey` and `history`, and `next`, `call` or `return` when another instance has the step to show, as URLs. */
     val links: Map<String, String> = emptyMap(),
     /** `"v<n>"`, where n grows by one with each transition. */
     val etag: String? = null,
@@ -44,6 +44,12 @@ public data class Step(
 ) {
     /** The instance's URL. */
     public val href: String get() = links["self"].orEmpty()
+
+    /**
+     * The instance to show in place of this one: the journey it went on to, the one it called and
+     * waits for, or, once it has ended, the one that called it. Null when this one has the step to show.
+     */
+    public val leadsTo: String? get() = links["next"] ?: links["call"] ?: links["return"]
 
     /**
      * The instance's address in the web renderer, under its base path: `/{journey path}/{instance}`,

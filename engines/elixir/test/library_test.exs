@@ -41,7 +41,7 @@ defmodule JourneyAtlas.LibraryTest do
   defp definitions(state),
     do:
       [
-        journeys: [Fixture.order(), Fixture.queue()],
+        journeys: [Fixture.order(), Fixture.queue(), Fixture.caller()],
         components: Fixture.components(),
         copy: Fixture.copy()
       ] ++ handlers(state)
@@ -208,6 +208,27 @@ defmodule JourneyAtlas.LibraryTest do
     assert over.context["receipt"] == %{"id" => "r-1"}
   end
 
+  @tag :engine
+  test "a caller that could not go on when the journey it called ended does at a later sweep", %{state: state} do
+    started = Engine.start("T-4", nil, "web")
+    {:ok, waiting} = Engine.fire("T-4", started.id, "order", %{}, @opts)
+    assert waiting.state == "ordering"
+    {:ok, _} = Engine.fire("T-1", waiting.call.id, "save", %{"name" => "Kim"}, @opts)
+    # The receipt fails, so the called journey ends but its caller still waits.
+    {:ok, done} = Engine.fire("T-1", waiting.call.id, "send", %{}, %{if_match: nil, channel: "ios", client: "app/1"})
+    assert done.state == "done"
+    Process.sleep(300)
+    assert Engine.get!("T-4", started.id).etag == 2
+
+    set(state, :receipt_fails, false)
+    Process.sleep(400)
+    ordered = Engine.get!("T-4", started.id)
+    assert {ordered.state, ordered.etag, ordered.call} == {"ordered", 3, nil}
+    assert ordered.context == %{"who" => "Kim", "receipt" => %{"id" => "r-1"}}
+    # It is recorded as returned by whoever ended the called journey, not by the sweeper.
+    assert %{"event" => "return:success", "channel" => "ios", "client" => "app/1"} = List.last(Engine.history("T-4", started.id))
+  end
+
   @tag engine: true, engine_opts: [base_path: "/atlas/"]
   test "the plug serves under a base path and leaves other paths to the host" do
     plug = fn conn -> JourneyAtlas.Plug.call(conn, JourneyAtlas.Plug.init([])) end
@@ -221,7 +242,8 @@ defmodule JourneyAtlas.LibraryTest do
 
     assert list |> json() |> get_in(["journeys", Access.all(), "links", "self", "href"]) == [
              "/atlas/journeys/T-1",
-             "/atlas/journeys/T-2"
+             "/atlas/journeys/T-2",
+             "/atlas/journeys/T-4"
            ]
 
     created = plug.(conn(:post, "/atlas/journeys/T-1/instances"))

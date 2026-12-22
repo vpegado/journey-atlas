@@ -70,18 +70,20 @@ defmodule JourneyAtlas.Health do
     on = Enum.flat_map(s.on, fn {event, t} -> [{event, t.target}, {event, t.on_error}] end)
 
     any =
-      for {event, t} <- journey.any_events, not Map.has_key?(s.on, event), target <- [t.target, t.on_error], do: {event, target}
+      for {event, t} <- journey.any_events, s.call == nil, not Map.has_key?(s.on, event), target <- [t.target, t.on_error], do: {event, target}
 
     timers = for t <- journey.timers, not Map.has_key?(s.on, t.event), do: {t.event, t.target}
-    on ++ any ++ timers
+    returns = for {outcome, t} <- (s.call && s.call.on) || %{}, do: {"return:#{outcome}", t.target}
+    on ++ any ++ timers ++ returns
   end
 
   defp rests_in(journey, name, seen) do
     case journey.states[name] && journey.states[name].always do
       nil ->
-        # A state whose providers fail sends the instance on to its onLoadError state instead.
-        fallback = journey.states[name] && journey.states[name].on_load_error
-        if fallback, do: [name, fallback], else: [name]
+        # A state whose providers fail sends the instance on to its onLoadError state instead, and
+        # one whose journey cannot start, to its call's onError.
+        s = journey.states[name]
+        Enum.filter([name, s && s.on_load_error, s && s.call && s.call.on_error], & &1)
 
       always ->
         if MapSet.member?(seen, name),

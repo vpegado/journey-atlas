@@ -19,8 +19,12 @@ record Instance(
         /** While the step is a fallback: when it first was, in ms since 1970. Otherwise null. */
         Long fallbackSince,
         /** The instance this one went on to when it ended, from its final state's then; null for none. */
-        Next next) {
+        Ref next,
+        /** The instance this one called and waits for, while it is in a call state; otherwise null. */
+        Ref call,
+        /** The instance that called this one; null for none. */
+        Ref caller) {
 
-    /** An instance of another journey that this one went on to. */
-    record Next(String journey, String id) {}
+    /** An instance of another journey. */
+    record Ref(String journey, String id) {}
 }

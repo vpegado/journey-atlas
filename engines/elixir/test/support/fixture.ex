@@ -139,6 +139,32 @@ defmodule JourneyAtlas.Fixture do
     }
   end
 
+  @doc "Calls T-1, and fetches a receipt when it returns, with nowhere to go when that fails."
+  def caller do
+    %{
+      "id" => "T-4",
+      "name" => "Caller",
+      "version" => 1,
+      "locales" => ["en"],
+      "context" => %{"who" => %{}, "receipt" => %{}},
+      "machine" => %{
+        "initial" => "ready",
+        "states" => %{
+          "ready" => %{"view" => page("edit.title", [action("send", "order")]), "on" => %{"order" => "ordering", "cancel" => "over"}},
+          "ordering" => %{
+            "call" => %{
+              "journey" => "T-1",
+              "on" => %{"success" => %{"target" => "ordered", "context" => %{"who" => "name"}}},
+              "onError" => "over"
+            }
+          },
+          "ordered" => %{"type" => "final", "outcome" => "success", "load" => "receipt.fetch", "view" => page("done.title")},
+          "over" => %{"type" => "final", "outcome" => "abandoned", "view" => page("over.title")}
+        }
+      }
+    }
+  end
+
   @root Path.expand("../../../..", __DIR__)
 
   @doc "A new, empty database, and the function that drops it."

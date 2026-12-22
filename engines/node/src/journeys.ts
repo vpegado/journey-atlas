@@ -2,7 +2,7 @@ import { setup } from 'xstate';
 import type { AnyStateMachine } from 'xstate';
 import type { Copy } from './copy.ts';
 import type { Found, Schemas } from './schemas.ts';
-import type { Json, JsonObject, Journey, Registry, Stage, State, TextRef, Timer, Transition, ViewNode } from './types.ts';
+import type { Call, Json, JsonObject, Journey, Registry, Stage, State, TextRef, Timer, Transition, ViewNode } from './types.ts';
 import { checkHealth } from './health.ts';
 import { isPlainObject, parseDuration } from './util.ts';
 
@@ -114,7 +114,15 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
       }
     }
     if (final && Object.keys(on).length > 0) err(`${at}: a final state cannot have transitions`);
-    if (!final && always === null && Object.keys(on).length === 0) err(`${at}: dead end; a state that is not final needs a transition`);
+    // A call state: another journey runs, and its outcome picks where this one goes on.
+    const call = s.call === undefined ? null : checkCall(s.call, `${at}.call`, stateNames, contextKeys, err);
+    if (s.call !== undefined) {
+      if (['on', 'always', 'view', 'title', 'load', 'onLoadError', 'type'].some((k) => s[k] !== undefined)) {
+        err(`${at}: a call state has only "call", no "on", "always", view, title, load or final type`);
+      }
+      if (name === initial) err(`${at}: the initial state cannot be a call state`);
+    }
+    if (!final && always === null && s.call === undefined && Object.keys(on).length === 0) err(`${at}: dead end; a state that is not final needs a transition`);
     const found: Found = { copyKeys: [], actions: [], inputs: [] };
     if (s.view !== undefined) {
       schemas.validate(s.view, `${at}.view`, errors, found);
@@ -179,6 +187,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
       load,
       onLoadError,
       then,
+      call,
     };
   }
 
@@ -192,7 +201,9 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     const s = states[name]!;
     const next = [...Object.values(s.on), ...(s.always ?? [])].flatMap((t) => [t.target, t.onError]);
     next.push(s.onLoadError);
-    if (!s.final) next.push(...Object.values(anyEvents).flatMap((t) => [t.target, t.onError]), ...timers.map((t) => t.target));
+    if (s.call) next.push(...Object.values(s.call.on).map((t) => t.target), s.call.onError);
+    if (!s.final && !s.call) next.push(...Object.values(anyEvents).flatMap((t) => [t.target, t.onError]));
+    if (!s.final) next.push(...timers.map((t) => t.target));
     for (const n of next) if (n && states[n] && !reached.has(n)) queue.push(n);
   }
   for (const name of stateNames) if (!reached.has(name)) err(`machine.states.${name}: unreachable from ${initial}`);
@@ -210,11 +221,16 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
   }
 
   // A failed load moves the instance once: its fallback loads nothing and decides nothing, so it rests there.
+  // The same holds for a call that fails.
   for (const s of Object.values(states)) {
-    const fallback = s.onLoadError === null ? undefined : states[s.onLoadError];
-    if (!fallback) continue;
-    if (fallback.always) err(`machine.states.${s.name}.onLoadError: "${fallback.name}" is a decision state`);
-    if (fallback.load.length) err(`machine.states.${s.name}.onLoadError: "${fallback.name}" has a load of its own`);
+    for (const [where, target] of [['onLoadError', s.onLoadError], ['call.onError', s.call?.onError]] as const) {
+      const fallback = target ? states[target] : undefined;
+      if (!fallback) continue;
+      const at = `machine.states.${s.name}.${where}: "${fallback.name}"`;
+      if (fallback.always) err(`${at} is a decision state`);
+      if (fallback.call) err(`${at} is a call state`);
+      if (fallback.load.length) err(`${at} has a load of its own`);
+    }
   }
 
   const tier = typeof raw.tier === 'string' ? raw.tier : null;
@@ -263,6 +279,44 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     raw,
   };
   return { journey: { ...base, machine: buildMachine(base, registry) }, errors: [] };
+}
+
+// A state's call: the journey's name, the context it starts with, and a target for each outcome.
+// What needs the called journey itself is checked by callErrors.
+function checkCall(raw: Json, at: string, stateNames: string[], contextKeys: string[], err: (msg: string) => void): Call | null {
+  const c = asObject(raw);
+  if (typeof c.journey !== 'string' || c.journey === '') {
+    err(`${at}.journey: must name a journey`);
+    return null;
+  }
+  const isMapping = (m: Json | undefined) => m === undefined || (isPlainObject(m) && Object.keys(m).length > 0 && Object.values(m).every((v) => typeof v === 'string'));
+  if (!isMapping(c.context)) err(`${at}.context: must map context paths of ${c.journey} to context paths of this journey`);
+  else {
+    for (const from of Object.values(asObject(c.context)) as string[]) {
+      if (!contextKeys.includes(from.split('.')[0]!)) err(`${at}.context: "${from}" is not in this journey's context`);
+    }
+  }
+  const on: Call['on'] = {};
+  if (!isPlainObject(c.on) || Object.keys(c.on).length === 0) err(`${at}.on: must map the outcomes of ${c.journey} to where this journey goes on`);
+  for (const [outcome, t] of Object.entries(asObject(c.on))) {
+    const where = `${at}.on.${outcome}`;
+    const tr = typeof t === 'string' ? { target: t } : t;
+    if (!isPlainObject(tr) || typeof tr.target !== 'string') {
+      err(`${where}: must be a state name or an object with a target`);
+      continue;
+    }
+    if (!stateNames.includes(tr.target)) err(`${where}: target "${tr.target}" is not a state`);
+    const context = (tr as JsonObject).context;
+    if (!isMapping(context)) err(`${where}.context: must map context paths of this journey to context paths of ${c.journey}`);
+    else {
+      for (const to of Object.keys(asObject(context))) {
+        if (!contextKeys.includes(to.split('.')[0]!)) err(`${where}.context: "${to}" is not in this journey's context`);
+      }
+    }
+    on[outcome] = { target: tr.target, context: asObject(context) as Record<string, string> };
+  }
+  if (typeof c.onError !== 'string' || !stateNames.includes(c.onError)) err(`${at}.onError: "${c.onError}" is not a state`);
+  return { journey: c.journey, context: asObject(c.context) as Record<string, string>, on, onError: String(c.onError) };
 }
 
 /** What a journey's `path` may be: lower-case words joined by single hyphens. */
@@ -342,6 +396,8 @@ export function definitionOf(journey: Journey): JsonObject {
     if (!isPlainObject(state)) continue;
     if (isPlainObject(state.on)) for (const [event, t] of Object.entries(state.on)) state.on[event] = asTransition(t);
     if (Array.isArray(state.always)) state.always = state.always.map(asTransition);
+    const outcomes = asObject(state.call).on;
+    if (isPlainObject(outcomes)) for (const [outcome, t] of Object.entries(outcomes)) outcomes[outcome] = asTransition(t);
   }
   if (isPlainObject(machine.anyState)) for (const [event, t] of Object.entries(machine.anyState)) machine.anyState[event] = asTransition(t);
   return def;
@@ -409,6 +465,36 @@ export function thenErrors(journey: Journey, journeys: Map<string, Journey>): st
     for (const to of Object.keys(state.then.context)) {
       if (!next.contextKeys.includes(to.split('.')[0]!)) errors.push(`${at}.context: "${to}" is not in ${next.id}'s context`);
     }
+  }
+  return errors;
+}
+
+/**
+ * The journeys a journey's states call: each must be among those given, take the context it is
+ * given and have the context taken from it, and end only in outcomes the call has a target for.
+ */
+export function callErrors(journey: Journey, journeys: Map<string, Journey>): string[] {
+  const errors: string[] = [];
+  for (const { name, call } of Object.values(journey.states)) {
+    if (!call) continue;
+    const at = `machine.states.${name}.call`;
+    const called = journeys.get(call.journey);
+    if (!called) {
+      errors.push(`${at}.journey: "${call.journey}" is not a journey`);
+      continue;
+    }
+    const declared = (path: string) => called.contextKeys.includes(path.split('.')[0]!);
+    for (const to of Object.keys(call.context)) if (!declared(to)) errors.push(`${at}.context: "${to}" is not in ${called.id}'s context`);
+    for (const [outcome, t] of Object.entries(call.on)) {
+      for (const from of Object.values(t.context)) if (!declared(from)) errors.push(`${at}.on.${outcome}.context: "${from}" is not in ${called.id}'s context`);
+    }
+    const missing = new Set<string>();
+    for (const s of Object.values(called.states)) {
+      if (!s.final) continue;
+      if (s.outcome === null) errors.push(`${at}.journey: ${called.id}'s final state "${s.name}" has no outcome`);
+      else if (!Object.hasOwn(call.on, s.outcome)) missing.add(s.outcome);
+    }
+    for (const outcome of missing) errors.push(`${at}.on: ${called.id} can end in "${outcome}", which has no target`);
   }
   return errors;
 }

@@ -46,8 +46,19 @@ record Journey(
             /** Where the instance goes instead when a provider in load fails; null to fail the transition. */
             String onLoadError,
             /** On a final state: the journey an instance goes on to when it ends here; null for none. */
-            Then then) {}
+            Then then,
+            /** The journey an instance in this state calls and waits for; null for every other state. */
+            Call call) {}
 
     /** A journey to go on to, and its initial context: context path in it to context path in this one. */
     record Then(String journey, Map<String, String> context) {}
+
+    /**
+     * A journey a state calls: its initial context, as in Then, where the caller goes for each outcome it
+     * can end in, and onError: where when it cannot start, or ends in an outcome not in on.
+     */
+    record Call(String journey, Map<String, String> context, Map<String, Return> on, String onError) {}
+
+    /** Where a caller goes on, with values it takes: context path in it to context path in the called journey. */
+    record Return(String target, Map<String, String> context) {}
 }

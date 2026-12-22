@@ -45,6 +45,13 @@ export interface DefinitionView {
   children?: DefinitionView[];
 }
 
+export interface DefinitionCall {
+  journey: string;
+  context?: Record<string, string>;
+  on: Record<string, { target: string; context?: Record<string, string> }>;
+  onError: string;
+}
+
 export interface DefinitionState {
   type?: string;
   outcome?: string;
@@ -53,6 +60,8 @@ export interface DefinitionState {
   always?: DefinitionTransition[];
   load?: string | string[];
   onLoadError?: string;
+  /** The journey the state calls and waits for, and where each outcome it can end in leads. */
+  call?: DefinitionCall;
   /** Example contexts only this state needs, beside the journey's. */
   examples?: Record<string, { [key: string]: Json }>;
 }

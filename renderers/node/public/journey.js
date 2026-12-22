@@ -128,6 +128,11 @@
     follow();
   });
   document.addEventListener('visibilitychange', follow);
+  // A page the browser kept and shows again, such as on going back from a journey this one called,
+  // has an old step: ask for its address again, which leads to the current one.
+  window.addEventListener('pageshow', function (e) {
+    if (e.persisted) location.reload();
+  });
 
   function focusStep(step) {
     // A custom element may still be loading; a plain element is ready now.

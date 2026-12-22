@@ -24,6 +24,11 @@ defmodule JourneyAtlas.Store do
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallbacks integer NOT NULL DEFAULT 0",
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_journey text",
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_id text",
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS call_journey text",
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS call_id text",
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_journey text",
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_id text",
+    "CREATE INDEX IF NOT EXISTS instances_call_id ON instances (call_id) WHERE call_id IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL",
     """
     CREATE TABLE IF NOT EXISTS history (
@@ -97,12 +102,12 @@ defmodule JourneyAtlas.Store do
     query(
       """
       WITH i AS (
-        INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15))
+        INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at, caller_journey, caller_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15, $17, $18))
       INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at) VALUES ($1, $6, $11, $12, $13, $14, $16, $15)
       """,
       [i.id, i.journey, i.version, i.state, JSON.encode!(i.context), i.etag, i.final, i.outcome, i.timer_event,
-       i.timer_due, e.event, e.from, e.to, e.channel, e.at, e.client]
+       i.timer_due, e.event, e.from, e.to, e.channel, e.at, e.client, get_in(i, [:caller, :journey]), get_in(i, [:caller, :id])]
     )
 
     :ok
@@ -112,20 +117,24 @@ defmodule JourneyAtlas.Store do
   def get(id) do
     rows =
       query(
-        "SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id FROM instances WHERE id = $1",
+        "SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id, call_journey, call_id, caller_journey, caller_id FROM instances WHERE id = $1",
         [id]
       )
 
     case rows do
-      [[journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id]] ->
+      [[journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id,
+        call_journey, call_id, caller_journey, caller_id]] ->
         %{id: id, journey: journey, version: version, state: state, context: JSON.decode!(context), etag: etag,
           final: final, outcome: outcome, timer_event: timer_event, timer_due: timer_due, timer_left: timer_left,
-          fallback_since: fallback_since, next: next_journey && %{journey: next_journey, id: next_id}}
+          fallback_since: fallback_since, next: ref(next_journey, next_id), call: ref(call_journey, call_id), caller: ref(caller_journey, caller_id)}
 
       [] ->
         nil
     end
   end
+
+  defp ref(nil, _id), do: nil
+  defp ref(journey, id), do: %{journey: journey, id: id}
 
   @doc "Saves a transition if the instance is still at expected_etag; returns false on a conflict."
   def update(i, expected, e) do
@@ -136,13 +145,14 @@ defmodule JourneyAtlas.Store do
           UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7,
             timer_event = $8, timer_due = $9, timer_left = NULL,
             fallback_ms = fallback_ms + COALESCE($16::bigint - fallback_since, 0), fallback_since = NULL, updated_at = $14,
-            next_journey = $17, next_id = $18
+            next_journey = $17, next_id = $18, call_journey = $19, call_id = $20
           WHERE id = $1 AND etag = $2 RETURNING id)
         INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at)
         SELECT id, $5, $10, $11, $12, $13, $15, $14 FROM u
         """,
         [i.id, expected, i.state, JSON.encode!(i.context), i.etag, i.final, i.outcome, i.timer_event, i.timer_due,
-         e.event, e.from, e.to, e.channel, e.at, e.client, e.at_ms, get_in(i, [:next, :journey]), get_in(i, [:next, :id])]
+         e.event, e.from, e.to, e.channel, e.at, e.client, e.at_ms, get_in(i, [:next, :journey]), get_in(i, [:next, :id]),
+         get_in(i, [:call, :journey]), get_in(i, [:call, :id])]
       )
 
     n == 1
@@ -226,6 +236,18 @@ defmodule JourneyAtlas.Store do
 
   def due_timers(now) do
     rows = query("SELECT id FROM instances WHERE timer_due IS NOT NULL AND timer_due <= $1 ORDER BY timer_due", [now])
+    Enum.map(rows, &hd/1)
+  end
+
+  @doc "The ended instances whose caller still waits for them."
+  def ended_calls do
+    rows =
+      query(
+        "SELECT called.id FROM instances caller JOIN instances called ON called.id = caller.call_id " <>
+          "WHERE caller.call_id IS NOT NULL AND called.final",
+        []
+      )
+
     Enum.map(rows, &hd/1)
   end
 

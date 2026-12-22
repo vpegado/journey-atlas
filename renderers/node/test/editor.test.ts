@@ -357,3 +357,13 @@ test('the editor is off unless the host turns it on', async () => {
     server.close();
   }
 });
+
+test('renaming and deleting a state follow the calls that lead to it', () => {
+  let j = apply(j014(), { op: 'state.add', name: 'called', kind: 'step' }).journey;
+  j = apply(j, { op: 'state.add', name: 'after', kind: 'final' }).journey;
+  statesOf(j).called = { call: { journey: 'J-016', on: { success: 'after', abandoned: { target: 'after' } }, onError: 'after' } } as never;
+  assert.throws(() => apply(j, { op: 'state.delete', state: 'after' }), /called: call, success; called: call, abandoned; called: call, on error/);
+  const renamed = apply(j, { op: 'state.rename', state: 'after', to: 'later' }).journey;
+  assert.deepEqual(statesOf(renamed).called, { call: { journey: 'J-016', on: { success: 'later', abandoned: { target: 'later' } }, onError: 'later' } });
+  assert.deepEqual(toDefinition(renamed).machine.states.called!.call!.on, { success: { target: 'later' }, abandoned: { target: 'later' } });
+});

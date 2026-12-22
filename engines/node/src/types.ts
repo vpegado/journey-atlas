@@ -58,6 +58,8 @@ export interface State {
   onLoadError: string | null;
   /** On a final state: the journey an instance goes on to when it ends here; null for none. */
   then: Then | null;
+  /** The journey an instance in this state calls and waits for; null for every other state. */
+  call: Call | null;
 }
 
 /** A group of states for people, and the event, with values, that enters it from another stage. */
@@ -71,6 +73,16 @@ export interface Stage {
 export interface Then {
   journey: string;
   context: Record<string, string>;
+}
+
+/**
+ * A journey a state calls: its initial context, as in Then, and where the caller goes for each
+ * outcome it can end in, taking values from its context: path in the caller → path in the called.
+ */
+export interface Call extends Then {
+  on: Record<string, { target: string; context: Record<string, string> }>;
+  /** Where the caller goes when the journey cannot start, or ends in an outcome not in `on`. */
+  onError: string;
 }
 
 export interface Journey {
@@ -113,7 +125,16 @@ export interface Instance {
   /** While the step is a fallback: when it first was, in ms since 1970. Otherwise null. */
   fallbackSince: number | null;
   /** The instance this one went on to when it ended, from its final state's `then`; null for none. */
-  next: { journey: string; id: string } | null;
+  next: InstanceRef | null;
+  /** The instance this one called and waits for, while it is in a call state; otherwise null. */
+  call: InstanceRef | null;
+  /** The instance that called this one; null for none. */
+  caller: InstanceRef | null;
+}
+
+export interface InstanceRef {
+  journey: string;
+  id: string;
 }
 
 export interface HistoryEntry {

@@ -328,3 +328,99 @@ test('an address that names another stage moves the instance there, when the sta
     app.close();
   }
 });
+
+/** A mailbox, m1, that waits in stage write for a message, c1, until that ends: by back, or by send, which its caller may not follow. */
+function callingEngine(posts: string[], { stuck = false, offersBack = true, late = 0 } = {}) {
+  let ended = false;
+  let reads = 0;
+  const at = (path: string) => `/atlas/journeys/${path}`;
+  const mailbox = () => ({
+    ...step, journey: 'T-1', path: 'mail', instance: 'm1', actions: {},
+    ...(ended && !stuck && ++reads > late
+      ? { state: 'inbox', stage: 'inbox', links: { self: { href: at('T-1/instances/m1') } } }
+      : { state: 'composing', stage: 'write', view: null, links: { self: { href: at('T-1/instances/m1') }, call: { href: at('T-2/instances/c1') } } }),
+  });
+  const message = () => ({
+    ...step, journey: 'T-2', path: 'compose', instance: 'c1', stage: 'write',
+    ...(ended
+      ? { state: 'over', outcome: 'abandoned', view: null, actions: {}, links: { self: { href: at('T-2/instances/c1') }, return: { href: at('T-1/instances/m1') } } }
+      : {
+          state: 'writing',
+          actions: Object.fromEntries((offersBack ? ['send', 'back'] : ['send']).map((e) => [e, { method: 'POST', href: at(`T-2/instances/c1/events/${e}`) }])),
+          links: { self: { href: at('T-2/instances/c1') } },
+        }),
+  });
+  return new EngineClient('http://engine.test', async (input, init) => {
+    const path = new URL(String(input)).pathname.replace('/journeys/mail/', '/journeys/T-1/').replace('/journeys/compose/', '/journeys/T-2/');
+    if (init?.method === 'POST') {
+      posts.push(path);
+      ended = true;
+    }
+    const body = path.startsWith(at('T-1/instances/m1')) ? mailbox() : path.startsWith(at('T-2/instances/c1')) ? message() : null;
+    return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404, headers: { 'Content-Type': MEDIA, 'Content-Language': 'en', ETag: '"v1"' } });
+  });
+}
+
+const calling = (engine: EngineClient) => serve(createRenderer({ engine, designSystem: DESIGN_SYSTEM, basePath: '/atlas/', log: () => {} }));
+
+test('an instance waiting for a journey it called leads there, and the called one back when it ends', async () => {
+  const posts: string[] = [];
+  const app = await calling(callingEngine(posts));
+  try {
+    for (const path of ['/atlas/mail/m1/write', '/atlas/mail/m1', '/atlas/journeys/T-1/instances/m1']) {
+      const to = await fetch(`${app.base}${path}`, { redirect: 'manual' });
+      assert.equal(to.status, 303, path);
+      assert.equal(to.headers.get('location'), '/atlas/compose/c1/write', path);
+    }
+    assert.deepEqual(posts, []);
+    const sent = await fetch(`${app.base}/atlas/journeys/T-2/instances/c1/events/send`, { method: 'POST', headers: { 'HX-Request': 'true' }, body: '{}' });
+    assert.equal(sent.headers.get('hx-redirect'), '/atlas/mail/m1/inbox');
+    // The called one's address leads back too, as when the browser goes forward to it.
+    const old = await fetch(`${app.base}/atlas/compose/c1/write`, { redirect: 'manual' });
+    assert.equal(old.headers.get('location'), '/atlas/mail/m1/inbox');
+  } finally {
+    app.close();
+  }
+});
+
+test('going back to another stage of a waiting instance leaves the journey it called, when its step offers back', async () => {
+  const posts: string[] = [];
+  const app = await calling(callingEngine(posts));
+  const stays = await calling(callingEngine(posts, { offersBack: false }));
+  try {
+    const back = await fetch(`${app.base}/atlas/mail/m1/inbox`, { redirect: 'manual' });
+    assert.equal(back.status, 200);
+    assert.ok((await back.text()).includes('data-state="inbox"'));
+    assert.deepEqual(posts, ['/atlas/journeys/T-2/instances/c1/events/back']);
+    const stayed = await fetch(`${stays.base}/atlas/mail/m1/inbox`, { redirect: 'manual' });
+    assert.equal(stayed.headers.get('location'), '/atlas/compose/c1/write');
+    assert.equal(posts.length, 1);
+  } finally {
+    app.close();
+    stays.close();
+  }
+});
+
+test('a caller that goes on a moment after the journey it called has ended is waited for', async () => {
+  const app = await calling(callingEngine([], { late: 2 }));
+  try {
+    const sent = await fetch(`${app.base}/atlas/journeys/T-2/instances/c1/events/send`, { method: 'POST', headers: { 'HX-Request': 'true' }, body: '{}' });
+    assert.equal(sent.headers.get('hx-redirect'), '/atlas/mail/m1/inbox');
+  } finally {
+    app.close();
+  }
+});
+
+test('a caller that has not gone on from a journey that ended is unavailable, not a redirect loop', async () => {
+  const app = await calling(callingEngine([], { stuck: true }));
+  try {
+    const sent = await fetch(`${app.base}/atlas/journeys/T-2/instances/c1/events/send`, { method: 'POST', headers: { 'HX-Request': 'true' }, body: '{}' });
+    assert.equal(sent.headers.get('hx-redirect'), null);
+    assert.equal(sent.headers.get('hx-retarget'), '#journey');
+    for (const path of ['/atlas/mail/m1/write', '/atlas/compose/c1/write']) {
+      assert.equal((await fetch(`${app.base}${path}`, { redirect: 'manual' })).status, 503, path);
+    }
+  } finally {
+    app.close();
+  }
+});

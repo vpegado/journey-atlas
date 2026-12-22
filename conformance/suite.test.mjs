@@ -771,6 +771,173 @@ test('mail: signing out asks first, then ends the journey', async () => {
   assert.equal(done.body.outcome, 'success');
 });
 
+// Calls: J-906 calls J-907, which expires after 2 s, and others; J-908, which expires after 1 s, calls J-906.
+const follow = (rep, link, headers) => call('GET', rep.links[link].href, { headers });
+const entriesOf = async (rep) => (await follow(rep, 'history')).body.entries.map((e) => [e.event, e.from, e.to]);
+
+test('a call state starts another journey and waits for it', async () => {
+  const s = await start('J-906', { name: 'Kim', mode: 'secret' });
+  assert.equal(s.body.links.call, undefined);
+  const waiting = await fire(s.body, 'ask');
+  expectState(waiting, 200, 'asking');
+  assert.equal(waiting.body.view, null);
+  assert.equal(waiting.body.title, null);
+  assert.equal(waiting.body.outcome, undefined);
+  assert.deepEqual(waiting.body.actions, {});
+  assert.match(waiting.body.links.call.href, /^\/journeys\/J-907\/instances\/[0-9a-f]+$/);
+  assert.equal(waiting.body.links.return, undefined);
+
+  const called = await follow(waiting.body, 'call');
+  expectState(called, 200, 'ask');
+  // Only what the call maps crosses over.
+  assert.deepEqual(called.body.context, { asked: { name: 'Kim' } });
+  assert.equal(called.body.view.props.title, 'What do you say, Kim?');
+  assert.equal(called.body.links.return, undefined);
+  assert.deepEqual(await entriesOf(called.body), [['start', null, 'ask']]);
+
+  // While it waits, the caller takes no event, not even one of anyState.
+  expectProblem(await fire(waiting.body, 'leave'), 409, 'event-not-allowed');
+  expectProblem(await fire(waiting.body, 'return:success'), 409, 'event-not-allowed');
+  assert.equal((await follow(waiting.body, 'self')).headers.get('etag'), '"v2"');
+});
+
+test('when the called journey ends, its caller goes on by the outcome, with the values it takes', async () => {
+  const app = { 'Journey-Channel': 'ios', 'Journey-Client': 'atlas-sample-ios/1.4.0' };
+  const waiting = await fire((await start('J-906', { name: 'Kim' })).body, 'ask');
+  const called = await follow(waiting.body, 'call');
+  const ended = await fire(called.body, 'send', { 'reply.text': 'Yes' }, app);
+  expectState(ended, 200, 'sent');
+  assert.equal(ended.body.outcome, 'success');
+  assert.deepEqual(ended.body.links.return, waiting.body.links.self);
+  // It was called, so it goes back instead of on to its `then`.
+  assert.equal(ended.body.links.next, undefined);
+
+  const back = await follow(ended.body, 'return');
+  expectState(back, 200, 'answered');
+  assert.equal(back.headers.get('etag'), '"v3"');
+  assert.deepEqual(back.body.context, { name: 'Kim', answer: { text: 'Yes' } });
+  assert.equal(back.body.view.props.message, 'The answer is Yes');
+  assert.equal(back.body.links.call, undefined);
+  const history = await follow(back.body, 'history');
+  const { at, ...entry } = history.body.entries.at(-1);
+  assert.deepEqual(entry, { seq: 3, event: 'return:success', from: 'asking', to: 'answered', channel: 'ios', client: 'atlas-sample-ios/1.4.0' });
+  assert.ok(!Number.isNaN(Date.parse(at)), at);
+  if (process.env.ANALYTICS_FILE) {
+    const events = await analyticsOf(back.body.instance);
+    assert.deepEqual([events.at(-1).name, events.at(-1).outcome, events.length], ['J-906.asking.return:success', null, 3]);
+  }
+
+  // Calling again starts another instance.
+  const again = await fire(back.body, 'again');
+  expectState(again, 200, 'asking');
+  assert.notEqual(again.body.links.call.href, waiting.body.links.call.href);
+  await fire((await follow(again.body, 'call')).body, 'cancel');
+  const cancelled = await follow(again.body, 'self');
+  expectState(cancelled, 200, 'start');
+  assert.deepEqual(cancelled.body.context.answer, { text: 'Yes' });
+
+  // Started on its own, the same journey has no caller, and goes on.
+  const alone = await fire((await start('J-907')).body, 'send', { 'reply.text': 'me' });
+  assert.equal(alone.body.links.return, undefined);
+  assert.match(alone.body.links.next.href, /^\/journeys\/J-900\/instances\//);
+});
+
+test('a journey that cannot start leads its caller to onError', async () => {
+  const s = await start('J-906', { mode: 'fail-start' });
+  const failed = await fire(s.body, 'broken');
+  expectState(failed, 200, 'no-answer');
+  assert.equal(failed.body.links.call, undefined);
+  assert.deepEqual(await entriesOf(failed.body), [['start', null, 'start'], ['broken', 'start', 'no-answer']]);
+  expectState(await fire(failed.body, 'back'), 200, 'start');
+});
+
+test('a called journey that ends as it starts moves its caller on at once', async () => {
+  const done = await fire((await start('J-906', { mode: 'fail' })).body, 'instant');
+  expectState(done, 200, 'answered');
+  assert.deepEqual(await entriesOf(done.body), [['start', null, 'start'], ['instant', 'start', 'calling-instant'], ['return:refused', 'calling-instant', 'answered']]);
+});
+
+test('calls nest, and each caller goes on when the one it called ends', async () => {
+  const outer = await fire((await start('J-908', { name: 'Kim' })).body, 'ask');
+  const middle = await fire((await follow(outer.body, 'call')).body, 'ask');
+  expectState(middle, 200, 'asking');
+  await fire((await follow(middle.body, 'call')).body, 'send', { 'reply.text': 'Yes' });
+  const answered = await follow(middle.body, 'self');
+  const finished = await fire(answered.body, 'finish');
+  expectState(finished, 200, 'finished');
+  const back = await follow(finished.body, 'return');
+  expectState(back, 200, 'finished');
+  assert.equal(back.body.context.answer, 'Yes');
+});
+
+test('a called journey that times out returns to its caller', async () => {
+  const waiting = await fire((await start('J-906')).body, 'ask');
+  let current;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 150));
+    current = await follow(waiting.body, 'self');
+    if (current.body.state !== 'asking') break;
+  }
+  expectState(current, 200, 'start');
+  const last = (await follow(waiting.body, 'history')).body.entries.at(-1);
+  assert.deepEqual([last.event, last.channel, last.client], ['return:abandoned', 'system', null]);
+});
+
+test('a caller whose own timer fires goes on without the journey it called', async () => {
+  const waiting = await fire((await start('J-908')).body, 'ask');
+  await new Promise((r) => setTimeout(r, 1700));
+  const expired = await follow(waiting.body, 'self');
+  expectState(expired, 200, 'expired');
+  assert.equal(expired.body.links.call, undefined);
+  // The called journey is still there. When it ends, the caller stays as it was.
+  const called = await call('GET', waiting.body.links.call.href);
+  expectState(called, 200, 'start');
+  const left = await fire(called.body, 'leave');
+  assert.deepEqual(left.body.links.return, waiting.body.links.self);
+  assert.equal((await follow(left.body, 'return')).headers.get('etag'), expired.headers.get('etag'));
+});
+
+test('a caller that cannot go on keeps waiting, and its timer still runs', async () => {
+  const waiting = await fire((await start('J-906')).body, 'strict');
+  // The state it would go to loads data that fails, with no onLoadError.
+  const ended = await fire((await follow(waiting.body, 'call')).body, 'send', { 'reply.text': 'fail' });
+  expectState(ended, 200, 'sent');
+  const stuck = await follow(ended.body, 'return');
+  expectState(stuck, 200, 'asking-strictly');
+  assert.equal(stuck.headers.get('etag'), '"v2"');
+  assert.deepEqual(stuck.body.links.call, ended.body.links.self);
+  let current;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    current = await follow(waiting.body, 'self');
+    if (current.body.state === 'expired') break;
+  }
+  expectState(current, 200, 'expired');
+});
+
+test('health counts a call\'s returns, its onError and its timers, but no anyState events', async () => {
+  const res = await call('GET', '/health', { headers: { Accept: 'application/json' } });
+  assert.deepEqual(res.body.journeys.find((j) => j.id === 'J-908').untested, [
+    { from: 'asking', event: 'return:abandoned', to: 'start' },
+    { from: 'asking', event: 'return:success', to: 'finished' },
+    { from: 'asking', event: 'timeout', to: 'expired' },
+    { from: 'start', event: 'ask', to: 'asking' },
+    { from: 'start', event: 'ask', to: 'start' },
+    { from: 'start', event: 'timeout', to: 'expired' },
+  ]);
+});
+
+test('a call state\'s definition has its transitions in object form, and its preview no view or actions', async () => {
+  const def = await call('GET', '/journeys/J-906/definition');
+  assert.deepEqual(def.body.machine.states.asking.call.on, {
+    success: { target: 'choose', context: { 'answer.text': 'reply.text' } }, abandoned: { target: 'start' },
+  });
+  const p = await call('POST', '/journeys/J-906/states/asking/preview', { body: {} });
+  assert.equal(p.status, 200);
+  assert.equal(p.body.view, null);
+  assert.deepEqual(p.body.actions, {});
+});
+
 test('channel variants of copy', async () => {
   const d = await toConfirm(CLIENT, { 'Journey-Channel': 'voice' });
   assert.equal(d.body.view.props.primaryAction.props.label, 'Say send to send the invoice');
@@ -1067,7 +1234,7 @@ test('the health dashboard rates journeys from their instances and the test cove
   assert.match(res.headers.get('content-type'), /^application\/json/);
   assert.equal(res.body.days, 28);
   assert.equal(res.body.minSample, 1);
-  assert.equal(res.body.coverageEvents, 4);
+  assert.equal(res.body.coverageEvents, 5);
   assert.equal(Date.parse(res.body.until) - Date.parse(res.body.since), 28 * 86_400_000);
   const ids = res.body.journeys.map((j) => j.id);
   assert.deepEqual(ids, [...ids].sort());

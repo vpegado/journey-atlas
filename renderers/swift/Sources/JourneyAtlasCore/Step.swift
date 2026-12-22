@@ -89,6 +89,10 @@ public struct Step: Sendable, Equatable {
   /// The instance's URL.
   public var href: String { links["self"] ?? "" }
 
+  /// The instance to show in place of this one: the journey it went on to, the one it called and
+  /// waits for, or, once it has ended, the one that called it. Nil when this one has the step to show.
+  public var leadsTo: String? { links["next"] ?? links["call"] ?? links["return"] }
+
   /// The instance's address in the web renderer, under its base path: `/{journey path}/{instance}`,
   /// then its stage when it has one, such as `/identify-with-bankid/3f2a/approve`.
   public var address: String { "/\(path ?? journey)/\(instance)" + (stage.map { "/\($0)" } ?? "") }

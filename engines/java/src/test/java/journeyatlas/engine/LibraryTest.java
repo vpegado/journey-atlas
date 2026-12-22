@@ -185,6 +185,41 @@ class LibraryTest {
         }
     }
 
+    @Test
+    void aCallerThatCouldNotGoOnWhenTheJourneyItCalledEndedDoesAtALaterSweep() throws Exception {
+        Handlers h = new Handlers();
+        Object caller = Json.parse("""
+                {"id": "T-4", "name": "Caller", "version": 1, "locales": ["en"], "context": {"who": {}, "receipt": {}},
+                 "machine": {"initial": "ready", "states": {
+                   "ready": {"on": {"order": "ordering", "cancel": "over"}},
+                   "ordering": {"call": {"journey": "T-1", "on": {"success": {"target": "ordered", "context": {"who": "name"}}}, "onError": "over"}},
+                   "ordered": {"type": "final", "outcome": "success", "load": "receipt.fetch"},
+                   "over": {"type": "final", "outcome": "abandoned"}}}}""");
+        try (var db = Fixture.throwawayDatabase();
+                JourneyAtlas atlas = h.builder().journeys(List.of(caller)).databaseUrl(db.url()).sweepTimers(false).build()) {
+            Engine engine = atlas.engine();
+            Instance started = engine.start("T-4", null, "web");
+            Instance waiting = engine.fire("T-4", started.id(), "order", Map.of(), null, "test");
+            assertEquals("ordering", waiting.state());
+            String called = waiting.call().id();
+            engine.fire("T-1", called, "save", Map.of("name", "Kim"), null, "test");
+            // The receipt fails, so the called journey ends but its caller still waits.
+            assertEquals("done", engine.fire("T-1", called, "send", Map.of(), null, "ios", "app/1").state());
+            engine.sweep();
+            assertEquals(2, engine.get("T-4", started.id()).etag());
+
+            h.receiptFails.set(false);
+            engine.sweep();
+            Instance ordered = engine.get("T-4", started.id());
+            assertEquals("ordered", ordered.state());
+            assertEquals(3, ordered.etag());
+            assertEquals(Map.of("who", "Kim", "receipt", Map.of("id", "r-1")), ordered.context());
+            // It is recorded as returned by whoever ended the called journey, not by the sweeper.
+            Map<String, Object> last = engine.history("T-4", started.id()).getLast();
+            assertEquals(List.of("return:success", "ios", "app/1"), List.of(last.get("event"), last.get("channel"), last.get("client")));
+        }
+    }
+
     /** A Spring application with only the engine, as a host's would have it. */
     @SpringBootConfiguration
     @EnableAutoConfiguration

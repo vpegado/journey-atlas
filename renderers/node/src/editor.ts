@@ -9,7 +9,7 @@ import { EngineClient } from './engine.ts';
 import type { AuthoringOptions, DefinitionTransition, JourneyDefinition, SourceFile } from './engine.ts';
 import { catalogOf, Components, keyList, keysIn, viewForms } from './editor-view.ts';
 import type { CatalogEntry } from './editor-view.ts';
-import { flowChart } from './flow.ts';
+import { flowChart, kindOf } from './flow.ts';
 import type { WebMapping } from './mapping.ts';
 import type { MessageKey, Messages } from './messages.ts';
 import type { PageKind } from './pages.ts';
@@ -74,6 +74,10 @@ export function toDefinition(journey: JsonObject): JourneyDefinition {
   for (const state of Object.values(def.machine.states)) {
     if (state.on) state.on = Object.fromEntries(Object.entries(state.on).map(([e, t]) => [e, asTransition(t)]));
     if (state.always) state.always = state.always.map(asTransition);
+    if (state.call) {
+      const on = Object.fromEntries(Object.entries(state.call.on ?? {}).map(([o, t]) => [o, asTransition(t)]));
+      state.call = { ...state.call, on };
+    }
   }
   if (def.machine.anyState) def.machine.anyState = Object.fromEntries(Object.entries(def.machine.anyState).map(([e, t]) => [e, asTransition(t)]));
   return def;
@@ -221,7 +225,7 @@ ${examplesSection(j.examples, '', declaredKeys(draft), t)}`;
     const services = authoring?.services ?? [];
     const stageIds = (def.stages ?? []).map((st) => st.id);
     const stage = def.stages?.find((st) => st.states.includes(name))?.id;
-    const kind = s.type === 'final' ? 'final' : s.always ? 'decision' : 'step';
+    const kind = kindOf(s);
     const head = `<h2>${h(name)} <span class="inspector-tag">${h(t(`inspector.${kind}`))}</span>${def.machine.initial === name ? ` <span class="inspector-tag">${h(t('inspector.initial'))}</span>` : ''}</h2>
 <div class="editor-forms">
 ${form('state.rename', { state: name }, input('to', name, t('editor.newName'), ' required'), t('editor.rename'))}
@@ -256,6 +260,14 @@ ${form('branch.delete', { state: name, index: String(i) }, '', t('editor.delete'
 <h3>${h(t('editor.branches'))}</h3>
 <ol class="editor-list">${branches}</ol>
 ${form('branch.set', { state: name, index: '' }, transitionFields({}), t('editor.newBranch'))}`;
+    }
+    // A call is edited in the file: what it may map depends on the journey it calls.
+    if (s.call) {
+      const outcomes = Object.entries(s.call.on).map(([outcome, tr]) => `<li><code>${h(outcome)}</code>: ${h(tr.target)}</li>`).join('');
+      return `${head}
+<h3>${h(t('inspector.call'))}</h3>
+<p>${h(t('inspector.calls'))} ${h(s.call.journey)}</p>
+<ul class="editor-list">${outcomes}<li>${h(t('inspector.onError'))}: ${h(s.call.onError)}</li></ul>`;
     }
     const fields = (event: string, tr: Partial<DefinitionTransition>) =>
       `${input('event', event, t('inspector.event'), ' required')} ${transitionFields(tr)} ${select('invoke', services, tr.invoke ?? undefined, t('inspector.invoke'), t('inspector.none'))} ` +

@@ -1,0 +1,32 @@
+{
+  "id": "J-909",
+  "name": "Fixture that can end as it starts",
+  "version": 1,
+  "tier": "supporting",
+  "channels": ["web"],
+  "locales": ["en"],
+  "context": { "mode": {}, "why": {}, "loaded": {} },
+  "machine": {
+    "initial": "check",
+    "states": {
+      "check": {
+        "load": "conformance.check",
+        "onLoadError": "refused",
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": { "key": "j906.start" },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "j906.finish" }, "action": "finish" }
+            }
+          }
+        },
+        "on": { "finish": "finished" }
+      },
+      "finished": { "type": "final", "outcome": "success" },
+      "refused": { "type": "final", "outcome": "refused" }
+    }
+  }
+}

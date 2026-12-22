@@ -46,6 +46,11 @@ final class Store implements AutoCloseable {
         "ALTER TABLE instances ADD COLUMN IF NOT EXISTS fallbacks integer NOT NULL DEFAULT 0",
         "ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_journey text",
         "ALTER TABLE instances ADD COLUMN IF NOT EXISTS next_id text",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS call_journey text",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS call_id text",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_journey text",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_id text",
+        "CREATE INDEX IF NOT EXISTS instances_call_id ON instances (call_id) WHERE call_id IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL",
         """
         CREATE TABLE IF NOT EXISTS history (
@@ -204,8 +209,9 @@ final class Store implements AutoCloseable {
         with(c -> {
             PreparedStatement ps = c.prepare("""
                     WITH i AS (
-                      INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
+                      INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at,
+                        caller_journey, caller_id)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
                     INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""");
             ps.setString(1, i.id());
             ps.setString(2, i.journey());
@@ -219,7 +225,8 @@ final class Store implements AutoCloseable {
             setLong(ps, 10, i.timerDue());
             ps.setString(11, e.at());
             ps.setString(12, e.at());
-            setEntry(ps, 13, i.id(), i.etag(), e);
+            setRef(ps, 13, i.caller());
+            setEntry(ps, 15, i.id(), i.etag(), e);
             return ps.executeUpdate();
         });
     }
@@ -229,7 +236,7 @@ final class Store implements AutoCloseable {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
                     SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since,
-                      next_journey, next_id
+                      next_journey, next_id, call_journey, call_id, caller_journey, caller_id
                     FROM instances WHERE id = ?""");
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
@@ -253,7 +260,9 @@ final class Store implements AutoCloseable {
                         timerDue,
                         timerLeft,
                         fallbackSince,
-                        rs.getString("next_journey") == null ? null : new Instance.Next(rs.getString("next_journey"), rs.getString("next_id")));
+                        ref(rs, "next"),
+                        ref(rs, "call"),
+                        ref(rs, "caller"));
             }
         });
     }
@@ -305,7 +314,7 @@ final class Store implements AutoCloseable {
                       UPDATE instances SET state = ?, context = ?, etag = ?, final = ?, outcome = ?,
                         timer_event = ?, timer_due = ?, timer_left = NULL,
                         fallback_ms = fallback_ms + COALESCE(?::bigint - fallback_since, 0), fallback_since = NULL, updated_at = ?,
-                        next_journey = ?, next_id = ?
+                        next_journey = ?, next_id = ?, call_journey = ?, call_id = ?
                       WHERE id = ? AND etag = ? RETURNING id)
                     INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client)
                     SELECT id, ?, ?, ?, ?, ?, ?, ? FROM u""");
@@ -318,17 +327,17 @@ final class Store implements AutoCloseable {
             setLong(ps, 7, i.timerDue());
             ps.setLong(8, Instant.parse(e.at()).toEpochMilli());
             ps.setString(9, e.at());
-            ps.setString(10, i.next() == null ? null : i.next().journey());
-            ps.setString(11, i.next() == null ? null : i.next().id());
-            ps.setString(12, i.id());
-            ps.setInt(13, expectedEtag);
-            ps.setInt(14, i.etag());
-            ps.setString(15, e.event());
-            ps.setString(16, e.from());
-            ps.setString(17, e.to());
-            ps.setString(18, e.channel());
-            ps.setString(19, e.at());
-            ps.setString(20, e.client());
+            setRef(ps, 10, i.next());
+            setRef(ps, 12, i.call());
+            ps.setString(14, i.id());
+            ps.setInt(15, expectedEtag);
+            ps.setInt(16, i.etag());
+            ps.setString(17, e.event());
+            ps.setString(18, e.from());
+            ps.setString(19, e.to());
+            ps.setString(20, e.channel());
+            ps.setString(21, e.at());
+            ps.setString(22, e.client());
             if (ps.executeUpdate() != 1) return false;
             announcer.announce(i.id(), i.etag());
             return true;
@@ -387,6 +396,30 @@ final class Store implements AutoCloseable {
             }
             return ids;
         });
+    }
+
+    /** The ended instances whose caller still waits for them. */
+    List<String> endedCalls() throws SQLException {
+        return with(c -> {
+            List<String> ids = new ArrayList<>();
+            try (ResultSet rs = c.prepare("""
+                    SELECT called.id FROM instances caller JOIN instances called ON called.id = caller.call_id
+                    WHERE caller.call_id IS NOT NULL AND called.final""").executeQuery()) {
+                while (rs.next()) ids.add(rs.getString(1));
+            }
+            return ids;
+        });
+    }
+
+    /** The instance named by the columns {name}_journey and {name}_id, or null. */
+    private static Instance.Ref ref(ResultSet rs, String name) throws SQLException {
+        String journey = rs.getString(name + "_journey");
+        return journey == null ? null : new Instance.Ref(journey, rs.getString(name + "_id"));
+    }
+
+    private static void setRef(PreparedStatement ps, int first, Instance.Ref ref) throws SQLException {
+        ps.setString(first, ref == null ? null : ref.journey());
+        ps.setString(first + 1, ref == null ? null : ref.id());
     }
 
     private static void setEntry(PreparedStatement ps, int first, String id, int seq, Entry e) throws SQLException {

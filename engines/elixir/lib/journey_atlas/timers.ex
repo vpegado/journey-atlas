@@ -5,7 +5,7 @@ defmodule JourneyAtlas.Timers do
   """
   use GenServer
   require Logger
-  alias JourneyAtlas.{Instance, Store}
+  alias JourneyAtlas.{Engine, Instance, Store}
 
   def start_link(poll_ms), do: GenServer.start_link(__MODULE__, poll_ms, name: __MODULE__)
 
@@ -24,6 +24,10 @@ defmodule JourneyAtlas.Timers do
         kind, reason -> Logger.error("timer for #{id} failed: #{inspect({kind, reason})}")
       end
     end
+
+    # Callers not yet moved on: a timer above ended the instance they called, or an earlier try
+    # failed, as when a provider did or its process stopped in between.
+    for id <- Store.ended_calls(), called = Store.get(id), do: Engine.settle_calls(called)
 
     schedule(poll_ms)
     {:noreply, poll_ms}

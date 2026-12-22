@@ -5,6 +5,7 @@ import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -153,6 +154,28 @@ public class EngineClient(
         return answer.step()
     }
 
+    /**
+     * The step to show for one the engine answered with: that step, or the one its links lead to,
+     * when its instance went on to another journey, called one, or was called and has ended. A
+     * caller goes on just after the journey it called has ended, so links that lead back to an
+     * instance already seen are followed again after a moment, a few times; then it is unavailable.
+     */
+    public suspend fun shown(step: Step): Step {
+        val seen = mutableSetOf(url(step.href))
+        val waits = RETURN_WAITS_MS.iterator()
+        var current = step
+        while (true) {
+            val href = current.leadsTo ?: return current
+            if (!seen.add(url(href))) {
+                if (!waits.hasNext()) throw EngineException.Refused(Problem(status = 503, slug = "unavailable"))
+                delay(waits.next())
+                seen.clear()
+                seen.add(url(href))
+            }
+            current = step(href)
+        }
+    }
+
     /** Posts an event to an action's URL, with field values by `bind` and the step's `ETag`. */
     public suspend fun send(href: String, values: Map<String, JsonElement>, etag: String?): EventResult {
         val b = request(url(href)).post(json(JsonObject(values)))
@@ -191,6 +214,8 @@ public class EngineClient(
 
     public companion object {
         public const val MEDIA_TYPE: String = "application/vnd.journey-atlas+json; version=1"
+        /** How long to wait, each time, for a caller to go on after the journey it called has ended. */
+        private val RETURN_WAITS_MS = listOf(50L, 100L, 200L, 400L, 800L)
         private val JSON = "application/json".toMediaType()
 
         /** `Accept-Language` for languages in order: `sv-SE, en;q=0.9`. */

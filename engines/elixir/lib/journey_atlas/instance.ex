@@ -92,6 +92,16 @@ defmodule JourneyAtlas.Instance do
     end
   end
 
+  # The journey this instance called has ended: see JourneyAtlas.Engine.settle_calls/1.
+  def handle_event({:call, from}, {:return, called}, _state, instance) do
+    case Engine.apply_return(instance, called) do
+      {:ok, updated} -> reply(updated, from, {:ok, updated}, true)
+      {:precondition_failed, current} -> reply(current, from, :noop)
+      {:error, problem} -> reply(instance, from, {:error, problem})
+      :noop -> reply(instance, from, :noop)
+    end
+  end
+
   # A step answered as a fallback, or without one again: see JourneyAtlas.Engine.settle_fallback/4.
   # Here, in the instance's process, so its copy stays current and two answers at once count once.
   def handle_event({:call, from}, {:start_fallback, etag, now, pause}, _state, instance) do

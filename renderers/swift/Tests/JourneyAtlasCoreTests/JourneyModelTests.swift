@@ -204,26 +204,27 @@ private final class Routes: @unchecked Sendable {
   }
 }
 
+private let mailbox = "/journeys/T/instances/m1"
+private let message = "/journeys/T/instances/c1"
+
+/// A step of an instance, `m1` or `c1`, with a link to the other and an action. Outside the suite,
+/// as the fake engine answers off the main actor.
+private func rep(
+  _ instance: String, _ state: String, etag: String = "\"v1\"", action: String? = nil, link: (String, String)? = nil, outcome: String? = nil
+) -> HTTPResponse {
+  let me = "/journeys/T/instances/\(instance)"
+  var links = ["self": ["href": me]]
+  if let link { links[link.0] = ["href": "/journeys/T/instances/\(link.1)"] }
+  var body: [String: Any] = [
+    "journey": "T", "version": 1, "instance": instance, "state": state, "context": [String: Any](), "links": links,
+    "actions": action.map { [$0: ["href": "\(me)/events/\($0)"]] } ?? [:],
+  ]
+  if let outcome { body["outcome"] = outcome }
+  let data = (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+  return HTTPResponse(status: 200, headers: ["etag": etag, "content-language": "en"], body: data)
+}
+
 @Suite @MainActor struct LinkedInstances {
-  private let mailbox = "/journeys/T/instances/m1"
-  private let message = "/journeys/T/instances/c1"
-
-  /// A step of an instance, `m1` or `c1`, with a link to the other and an action.
-  private func rep(
-    _ instance: String, _ state: String, etag: String = "\"v1\"", action: String? = nil, link: (String, String)? = nil, outcome: String? = nil
-  ) -> HTTPResponse {
-    let me = "/journeys/T/instances/\(instance)"
-    var links = ["self": ["href": me]]
-    if let link { links[link.0] = ["href": "/journeys/T/instances/\(link.1)"] }
-    var body: [String: Any] = [
-      "journey": "T", "version": 1, "instance": instance, "state": state, "context": [String: Any](), "links": links,
-      "actions": action.map { [$0: ["href": "\(me)/events/\($0)"]] } ?? [:],
-    ]
-    if let outcome { body["outcome"] = outcome }
-    let data = (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
-    return HTTPResponse(status: 200, headers: ["etag": etag, "content-language": "en"], body: data)
-  }
-
   @Test func aCalledJourneyTakesTheCallersPlaceAndGivesItBack() async throws {
     let routes = Routes()
     let model = JourneyModel(client: client(routes.engine()))

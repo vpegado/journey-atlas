@@ -34,7 +34,8 @@
         }
         #expect(registry.unsupported(in: view).isEmpty, "\(name): \(registry.unsupported(in: view).map(\.component))")
         let named = Set(view.allNodes.compactMap { $0.props["action"]?.string })
-        for action in step.actions.keys { #expect(named.contains(action), "\(name) offers \(action) with no control") }
+        // The host's back gesture fires `back`, so it needs no control of its own.
+        for action in step.actions.keys where action != "back" { #expect(named.contains(action), "\(name) offers \(action) with no control") }
       }
     }
 

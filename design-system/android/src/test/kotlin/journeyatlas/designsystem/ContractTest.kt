@@ -52,7 +52,8 @@ class ContractTest {
             }
             assertEquals(emptyList(), registry.unsupported(view).map { it.component }, name)
             val named = view.allNodes.mapNotNull { (it.props["action"] as? JsonPrimitive)?.contentOrNull }.toSet()
-            for (action in step.actions.keys) assertTrue(action in named, "$name offers $action with no control")
+            // The system back fires `back`, so it needs no control of its own.
+            for (action in step.actions.keys - "back") assertTrue(action in named, "$name offers $action with no control")
         }
     }
 

@@ -8,7 +8,7 @@ Most products are built feature by feature. Product watches roadmaps, design kee
 
 ![Identifying with BankID, which goes on to a mailbox, where a message is read and a reply sent](docs/demo/demo.gif)
 
-*Two journeys in the web renderer: identifying with [BankID](journeys/J-015.md), which [goes on to](engines/README.md#going-on-to-another-journey) a [mailbox](journeys/J-018.md) headed with the identified person's name, where a message is read and a reply is sent. Both run against simulated services. Recorded with [`docs/demo/record.mjs`](docs/demo/record.mjs), which records it again with the Node engine and web host running.*
+*Three journeys in the web renderer: identifying with [BankID](journeys/J-015.md), which [goes on to](engines/README.md#going-on-to-another-journey) a [mailbox](journeys/J-018.md) headed with the identified person's name, where a message is read, and which [calls](engines/README.md#calling-another-journey) a [journey for writing the reply](journeys/J-019.md). All run against simulated services. Recorded with [`docs/demo/record.mjs`](docs/demo/record.mjs), which records it again with the Node engine and web host running.*
 
 ## What sets it apart
 

@@ -5,12 +5,13 @@ import Testing
 private let instance = "/journeys/J-014/instances/fixture"
 private func event(_ name: String) -> String { "\(instance)/events/\(name)" }
 
-/// A fake engine that answers by method and path, with answers a test can change as it goes.
+/// A fake engine that answers by method and path, with answers a test can change as it goes. They
+/// are `@Sendable`, as the engine asks for them off the main actor that the suites run on.
 private final class Routes: @unchecked Sendable {
   private let lock = NSLock()
-  private var table: [String: () throws -> HTTPResponse] = [:]
+  private var table: [String: @Sendable () throws -> HTTPResponse] = [:]
 
-  subscript(key: String) -> (() throws -> HTTPResponse)? {
+  subscript(key: String) -> (@Sendable () throws -> HTTPResponse)? {
     get { lock.withLock { table[key] } }
     set { lock.withLock { table[key] = newValue } }
   }

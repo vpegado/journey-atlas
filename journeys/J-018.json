@@ -3,7 +3,7 @@
   "id": "J-018",
   "name": "Mail read and filed",
   "path": "mail",
-  "version": 6,
+  "version": 7,
   "tier": "supporting",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -142,7 +142,11 @@
       "enter": { "event": "folder", "values": { "mail.folder": "trash" } }
     },
     { "id": "read", "states": ["reading", "not-found", "move-failed"] },
-    { "id": "write", "states": ["composing", "send-failed"], "enter": { "event": "compose" } },
+    {
+      "id": "write",
+      "states": ["composing", "compose-unavailable"],
+      "enter": { "event": "compose" }
+    },
     { "id": "sign-out", "states": ["confirm-sign-out"], "enter": { "event": "sign-out" } },
     { "id": "done", "states": ["signed-out", "timed-out"] }
   ],
@@ -150,7 +154,6 @@
     "initial": "inbox",
     "anyState": { "timeout": { "after": "PT8H", "target": "timed-out" } },
     "guards": {
-      "draftIsComplete": "The new message has someone to send it to and a subject",
       "folderIsSent": "The chosen folder is Sent",
       "folderIsArchive": "The chosen folder is Archive",
       "folderIsTrash": "The chosen folder is Trash"
@@ -737,188 +740,37 @@
         "title": { "key": "j018.state.timed-out" }
       },
       "composing": {
-        "title": { "key": "j018.new-message" },
-        "view": {
-          "component": "SplitView@1",
-          "props": {
-            "title": {
-              "key": "j018.title",
-              "args": { "signedIn": "mail.signedIn", "name": "identity.name" }
-            },
-            "sidebar": {
-              "component": "NavList@1",
-              "props": {
-                "bind": "mail.folder",
-                "label": { "key": "j018.folders" },
-                "action": "folder"
-              },
-              "children": [
-                {
-                  "component": "NavItem@1",
-                  "props": {
-                    "label": { "key": "j018.folder.inbox" },
-                    "value": "inbox",
-                    "count": "mail.unread.inbox"
-                  }
-                },
-                {
-                  "component": "NavItem@1",
-                  "props": {
-                    "label": { "key": "j018.folder.sent" },
-                    "value": "sent",
-                    "count": "mail.unread.sent"
-                  }
-                },
-                {
-                  "component": "NavItem@1",
-                  "props": {
-                    "label": { "key": "j018.folder.archive" },
-                    "value": "archive",
-                    "count": "mail.unread.archive"
-                  }
-                },
-                {
-                  "component": "NavItem@1",
-                  "props": {
-                    "label": { "key": "j018.folder.trash" },
-                    "value": "trash",
-                    "count": "mail.unread.trash"
-                  }
-                }
-              ]
-            },
-            "sidebarAction": {
-              "component": "Button",
-              "props": {
-                "label": { "key": "j018.compose" },
-                "action": "compose",
-                "variant": "primary"
-              }
-            }
+        "call": {
+          "journey": "J-019",
+          "context": {
+            "identity": "identity",
+            "mail.messages": "mail.messages",
+            "mail.scenario": "mail.scenario"
           },
-          "children": [
-            {
-              "component": "Form@3",
-              "props": {
-                "title": { "key": "j018.new-message" },
-                "submit": {
-                  "component": "Button",
-                  "props": {
-                    "label": { "key": "j018.send" },
-                    "action": "send",
-                    "variant": "primary"
-                  }
-                },
-                "secondaryAction": {
-                  "component": "Button",
-                  "props": { "label": { "key": "common.cancel" }, "action": "cancel" }
-                }
-              },
-              "children": [
-                {
-                  "component": "TextField",
-                  "props": {
-                    "bind": "mail.draft.to",
-                    "label": { "key": "j018.to" },
-                    "inputType": "email",
-                    "required": true
-                  }
-                },
-                {
-                  "component": "TextField",
-                  "props": {
-                    "bind": "mail.draft.subject",
-                    "label": { "key": "j018.subject" },
-                    "required": true
-                  }
-                },
-                {
-                  "component": "TextField",
-                  "props": {
-                    "bind": "mail.draft.body",
-                    "label": { "key": "j018.body" },
-                    "multiline": true
-                  }
-                }
-              ]
-            }
-          ]
-        },
-        "on": {
-          "send": {
-            "target": "choose-folder",
-            "guard": "draftIsComplete",
-            "invoke": "mail.send",
-            "onError": "send-failed"
+          "on": {
+            "success": {
+              "target": "choose-folder",
+              "context": { "mail.messages": "mail.messages", "mail.folder": "mail.folder" }
+            },
+            "abandoned": "choose-folder"
           },
-          "cancel": { "target": "choose-folder", "invoke": "mail.discard", "checkRequired": false },
-          "back": { "target": "choose-folder", "invoke": "mail.discard", "checkRequired": false },
-          "folder": { "target": "choose-folder", "invoke": "mail.discard", "checkRequired": false },
-          "compose": { "target": "composing", "checkRequired": false }
-        },
-        "examples": {
-          "writing": {
-            "mail": {
-              "folder": "inbox",
-              "list": [
-                {
-                  "id": "m-1",
-                  "title": "Ada Lind",
-                  "subtitle": "Lunch on Friday?",
-                  "text": "Hi Kim, Are you free for lunch on Friday? The new place on the square has a vegetarian special. Ada",
-                  "date": "2026-12-14",
-                  "unread": true
-                },
-                {
-                  "id": "m-2",
-                  "title": "Northbank",
-                  "subtitle": "Your December statement is ready",
-                  "text": "Your statement for December is ready to read in the app. This message was sent automatically.",
-                  "date": "2026-12-12",
-                  "unread": true
-                },
-                {
-                  "id": "m-3",
-                  "title": "Bo Ek",
-                  "subtitle": "Invoice 2026-118 is paid",
-                  "text": "Thanks, the payment arrived today. Best regards, Bo",
-                  "date": "2026-12-10",
-                  "unread": false
-                },
-                {
-                  "id": "m-4",
-                  "title": "Journey Atlas",
-                  "subtitle": "Welcome to your mailbox",
-                  "text": "Folders are beside your messages. Open a message to read it, then archive or delete it. This is a sample mailbox: nothing in it is sent anywhere.",
-                  "date": "2026-12-01",
-                  "unread": false
-                }
-              ],
-              "unread": { "inbox": 2, "sent": 0, "archive": 0, "trash": 1 },
-              "signedIn": "no",
-              "draft": {
-                "to": "ada.lind@example.com",
-                "subject": "Re: Lunch on Friday?",
-                "body": "Hi Ada,\n\nFriday works. See you at twelve.\n\nKim"
-              }
-            }
-          }
+          "onError": "compose-unavailable"
         }
       },
-      "send-failed": {
-        "title": { "key": "j018.state.send-failed" },
+      "compose-unavailable": {
+        "title": { "key": "j018.state.compose-unavailable" },
         "view": {
           "component": "Notice@1",
           "props": {
             "tone": "critical",
-            "message": { "key": "j018.send-failed" },
+            "message": { "key": "j018.compose-unavailable" },
             "action": {
               "component": "Button",
               "props": { "label": { "key": "common.back" }, "action": "back" }
             }
           }
         },
-        "on": { "back": { "target": "composing" } }
+        "on": { "back": { "target": "choose-folder" } }
       }
     }
   },
@@ -964,6 +816,12 @@
       "date": "2026-12-18",
       "author": "pm-workspace",
       "reason": "Sign out is at the foot of the sidebar, and asks before signing out"
+    },
+    {
+      "version": 7,
+      "date": "2026-12-22",
+      "author": "pm-workspace",
+      "reason": "Writing a message is a journey of its own, J-019, which the mailbox calls"
     }
   ]
 }

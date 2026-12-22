@@ -1,0 +1,39 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-019",
+    "links": {
+      "history": {
+        "href": "/journeys/J-019/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-019"
+      },
+      "self": {
+        "href": "/journeys/J-019/instances/fixture"
+      }
+    },
+    "outcome": "abandoned",
+    "state": "cancelled",
+    "version": 1,
+    "view": {
+      "component": "Confirmation@1",
+      "props": {
+        "message": "The message was not sent."
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "empty",
+    "journey": "J-019",
+    "locale": "en",
+    "state": "cancelled"
+  }
+}

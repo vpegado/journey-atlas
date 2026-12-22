@@ -1,0 +1,51 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "back": {
+        "href": "/journeys/J-019/instances/fixture/events/back",
+        "method": "POST"
+      }
+    },
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-019",
+    "links": {
+      "history": {
+        "href": "/journeys/J-019/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-019"
+      },
+      "self": {
+        "href": "/journeys/J-019/instances/fixture"
+      }
+    },
+    "state": "send-failed",
+    "version": 1,
+    "view": {
+      "component": "Notice@1",
+      "props": {
+        "action": {
+          "component": "Button",
+          "props": {
+            "action": "back",
+            "label": "Tillbaka"
+          }
+        },
+        "message": "Meddelandet kunde inte skickas. Det finns kvar, så att du kan försöka igen.",
+        "tone": "critical"
+      }
+    }
+  },
+  "request": {
+    "channel": "android",
+    "example": "empty",
+    "journey": "J-019",
+    "locale": "sv",
+    "state": "send-failed"
+  }
+}

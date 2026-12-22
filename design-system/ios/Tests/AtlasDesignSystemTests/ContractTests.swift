@@ -24,7 +24,7 @@
 
     @Test func everyFixtureDrawsWithNoFallback() throws {
       let registry = ComponentRegistry.atlas
-      #expect(Fixtures.all.count == 152)
+      #expect(Fixtures.all.count == 172)
       for name in Fixtures.all {
         let step = try Fixtures.step(name)
         // A journey that ended with no view, such as one abandoned, offers nothing to draw.

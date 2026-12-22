@@ -41,7 +41,7 @@ class ContractTest {
 
     @Test
     fun everyFixtureDrawsWithNoFallback() {
-        assertEquals(152, Fixtures.all.count { !it.startsWith("oldest/") })
+        assertEquals(172, Fixtures.all.count { !it.startsWith("oldest/") })
         for (name in Fixtures.all) {
             val step = Fixtures.step(name)
             val view = step.view

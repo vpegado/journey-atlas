@@ -93,7 +93,8 @@ await run(`document.querySelector('ds-item-list').shadowRoot.querySelector('butt
 await until(state('reading'));
 await sleep(3000);
 await press('ds-button[action="compose"]');
-await until(state('composing'));
+// Writing a message is a journey of its own, J-019, which the mailbox calls.
+await until(state('writing'));
 await sleep(1000);
 await type('mail.draft.to', 'ada.lind@example.com');
 await type('mail.draft.subject', 'Re: Lunch on Friday?');

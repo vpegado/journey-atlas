@@ -22,7 +22,7 @@ targets:
     platform: iOS
     sources:
       - Sources
-      # The renderer fixtures, every state of J-014 to J-017, for the gallery.
+      # The renderer fixtures, every state of J-014 to J-017 and J-019, for the gallery.
       - path: ../../conformance/renderer-fixtures
         type: folder
         buildPhase: resources

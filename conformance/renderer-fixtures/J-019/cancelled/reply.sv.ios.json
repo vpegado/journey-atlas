@@ -1,0 +1,47 @@
+{
+  "headers": {
+    "Content-Language": "sv",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {
+      "mail": {
+        "draft": {
+          "body": "Hi Ada,\n\nFriday works. See you at twelve.\n\nKim",
+          "subject": "Re: Lunch on Friday?",
+          "to": "ada.lind@example.com"
+        }
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-019",
+    "links": {
+      "history": {
+        "href": "/journeys/J-019/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-019"
+      },
+      "self": {
+        "href": "/journeys/J-019/instances/fixture"
+      }
+    },
+    "outcome": "abandoned",
+    "state": "cancelled",
+    "version": 1,
+    "view": {
+      "component": "Confirmation@1",
+      "props": {
+        "message": "Meddelandet skickades inte."
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "reply",
+    "journey": "J-019",
+    "locale": "sv",
+    "state": "cancelled"
+  }
+}

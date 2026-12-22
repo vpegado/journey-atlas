@@ -228,5 +228,31 @@
   "j018.state.timed-out": {
     "en": "Signed out after a while without use",
     "sv": "Utloggad efter en stund utan aktivitet"
+  },
+  "j018.compose-unavailable": {
+    "en": "A new message cannot be written right now. Try again in a while.",
+    "sv": "Det går inte att skriva ett nytt meddelande just nu. Försök igen om en stund."
+  },
+  "j018.state.compose-unavailable": {
+    "en": "Cannot write a message",
+    "sv": "Kan inte skriva ett meddelande"
+  },
+  "j019.new-message": { "en": "New message", "sv": "Nytt meddelande" },
+  "j019.to": { "en": "To", "sv": "Till" },
+  "j019.subject": { "en": "Subject", "sv": "Ämne" },
+  "j019.body": { "en": "Message", "sv": "Meddelande" },
+  "j019.send": { "en": "Send", "sv": "Skicka" },
+  "j019.send-failed": {
+    "en": "The message could not be sent. It is still here, so you can try again.",
+    "sv": "Meddelandet kunde inte skickas. Det finns kvar, så att du kan försöka igen."
+  },
+  "j019.state.send-failed": { "en": "Message not sent", "sv": "Meddelandet skickades inte" },
+  "j019.sent": { "en": "Your message is sent.", "sv": "Ditt meddelande är skickat." },
+  "j019.cancelled": { "en": "The message was not sent.", "sv": "Meddelandet skickades inte." },
+  "j019.state.sent": { "en": "Message sent", "sv": "Meddelandet skickat" },
+  "j019.state.cancelled": { "en": "Message thrown away", "sv": "Meddelandet kastat" },
+  "j019.state.timed-out": {
+    "en": "Closed after a while without use",
+    "sv": "Stängt efter en stund utan aktivitet"
   }
 }

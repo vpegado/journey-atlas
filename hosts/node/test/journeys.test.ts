@@ -27,7 +27,7 @@ test('the oldest supported apps can draw every step, and an older one would hold
   const old = { platforms: { ios: { oldest: '0.9.0', components: supported.platforms.ios!.components.filter((c) => !c.startsWith('Form@')) } } };
   const errors = releaseOrder(compiled, old);
   assert.ok(errors.length > 0);
-  assert.ok(errors.every((e) => /^J-01[467] /.test(e) && e.includes(' on ios: the oldest supported app (0.9.0) cannot draw Form@3')), errors.join('\n'));
+  assert.ok(errors.every((e) => /^J-01[4679] /.test(e) && e.includes(' on ios: the oldest supported app (0.9.0) cannot draw Form@3')), errors.join('\n'));
   assert.ok(errors.some((e) => e.startsWith('J-014 add-client on ios')), errors.join('\n'));
   // Accepting a step's fallback lets it through.
   const accepted = releaseOrder(compiled, { ...old, accepted: { 'J-014.add-client': 'shown on the web until 1.2' } });

@@ -1,0 +1,101 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "back": {
+        "href": "/journeys/J-019/instances/fixture/events/back",
+        "method": "POST"
+      },
+      "cancel": {
+        "href": "/journeys/J-019/instances/fixture/events/cancel",
+        "method": "POST"
+      },
+      "send": {
+        "href": "/journeys/J-019/instances/fixture/events/send",
+        "method": "POST"
+      }
+    },
+    "context": {
+      "mail": {
+        "draft": {
+          "body": "Hi Ada,\n\nFriday works. See you at twelve.\n\nKim",
+          "subject": "Re: Lunch on Friday?",
+          "to": "ada.lind@example.com"
+        }
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-019",
+    "links": {
+      "history": {
+        "href": "/journeys/J-019/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-019"
+      },
+      "self": {
+        "href": "/journeys/J-019/instances/fixture"
+      }
+    },
+    "state": "writing",
+    "version": 1,
+    "view": {
+      "children": [
+        {
+          "component": "TextField",
+          "props": {
+            "bind": "mail.draft.to",
+            "inputType": "email",
+            "label": "To",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField",
+          "props": {
+            "bind": "mail.draft.subject",
+            "label": "Subject",
+            "required": true
+          }
+        },
+        {
+          "component": "TextField",
+          "props": {
+            "bind": "mail.draft.body",
+            "label": "Message",
+            "multiline": true
+          }
+        }
+      ],
+      "component": "Form@3",
+      "props": {
+        "secondaryAction": {
+          "component": "Button",
+          "props": {
+            "action": "cancel",
+            "label": "Cancel"
+          }
+        },
+        "submit": {
+          "component": "Button",
+          "props": {
+            "action": "send",
+            "label": "Send",
+            "variant": "primary"
+          }
+        },
+        "title": "New message"
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "reply",
+    "journey": "J-019",
+    "locale": "en",
+    "state": "writing"
+  }
+}

@@ -38,7 +38,7 @@ defmodule JourneyAtlasHost.JourneysTest do
 
     assert Enum.all?(
              errors,
-             &(Regex.match?(~r/^J-01[467] /, &1) and
+             &(Regex.match?(~r/^J-01[4679] /, &1) and
                  &1 =~ " on ios: the oldest supported app (0.9.0) cannot draw Form@3")
            )
 

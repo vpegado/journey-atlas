@@ -239,6 +239,41 @@ test('J-015: BankID on another device, polled until identified, in Swedish', asy
   assert.ok(mail.includes('<ds-split-view data-step data-layout="wide" heading="E-post för Test Testsson"'));
 });
 
+test('J-018: Compose leads to J-019 and back, and so do Cancel and the browser\'s back button', async () => {
+  const lang = 'en';
+  const get = (path: string) => fetch(`${base}${path}`, { redirect: 'manual', headers: { 'Accept-Language': lang } });
+  const started = await fetch(`${base}/journeys/J-018/instances`, { method: 'POST', redirect: 'manual' });
+  const inbox = started.headers.get('location')!;
+  const mail = inbox.replace(/\/inbox$/, '');
+  const compose = async (from: string) => {
+    const to = (await act(await (await get(from)).text(), 'compose', {}, lang)).headers.get('hx-redirect')!;
+    assert.match(to, /^\/compose\/[0-9a-f]+\/write$/);
+    return { to, html: await (await get(to)).text() };
+  };
+
+  const first = await compose(inbox);
+  assert.ok(first.html.includes('data-state="writing"'));
+  // Another window on the mailbox, or its address, leads to the message being written.
+  assert.equal((await get(`${mail}/write`)).headers.get('location'), first.to);
+  const cancelled = await act(first.html, 'cancel', {}, lang);
+  assert.equal(cancelled.headers.get('hx-redirect'), inbox);
+
+  // Back in the browser asks for the mailbox's old address, which leaves the message.
+  const second = await compose(inbox);
+  const back = await get(inbox);
+  assert.equal(back.status, 200);
+  assert.ok((await back.text()).includes('data-state="inbox"'));
+  assert.equal((await get(second.to)).headers.get('location'), inbox);
+
+  // The mailbox's address for writing starts a message too.
+  const third = await get(`${mail}/write`);
+  assert.equal(third.status, 303);
+  const writing = await (await get(third.headers.get('location')!)).text();
+  const sent = await act(writing, 'send', { 'mail.draft.to': 'ada.lind@example.com', 'mail.draft.subject': 'Hi' }, lang);
+  assert.equal(sent.headers.get('hx-redirect'), `${mail}/sent`);
+  assert.ok((await (await get(`${mail}/sent`)).text()).includes('ada.lind@example.com'));
+});
+
 test('J-015: cancelling goes back to the device choice', async () => {
   const res = await fetch(`${base}/journeys/J-015/instances`, { method: 'POST', redirect: 'manual' });
   const first = await (await fetch(`${base}${res.headers.get('location')}`)).text();
@@ -300,7 +335,7 @@ test('the renderer is recorded as the web channel', async () => {
   assert.deepEqual([...new Set(lines.map((l) => l.channel))], ['web']);
 });
 
-test('the inspector shows every state of J-014 to J-018 with the design system, without starting an instance', async () => {
+test('the inspector shows every state of J-014 to J-019 with the design system, without starting an instance', async () => {
   const analytics = join(work, 'analytics.ndjson');
   const before = existsSync(analytics) ? readFileSync(analytics, 'utf8') : '';
   const get = async (path: string) => {
@@ -313,11 +348,11 @@ test('the inspector shows every state of J-014 to J-018 with the design system, 
   assert.ok(list.includes('<a href="/inspector/journeys/J-014">First invoice sent</a>'));
   assert.ok(list.includes('<a href="/inspector/journeys/J-015">'));
 
-  for (const id of ['J-014', 'J-015', 'J-016', 'J-017', 'J-018']) {
+  for (const id of ['J-014', 'J-015', 'J-016', 'J-017', 'J-018', 'J-019']) {
     const journey = await get(`/inspector/journeys/${id}`);
     assert.ok(journey.includes('<svg class="flow-chart"'), id);
     const states = [...journey.matchAll(/<tr><th scope="row"><a href="([^"]*)">/g)].map((m) => decode(m[1]!));
-    assert.ok(states.length >= 6, `${id} lists its states`);
+    assert.ok(states.length >= 5, `${id} lists its states`);
     for (const state of states) {
       for (const locale of ['en', 'sv']) {
         const page = await get(`${state}?locale=${locale}`);
@@ -341,10 +376,11 @@ test('the inspector shows every state of J-014 to J-018 with the design system, 
   assert.match(reading, /<ds-button action="archive" data-action="archive">Archive<\/ds-button>/);
   assert.match(inbox, /<ds-button slot="sidebar-footer" action="sign-out" data-action="sign-out">Logga ut<\/ds-button>/);
   assert.match(inbox, /<ds-button slot="sidebar-action" action="compose" variant="primary" data-action="compose">Skriv nytt<\/ds-button>/);
-  const writing = await get('/inspector/journeys/J-018/states/composing/frame?locale=en&example=writing');
-  assert.match(writing, /<ds-form heading="New message">/);
+  const writing = await get('/inspector/journeys/J-019/states/writing/frame?locale=en&example=reply');
+  assert.match(writing, /<ds-form data-step heading="New message">/);
   assert.match(writing, /<ds-text-field name="mail.draft.body" label="Message" multiline value="Hi Ada,/);
-  assert.ok(writing.includes('slot="sidebar-action" action="compose"'), 'Compose stays while composing, so the folders do not move');
+  const composing = await get('/inspector/journeys/J-018/states/composing?locale=en');
+  assert.ok(composing.includes('<a href="/inspector/journeys/J-019">J-019</a>'));
   const decision = await get('/inspector/journeys/J-015/states/check-qr?example=identified');
   assert.ok(decision.includes('an instance moves on to <a href="/inspector/journeys/J-015/states/identified?locale=en&amp;example=identified">identified</a>'));
 

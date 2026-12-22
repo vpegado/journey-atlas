@@ -1,0 +1,34 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {},
+    "context": {},
+    "instance": "fixture",
+    "journey": "J-019",
+    "links": {
+      "history": {
+        "href": "/journeys/J-019/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-019"
+      },
+      "self": {
+        "href": "/journeys/J-019/instances/fixture"
+      }
+    },
+    "outcome": "abandoned",
+    "state": "timed-out",
+    "version": 1,
+    "view": null
+  },
+  "request": {
+    "channel": "ios",
+    "example": "empty",
+    "journey": "J-019",
+    "locale": "en",
+    "state": "timed-out"
+  }
+}

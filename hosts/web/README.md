@@ -6,7 +6,7 @@ This repository's web front end on the [web renderer library](../../renderers/no
 | --- | --- |
 | [`src/main.ts`](src/main.ts) | The design system as the renderer uses it: its mapping, its built `ds.js` and `tokens.css`, and the `ds-action` event its components fire. Starts the renderer on `PORT` in front of `ENGINE_URL`, with the journey inspector when `INSPECTOR=true`, and its editor when `EDITOR=true` too |
 | [`public/atlas-theme.css`](public/atlas-theme.css) | Sets the renderer's `--atlas-*` page style from the design system's tokens |
-| [`test/e2e.test.ts`](test/e2e.test.ts) | J-014 and J-015 end to end, and every state of J-014 to J-018 in the inspector, against the Node engine on a throwaway database, and every state of both in the inspector |
+| [`test/e2e.test.ts`](test/e2e.test.ts) | J-014 and J-015 end to end, and every state of J-014 to J-019 in the inspector, against the Node engine on a throwaway database, and every state of both in the inspector |
 
 Needs Node 24 (see [`mise.toml`](../../mise.toml)) and a running engine.
 

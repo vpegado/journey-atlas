@@ -1,0 +1,59 @@
+{
+  "headers": {
+    "Content-Language": "en",
+    "ETag": "\"v1\""
+  },
+  "representation": {
+    "actions": {
+      "back": {
+        "href": "/journeys/J-019/instances/fixture/events/back",
+        "method": "POST"
+      }
+    },
+    "context": {
+      "mail": {
+        "draft": {
+          "body": "Hi Ada,\n\nFriday works. See you at twelve.\n\nKim",
+          "subject": "Re: Lunch on Friday?",
+          "to": "ada.lind@example.com"
+        }
+      }
+    },
+    "instance": "fixture",
+    "journey": "J-019",
+    "links": {
+      "history": {
+        "href": "/journeys/J-019/instances/fixture/history"
+      },
+      "journey": {
+        "href": "/journeys/J-019"
+      },
+      "self": {
+        "href": "/journeys/J-019/instances/fixture"
+      }
+    },
+    "state": "send-failed",
+    "version": 1,
+    "view": {
+      "component": "Notice@1",
+      "props": {
+        "action": {
+          "component": "Button",
+          "props": {
+            "action": "back",
+            "label": "Back"
+          }
+        },
+        "message": "The message could not be sent. It is still here, so you can try again.",
+        "tone": "critical"
+      }
+    }
+  },
+  "request": {
+    "channel": "ios",
+    "example": "reply",
+    "journey": "J-019",
+    "locale": "en",
+    "state": "send-failed"
+  }
+}

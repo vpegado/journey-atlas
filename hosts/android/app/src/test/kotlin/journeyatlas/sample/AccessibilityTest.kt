@@ -21,7 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * Every state of J-014 to J-017, in every language, drawn as the gallery draws it, is usable with
+ * Every state of J-014 to J-017 and J-019, in every language, drawn as the gallery draws it, is usable with
  * TalkBack: whatever can be tapped or typed into has a name and is big enough to hit, and a step's
  * title is a heading. So is the app's home screen. Contrast comes from the design
  * system's tokens and is seen in its snapshots.
@@ -35,7 +35,7 @@ class AccessibilityTest {
 
     @Test
     fun theGalleryHasEveryFixture() {
-        assertEquals(152, entries.size)
+        assertEquals(172, entries.size)
     }
 
     @Test

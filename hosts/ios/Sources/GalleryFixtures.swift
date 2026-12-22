@@ -2,7 +2,7 @@ import AtlasDesignSystem
 import Foundation
 import JourneyAtlasCore
 
-/// The renderer fixtures in the app's bundle, every state of J-014 to J-017, for the gallery.
+/// The renderer fixtures in the app's bundle, every state of J-014 to J-017 and J-019, for the gallery.
 enum GalleryFixtures {
   static var all: [GalleryEntry] {
     guard let root = Bundle.main.url(forResource: "renderer-fixtures", withExtension: nil),

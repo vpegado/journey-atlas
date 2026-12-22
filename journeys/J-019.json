@@ -1,0 +1,151 @@
+{
+  "$schema": "https://atlas.example.com/schemas/journey/1.json",
+  "id": "J-019",
+  "name": "Message sent",
+  "path": "compose",
+  "version": 1,
+  "tier": "supporting",
+  "lifecycle": "build",
+  "persona": "freelancer",
+  "goal": "Write a message and send it",
+  "trio": { "owner": "pm-workspace", "ux": "designer-workspace", "engineering": "tl-workspace" },
+  "channels": ["web", "ios", "android"],
+  "locales": ["en", "sv"],
+  "health": {
+    "effectiveness": { "metric": "success_rate", "green": 0.9, "amber": 0.75 },
+    "efficiency": { "metric": "median_minutes_to_final", "green": 10, "amber": 20 },
+    "satisfaction": { "metric": "task_csat", "green": 4.2, "amber": 3.8 },
+    "coverage": { "metric": "transitions_tested", "green": 1, "amber": 0.8 },
+    "inclusion": { "metric": "max_completion_gap_between_groups", "green": 0.05, "amber": 0.1 }
+  },
+  "context": {
+    "identity": { "$ref": "schemas/context/identity.json" },
+    "mail": { "$ref": "schemas/context/mail.json" }
+  },
+  "examples": {
+    "empty": {},
+    "reply": {
+      "mail": {
+        "draft": {
+          "to": "ada.lind@example.com",
+          "subject": "Re: Lunch on Friday?",
+          "body": "Hi Ada,\n\nFriday works. See you at twelve.\n\nKim"
+        }
+      }
+    }
+  },
+  "stages": [
+    { "id": "write", "states": ["writing", "send-failed"] },
+    { "id": "done", "states": ["sent", "cancelled", "timed-out"] }
+  ],
+  "machine": {
+    "initial": "writing",
+    "anyState": { "timeout": { "after": "PT2H", "target": "timed-out" } },
+    "guards": { "draftIsComplete": "The new message has someone to send it to and a subject" },
+    "states": {
+      "writing": {
+        "title": { "key": "j019.new-message" },
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": { "key": "j019.new-message" },
+            "submit": {
+              "component": "Button",
+              "props": { "label": { "key": "j019.send" }, "action": "send", "variant": "primary" }
+            },
+            "secondaryAction": {
+              "component": "Button",
+              "props": { "label": { "key": "common.cancel" }, "action": "cancel" }
+            }
+          },
+          "children": [
+            {
+              "component": "TextField",
+              "props": {
+                "bind": "mail.draft.to",
+                "label": { "key": "j019.to" },
+                "inputType": "email",
+                "required": true
+              }
+            },
+            {
+              "component": "TextField",
+              "props": {
+                "bind": "mail.draft.subject",
+                "label": { "key": "j019.subject" },
+                "required": true
+              }
+            },
+            {
+              "component": "TextField",
+              "props": {
+                "bind": "mail.draft.body",
+                "label": { "key": "j019.body" },
+                "multiline": true
+              }
+            }
+          ]
+        },
+        "on": {
+          "send": {
+            "target": "sent",
+            "guard": "draftIsComplete",
+            "invoke": "mail.send",
+            "onError": "send-failed"
+          },
+          "cancel": { "target": "cancelled", "checkRequired": false },
+          "back": { "target": "cancelled", "checkRequired": false }
+        }
+      },
+      "send-failed": {
+        "title": { "key": "j019.state.send-failed" },
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "critical",
+            "message": { "key": "j019.send-failed" },
+            "action": {
+              "component": "Button",
+              "props": { "label": { "key": "common.back" }, "action": "back" }
+            }
+          }
+        },
+        "on": { "back": "writing" }
+      },
+      "sent": {
+        "type": "final",
+        "outcome": "success",
+        "title": { "key": "j019.state.sent" },
+        "view": { "component": "Confirmation@1", "props": { "message": { "key": "j019.sent" } } }
+      },
+      "cancelled": {
+        "type": "final",
+        "outcome": "abandoned",
+        "title": { "key": "j019.state.cancelled" },
+        "view": {
+          "component": "Confirmation@1",
+          "props": { "message": { "key": "j019.cancelled" } }
+        }
+      },
+      "timed-out": {
+        "type": "final",
+        "outcome": "abandoned",
+        "title": { "key": "j019.state.timed-out" }
+      }
+    }
+  },
+  "links": {
+    "research": [],
+    "work": [],
+    "tests": ["conformance/suite.test.mjs"],
+    "dashboard": "dashboards/J-019"
+  },
+  "history": [
+    {
+      "version": 1,
+      "date": "2026-12-22",
+      "author": "pm-workspace",
+      "reason": "Writing a message, from the mailbox, J-018, as a journey of its own"
+    }
+  ]
+}

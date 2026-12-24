@@ -283,10 +283,36 @@ defmodule JourneyAtlas.LibraryTest do
   @tag engine: true, engine_opts: [identify: &__MODULE__.identify/1]
   test "an instance the host starts for a user is theirs, and one from before sessions is no one's" do
     session = Engine.open_session!(%{session: "from-the-host", user: "kim"})
-    theirs = Engine.start("T-1", nil, "web", nil, session: session)
+    theirs = Engine.start("T-1", nil, "web", nil, session: session.id)
     assert as(conn(:get, "/journeys/T-1/instances/#{theirs.id}"), "s1", "kim").status == 200
     nobodys = Engine.start("T-1", nil, "web")
     assert as(conn(:get, "/journeys/T-1/instances/#{nobodys.id}"), "s1", "kim").status == 404
+  end
+
+  @tag engine: true, engine_opts: [identify: &__MODULE__.identify/1]
+  test "a host signs a session in and out itself, and signing out ends its streams at once" do
+    started = conn(:post, "/journeys/T-1/instances") |> as("s1", nil) |> json()
+    path = started["links"]["self"]["href"]
+    :ok = Engine.sign_in!("s1", %{user: "kim", level: "bankid"})
+    assert %{id: "s1", user: "kim", level: "bankid", signed_in_at: at} = Engine.open_session!(%{session: "s1"})
+    assert_in_delta at, System.system_time(:millisecond), 5_000
+    assert_raise Problem, ~r/no valid session/, fn -> Engine.sign_in!("s1", %{user: "robin"}) end
+    assert_raise ArgumentError, fn -> Engine.sign_in!("s1", %{user: ""}) end
+
+    # Another session of the same user keeps its stream.
+    mine = Task.async(fn -> conn(:get, path <> "/changes") |> as("s1", nil) end)
+    others = Task.async(fn -> conn(:get, path <> "/changes") |> as("s2", "kim") end)
+    Process.sleep(200)
+    Engine.sign_out("s1")
+    assert Task.await(mine, 5_000).status == 200
+    assert Task.yield(others, 200) == nil
+    Task.shutdown(others, :brutal_kill)
+
+    assert as(conn(:get, path), "s1", nil).status == 401
+    assert_raise Problem, fn -> Engine.sign_in!("s1", %{user: "kim"}) end
+    # A session that has started nothing can be ended too.
+    Engine.sign_out("s3")
+    assert as(conn(:get, path), "s3", "kim").status == 401
   end
 
   test "access rules need identify", %{state: state} do

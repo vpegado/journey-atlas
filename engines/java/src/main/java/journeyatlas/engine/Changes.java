@@ -31,6 +31,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  */
 final class Changes implements AutoCloseable {
     static final String CHANNEL = "instance_changes";
+    /** Told the id of each session that ends, so its open streams end too. */
+    static final String ENDED_CHANNEL = "session_ended";
     /** How often a stream sends a keep-alive comment and reads the instance's version again. */
     static final long KEEP_ALIVE_MS = 15_000;
 
@@ -112,12 +114,15 @@ final class Changes implements AutoCloseable {
     /** One open stream. Sends are serialized, and a version is sent only if it is newer. */
     private final class Stream {
         final String id;
+        /** The session that follows the instance; null with sessions off. */
+        final String session;
         final SseEmitter emitter = new SseEmitter(0L); // 0: no time limit
         private final Allowed allowed;
         private int last;
 
-        Stream(String id, Allowed allowed) {
+        Stream(String id, String session, Allowed allowed) {
             this.id = id;
+            this.session = session;
             this.allowed = allowed;
         }
 
@@ -136,11 +141,15 @@ final class Changes implements AutoCloseable {
             try {
                 allowed.check();
             } catch (Problem e) {
-                remove(this);
-                emitter.complete();
+                end();
             } catch (Exception e) {
                 // the next keep-alive asks again
             }
+        }
+
+        void end() {
+            remove(this);
+            emitter.complete();
         }
 
         synchronized void keepAlive() {
@@ -170,8 +179,8 @@ final class Changes implements AutoCloseable {
      * Opens a stream on an instance, starting with its current version. It subscribes before it
      * reads, so a change saved in between is not missed.
      */
-    SseEmitter open(String id, Current current, Allowed allowed) throws Exception {
-        Stream s = new Stream(id, allowed);
+    SseEmitter open(String id, String session, Current current, Allowed allowed) throws Exception {
+        Stream s = new Stream(id, session, allowed);
         streams.computeIfAbsent(id, k -> ConcurrentHashMap.newKeySet()).add(s);
         synchronized (wanted) {
             wanted.notifyAll();
@@ -207,13 +216,16 @@ final class Changes implements AutoCloseable {
             try (Connection c = store.connect(); Statement st = c.createStatement()) {
                 PGConnection pg = c.unwrap(PGConnection.class);
                 while (!closed && !streams.isEmpty()) {
-                    st.execute("LISTEN " + CHANNEL);
+                    st.execute("LISTEN " + CHANNEL + "; LISTEN " + ENDED_CHANNEL);
                     refresh();
                     while (!closed && !streams.isEmpty()) {
                         PGNotification[] received = pg.getNotifications(250);
-                        if (received != null) for (PGNotification n : received) notified(n.getParameter());
+                        if (received != null) for (PGNotification n : received) {
+                            if (n.getName().equals(ENDED_CHANNEL)) ended(n.getParameter());
+                            else notified(n.getParameter());
+                        }
                     }
-                    st.execute("UNLISTEN " + CHANNEL);
+                    st.execute("UNLISTEN " + CHANNEL + "; UNLISTEN " + ENDED_CHANNEL);
                     awaitStreams();
                 }
             } catch (SQLException e) {
@@ -234,6 +246,10 @@ final class Changes implements AutoCloseable {
         synchronized (wanted) {
             while (!closed && streams.isEmpty()) wanted.wait();
         }
+    }
+
+    private void ended(String session) {
+        for (Set<Stream> set : streams.values()) for (Stream s : set) if (session.equals(s.session)) s.end();
     }
 
     // The payload is "<instance id> <etag>".

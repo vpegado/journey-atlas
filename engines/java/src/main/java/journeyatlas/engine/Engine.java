@@ -52,6 +52,9 @@ final class Engine {
             /** Whether a request may read the health dashboard, with sessions on. */
             Predicate<HttpServletRequest> healthAccess) {}
 
+    /** An instance after an event, and the session that acted as the event left it: null once it has ended. */
+    record Stepped(Instance instance, Session session) {}
+
     /** Who and what a transition is recorded with. */
     record Who(String channel, String client, String actor) {}
 
@@ -162,39 +165,47 @@ final class Engine {
 
     /**
      * Stores a caller's session, if it is new, so instances can be started in it. Refuses one that has
-     * ended or belongs to another user with 401. Returns the session's id.
+     * ended or belongs to another user with 401.
      */
-    String openSession(Caller caller) throws SQLException {
-        recognise(caller, store.access(caller.session(), null).session(), true);
-        return caller.session();
+    Session openSession(Caller caller) throws SQLException {
+        return recognise(caller, store.access(caller.session(), null).session(), true);
+    }
+
+    /** The session a history entry says acted, if it still can. */
+    private Session sessionOf(String actor) throws SQLException {
+        if (actor == null || actor.equals(SYSTEM.actor())) return null;
+        Store.StoredSession s = store.access(actor, null).session();
+        return s == null || s.ended() ? null : new Session(actor, s.user(), s.signedInAt(), s.level());
     }
 
     /**
      * Checks that a caller may read an instance or fire an event on it. Throws 401 when their session
      * has ended or belongs to another user, and otherwise the same 404 for an instance they may not see
      * as for one that does not exist. get, fire and history do not check: the controller calls this first.
+     * Returns the session.
      */
-    void authorize(Caller caller, String journeyId, String id, Access.Action action) throws SQLException {
+    Session authorize(Caller caller, String journeyId, String id, Access.Action action) throws SQLException {
         Store.Seen seen = store.access(caller.session(), id);
-        Caller known = recognise(caller, seen.session(), false);
+        Session known = recognise(caller, seen.session(), false);
         Access.Target instance = seen.instance();
-        if (instance == null || !instance.journey().equals(journeyId) || !options.access().test(new Access(action, known, instance))) {
+        if (instance == null || !instance.journey().equals(journeyId) || !options.access().test(new Access(action, new Caller(known.id(), known.user()), instance))) {
             throw noInstance(journeyId, id);
         }
+        return known;
     }
 
     /**
      * The caller with the user their session has, which is kept once set. A session is stored when it
      * first starts an instance, so one that has only looked leaves nothing behind.
      */
-    private Caller recognise(Caller caller, Store.Session stored, boolean save) throws SQLException {
-        Store.Session session = stored;
+    private Session recognise(Caller caller, Store.StoredSession stored, boolean save) throws SQLException {
+        Store.StoredSession session = stored;
         if (stored == null ? save : !stored.ended() && stored.user() == null && caller.user() != null) {
             session = store.saveSession(caller.session(), caller.user(), Instant.now().toString());
         }
-        if (session == null) return caller;
+        if (session == null) return new Session(caller.session(), caller.user(), null, null);
         if (session.ended() || (caller.user() != null && !caller.user().equals(session.user()))) throw noSession();
-        return new Caller(caller.session(), session.user());
+        return new Session(caller.session(), session.user(), session.signedInAt(), session.level());
     }
 
     List<Map<String, Object>> history(String journeyId, String id) throws SQLException {
@@ -208,14 +219,16 @@ final class Engine {
 
     Instance fire(String journeyId, String id, String event, Object body, String ifMatch, String channel, String client)
             throws SQLException {
-        return fire(journeyId, id, event, body, ifMatch, new Who(channel, client, null));
+        return fire(journeyId, id, event, body, ifMatch, new Who(channel, client, null), null).instance();
     }
 
-    Instance fire(String journeyId, String id, String event, Object body, String ifMatch, Who who) throws SQLException {
-        Instance saved = apply(journeyId, id, event, body, ifMatch, who);
+    /** Fires an event as {@code session}, null with sessions off, and returns it as the event left it, to draw the next step for. */
+    Stepped fire(String journeyId, String id, String event, Object body, String ifMatch, Who who, Session session) throws SQLException {
+        Stepped stepped = apply(journeyId, id, event, body, ifMatch, who, session);
+        Instance saved = stepped.instance();
         settleCalls(saved);
         // A called journey that ended at once has already moved this instance on.
-        return saved.call() == null ? saved : get(journeyId, id);
+        return saved.call() == null ? stepped : new Stepped(get(journeyId, id), stepped.session());
     }
 
     /** The most callers one event moves on; the sweeper takes the rest. */
@@ -243,6 +256,7 @@ final class Engine {
     /** Moves a caller on by the outcome of the instance it called; null when it no longer waits for that one, as when its timer moved it. */
     private Instance returnTo(Instance.Ref caller, Instance called) throws SQLException {
         Map<String, Object> ended = store.history(called.id()).getLast();
+        Session session = sessionOf((String) ended.get("actor"));
         synchronized (lockFor(caller.id())) {
             Instance instance = store.get(caller.id());
             if (instance == null || instance.fin() || instance.call() == null || !instance.call().id().equals(called.id())) return null;
@@ -251,13 +265,13 @@ final class Engine {
             Journey.Return taken = called.outcome() == null ? null : call.on().get(called.outcome());
             if (taken == null) taken = new Journey.Return(call.onError(), Map.of());
             Map<String, Object> context = copyPaths(taken.context(), called.context(), Json.obj(Json.deepCopy(instance.context())));
-            Arrival arrived = arrive(journey, decide(journey, taken.target(), context), context);
+            Arrival arrived = arrive(journey, decide(journey, taken.target(), context, session), context);
             return commit(journey, instance, "return:" + called.outcome(), arrived.state(), arrived.context(),
-                    new Who((String) ended.get("channel"), (String) ended.get("client"), (String) ended.get("actor")));
+                    new Who((String) ended.get("channel"), (String) ended.get("client"), (String) ended.get("actor")), null);
         }
     }
 
-    private Instance apply(String journeyId, String id, String event, Object body, String ifMatch, Who who) throws SQLException {
+    private Stepped apply(String journeyId, String id, String event, Object body, String ifMatch, Who who, Session session) throws SQLException {
         journey(journeyId);
         synchronized (lockFor(id)) {
             Instance instance = get(journeyId, id);
@@ -298,17 +312,23 @@ final class Engine {
                 throw new Problem(422, "invalid-input", "Invalid input", "Some fields are not valid", Map.of("errors", errors));
             }
 
-            if (!guardPasses(tr, candidate)) {
+            if (!guardPasses(tr, candidate, session)) {
                 throw new Problem(422, "guard-failed", "Guard failed",
                         "\"" + tr.guard() + "\" does not hold, so \"" + event + "\" cannot happen", Map.of("guard", tr.guard()));
             }
 
             Map<String, Object> context = candidate;
             String target = tr.target();
+            Session after = session;
+            Store.SessionChange change = null;
             if (tr.invoke() != null) {
+                Service service = registry.services().get(tr.invoke());
+                ActingSession acting = session == null ? null : new ActingSession(session);
                 try {
-                    Map<String, Object> result = call(registry.services().get(tr.invoke())::call, Json.obj(Json.deepCopy(candidate)));
+                    Map<String, Object> result = call(ctx -> service.call(ctx, acting), Json.obj(Json.deepCopy(candidate)));
                     if (result != null) context = Json.obj(Json.deepCopy(Json.deepMerge(candidate, result)));
+                    change = acting == null ? null : acting.change();
+                    if (change != null) after = change.end() ? null : change.session();
                 } catch (ServiceException e) {
                     if (tr.onError() == null) {
                         throw new Problem(502, "invoke-failed", "Side effect failed", tr.invoke() + ": " + e.getMessage());
@@ -316,8 +336,12 @@ final class Engine {
                     target = tr.onError();
                 }
             }
-            Arrival arrived = arrive(journey, decide(journey, target, context), context);
-            return commit(journey, instance, event, arrived.state(), arrived.context(), who);
+            Arrival arrived = arrive(journey, decide(journey, target, context, after), context);
+            try {
+                return new Stepped(commit(journey, instance, event, arrived.state(), arrived.context(), who, change), after);
+            } catch (Store.SessionTaken e) {
+                throw noSession();
+            }
         }
     }
 
@@ -399,11 +423,11 @@ final class Engine {
     }
 
     /** From a decision state, follows "always" to the state the instance rests in. Validation rules out loops. */
-    private String decide(Journey journey, String target, Map<String, Object> context) {
+    private String decide(Journey journey, String target, Map<String, Object> context, Session session) {
         String name = target;
         while (journey.states().get(name).always() != null) {
             name = journey.states().get(name).always().stream()
-                    .filter(t -> guardPasses(t, context))
+                    .filter(t -> guardPasses(t, context, session))
                     .findFirst()
                     .orElseThrow()
                     .target();
@@ -411,12 +435,13 @@ final class Engine {
         return name;
     }
 
-    private boolean guardPasses(Journey.Transition tr, Map<String, Object> ctx) {
-        return tr.guard() == null || registry.guards().get(tr.guard()).test(ctx);
+    /** The session is the one that acts or reads; null with sessions off, for a timer and in previews. */
+    private boolean guardPasses(Journey.Transition tr, Map<String, Object> ctx, Session session) {
+        return tr.guard() == null || registry.guards().get(tr.guard()).test(ctx, session);
     }
 
     private Instance commit(Journey journey, Instance instance, String event, String arrivedIn, Map<String, Object> context,
-            Who who) throws SQLException {
+            Who who, Store.SessionChange change) throws SQLException {
         long now = System.currentTimeMillis();
         String at = Instant.ofEpochMilli(now).toString();
         Journey.Call calls = journey.states().get(arrivedIn).call();
@@ -430,7 +455,7 @@ final class Engine {
                 instance.etag() + 1, targetState.fin(), targetState.outcome(), timer == null ? null : timer.event(),
                 timer == null ? null : now + timer.after(), null, null, next, call, instance.caller(), instance.session());
         Store.Entry entry = new Store.Entry(event, instance.state(), target, who.channel(), who.client(), who.actor(), at);
-        if (!store.update(updated, instance.etag(), entry)) throw new Problem.PreconditionFailed(store.get(instance.id()));
+        if (!store.update(updated, instance.etag(), entry, change)) throw new Problem.PreconditionFailed(store.get(instance.id()));
         emit(journey, updated, entry);
         return updated;
     }
@@ -489,8 +514,8 @@ final class Engine {
                         .findFirst()
                         .ifPresent(t -> {
                             try {
-                                Arrival arrived = arrive(journey, decide(journey, t.target(), instance.context()), instance.context());
-                                commit(journey, instance, t.event(), arrived.state(), arrived.context(), SYSTEM);
+                                Arrival arrived = arrive(journey, decide(journey, t.target(), instance.context(), null), instance.context());
+                                commit(journey, instance, t.event(), arrived.state(), arrived.context(), SYSTEM, null);
                             } catch (SQLException e) {
                                 throw new IllegalStateException(e);
                             } catch (Problem.PreconditionFailed e) {
@@ -520,11 +545,14 @@ final class Engine {
     }
 
     Map<String, Object> representation(Instance instance, String locale, String channel) {
-        return representation(instance, locale, channel, null);
+        return representation(instance, locale, channel, null, null);
     }
 
-    /** As above, with the view fitted to the component versions the app has, when it gave them. */
-    Map<String, Object> representation(Instance instance, String locale, String channel, Map<String, Set<Integer>> components) {
+    /**
+     * As above, with the view fitted to the component versions the app has, when it gave them, and for
+     * the session that reads the step, which guards see.
+     */
+    Map<String, Object> representation(Instance instance, String locale, String channel, Map<String, Set<Integer>> components, Session session) {
         Journey journey = definitionFor(instance);
         Journey.State state = journey.states().get(instance.state());
         String base = options.basePath() + "/journeys/" + journey.id() + "/instances/" + instance.id();
@@ -534,7 +562,7 @@ final class Engine {
             Map<String, Journey.Transition> events = new LinkedHashMap<>(state.on());
             journey.anyEvents().forEach(events::putIfAbsent);
             events.forEach((event, tr) -> {
-                if ((tr.guard() != null && hasInputs) || guardPasses(tr, instance.context())) {
+                if ((tr.guard() != null && hasInputs) || guardPasses(tr, instance.context(), session)) {
                     actions.put(event, Map.of("method", "POST", "href",
                             base + "/events/" + java.net.URLEncoder.encode(event, java.nio.charset.StandardCharsets.UTF_8)));
                 }
@@ -752,7 +780,7 @@ final class Engine {
     /** A guard that fails with an error does not hold. Only previews ask, on a context someone wrote. */
     private boolean guardHolds(Journey.Transition tr, Map<String, Object> context) {
         try {
-            return guardPasses(tr, context);
+            return guardPasses(tr, context, null);
         } catch (RuntimeException e) {
             return false;
         }

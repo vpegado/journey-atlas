@@ -17,7 +17,7 @@ import type { AccessRule, AnalyticsEvent, Guard, Journey, Json, Provider, Regist
 import { isPlainObject } from './util.ts';
 
 export { clientContext, Engine, ownInstances, PreconditionFailed, Problem, etagOf } from './engine.ts';
-export type { DrawOptions, Fallback, FireOptions, Representation } from './engine.ts';
+export type { DrawOptions, Fallback, FireOptions, Representation, Stepped } from './engine.ts';
 export type { AppComponents, Downgrade } from './schemas.ts';
 export { parseAppComponents } from './schemas.ts';
 export { createHandler, MEDIA_TYPE } from './http.ts';

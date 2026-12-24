@@ -80,11 +80,15 @@ defmodule JourneyAtlas do
       source prefixes the definition's validation errors
     * `:components` - the host design system's component schemas, as decoded JSON
     * `:copy` - copy catalogs, merged in order
-    * `:guards` - `fn context -> boolean end`, by name
+    * `:guards` - `fn context -> boolean end`, by name, or `fn context, session -> boolean end`. The
+      session is the one that acts or reads, `%{id, user, signed_in_at, level}`, or nil: with sessions
+      off, for a timer and in previews
     * `:services` - side effects, by the names transitions use in `invoke`:
-      `fn context -> {:ok, map_to_merge} | {:error, reason} end`
-    * `:providers` - context data providers, by the names states use in `load`, with the same
-      contract as side effects
+      `fn context -> {:ok, map_to_merge} | {:error, reason} end`, or with the session that acts as a
+      second argument. One that has verified who someone is signs the session in by returning
+      `{:ok, map_to_merge, sign_in: %{user: id, level: text}}`, and `sign_out: true` ends it
+    * `:providers` - context data providers, by the names states use in `load`, that take
+      the context and return as side effects do, without a session
 
   Options:
 

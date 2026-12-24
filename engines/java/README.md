@@ -46,7 +46,7 @@ A journey that does not validate makes `build()` throw a `JourneyValidationExcep
 | `journeys` | Journey definitions, as parsed JSON, or as `JourneyAtlas.Source(source, definition)`, where `source` prefixes the definition's validation errors. `JourneyFiles.readJourneyDirs` reads every `*.json` in the folders |
 | `components` | The component schemas of your design system, as parsed JSON in the format of [`schemas/component.schema.json`](../../schemas/component.schema.json). Views are validated against these and nothing else. `JourneyFiles.readJsonDir` reads a folder of them |
 | `copy` | Copy catalogs, merged in order. `JourneyFiles.readCopyFiles` reads them |
-| `guard`, `guards` | `Guard`: `context -> boolean`, by the names journeys use in `guard` |
+| `guard`, `guards` | `Guard`: `context -> boolean`, or `SessionGuard`: `(context, session) -> boolean`, by the names journeys use in `guard`. `session` is who acts or reads, or null |
 | `service`, `services` | `Service`: side effects, by the names transitions use in `invoke` |
 | `provider`, `providers` | `Provider`: context data providers, by the names states use in `load` |
 | `databaseUrl` | Postgres, where instances live. The engine creates its tables |
@@ -70,7 +70,7 @@ A journey that does not validate makes `build()` throw a `JourneyValidationExcep
 | `timerPoll` | 1 s | How often due timers are looked for |
 | `install` | `true` | Whether to store every journey version before serving |
 
-`JourneyAtlas.start(journeyId, context, channel, owner)` starts an instance from the host's own code, for the `Caller` it gives or for no one, and returns its id and URL.
+`JourneyAtlas.start(journeyId, context, channel, owner)` starts an instance from the host's own code, for the `Caller` it gives or for no one, and returns its id and URL. `signIn(session, user, level)` and `signOut(session)` sign a session in and out from the host's own code.
 
 ## Developing it
 
@@ -85,6 +85,7 @@ mvn install    # builds target/journey-atlas-engine.jar, runs the tests, and ins
 | `JourneyAtlas` | The public API: the builder a host configures, and the bean it defines |
 | `JourneyAtlasAutoConfiguration` | Serves the API of the application's `JourneyAtlas` bean under its base path |
 | `Guard`, `Service`, `Provider`, `ServiceException` | What a host implements |
+| `SessionGuard`, `SessionService`, `Session`, `ActingSession` | The same with the session that acts, which a side effect can sign in or out: see [Sessions and access](../README.md#sessions-and-access) |
 | `JourneyFiles` | Helpers for hosts that keep journeys, schemas, copy and analytics in files |
 | `JourneyCompiler`, `Journey` | Compiles and validates a journey |
 | `Schemas` | Validates views against the host's component schemas |

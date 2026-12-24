@@ -1,5 +1,5 @@
 // This repository's guards and side effects, for J-014 to J-018. Journey files refer to them by
-// name; validation fails on a name that is missing here. Guards are pure functions of the context.
+// name; validation fails on a name that is missing here. Guards only read the context, and the session.
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { getPath } from '@journey-atlas/engine';
 import type { Guard, JsonObject, Provider, Service } from '@journey-atlas/engine';
@@ -14,6 +14,9 @@ const filled = (ctx: JsonObject, path: string) => {
 };
 
 export const guards: Record<string, Guard> = {
+  // The conformance suite's J-910 and J-911. See "Guards and side effects for J-910" in engines/README.md.
+  signedInRecently: (_ctx, session) => !!session?.signedInAt && Date.now() - session.signedInAt < 3000,
+  signedInStrongly: (_ctx, session) => session?.level === 'strong',
   clientIsValid: (ctx) => {
     const name = getPath(ctx, 'client.name');
     const email = getPath(ctx, 'client.email');
@@ -130,6 +133,18 @@ const unreadByFolder = (messages: Message[]): JsonObject =>
 export class ServiceError extends Error {}
 
 export const services: Record<string, Service> = {
+  // The conformance suite's J-910: signs in whoever the form names, which only a test may do.
+  'conformance.signIn': async (ctx, _signal, session) => {
+    if (!session) throw new ServiceError('sessions are off');
+    session.signIn({ user: String(ctx.who ?? ''), level: String(ctx.level ?? '') });
+    if (ctx.level === 'slow') await new Promise((r) => setTimeout(r, 100));
+    if (ctx.level === 'too-slow') await new Promise((r) => setTimeout(r, 1000));
+    return { signedIn: true };
+  },
+  'conformance.signOut': async (_ctx, _signal, session) => {
+    session?.signOut();
+    return undefined;
+  },
   // Stand-in for the invoicing service.
   'invoices.send': async (ctx: JsonObject) => {
     const email = String(getPath(ctx, 'client.email') ?? '');

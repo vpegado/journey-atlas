@@ -1,0 +1,183 @@
+{
+  "id": "J-910",
+  "name": "Sign-in fixture",
+  "version": 1,
+  "tier": "supporting",
+  "locales": [
+    "en"
+  ],
+  "context": {
+    "who": {},
+    "level": {},
+    "signedIn": {}
+  },
+  "startContext": [
+    "who",
+    "level"
+  ],
+  "machine": {
+    "initial": "start",
+    "states": {
+      "start": {
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": {
+              "key": "j910.start"
+            },
+            "submit": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j910.sign-in"
+                },
+                "action": "sign-in"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "TextField@2",
+              "props": {
+                "bind": "who",
+                "label": {
+                  "key": "j910.who"
+                }
+              }
+            },
+            {
+              "component": "TextField@2",
+              "props": {
+                "bind": "level",
+                "label": {
+                  "key": "j910.level"
+                }
+              }
+            }
+          ]
+        },
+        "on": {
+          "sign-in": {
+            "target": "signed-in",
+            "invoke": "conformance.signIn",
+            "onError": "refused"
+          },
+          "strict": {
+            "target": "signed-in",
+            "invoke": "conformance.signIn"
+          },
+          "sign-in-decide": {
+            "target": "decide",
+            "invoke": "conformance.signIn",
+            "onError": "refused"
+          },
+          "sign-out": {
+            "target": "left",
+            "invoke": "conformance.signOut"
+          }
+        }
+      },
+      "decide": {
+        "always": [
+          {
+            "target": "strong",
+            "guard": "signedInStrongly"
+          },
+          {
+            "target": "signed-in"
+          }
+        ]
+      },
+      "strong": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "success",
+            "message": {
+              "key": "j910.strong"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j910.back"
+                },
+                "action": "back"
+              }
+            }
+          }
+        },
+        "on": {
+          "back": "start"
+        }
+      },
+      "signed-in": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "success",
+            "message": {
+              "key": "j910.signed-in"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j910.back"
+                },
+                "action": "back"
+              }
+            }
+          }
+        },
+        "on": {
+          "back": "start",
+          "secret": {
+            "target": "secret",
+            "guard": "signedInRecently"
+          },
+          "done": "done"
+        }
+      },
+      "refused": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "warning",
+            "message": {
+              "key": "j910.refused"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j910.back"
+                },
+                "action": "back"
+              }
+            }
+          }
+        },
+        "on": {
+          "back": "start"
+        }
+      },
+      "secret": {
+        "type": "final",
+        "outcome": "success"
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success"
+      },
+      "left": {
+        "type": "final",
+        "outcome": "abandoned"
+      }
+    },
+    "guards": {
+      "signedInRecently": {},
+      "signedInStrongly": {}
+    }
+  }
+}

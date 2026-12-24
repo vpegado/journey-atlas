@@ -1,12 +1,16 @@
 package journeyatlas.engine;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -111,6 +115,33 @@ class SessionsTest {
             assertEquals(200, status("GET", base + theirs.href(), "s1", "kim"));
             var nobodys = atlas.start("T-1", Map.of(), "web", null);
             assertEquals(404, status("GET", base + nobodys.href(), "s1", "kim"));
+        });
+    }
+
+    @Test
+    void aHostSignsASessionInAndOutItselfAndSigningOutEndsItsStreamsAtOnce() throws Exception {
+        serve(b -> b, (base, atlas, databaseUrl) -> {
+            String url = base + Json.getPath(startInstance(base, "s1", null), "links.self.href");
+            atlas.signIn("s1", "kim", "bankid");
+            Session session = atlas.engine().openSession(new Caller("s1", null));
+            assertEquals(List.of("kim", "bankid"), List.of(session.user(), session.level()));
+            assertTrue(Duration.between(session.signedInAt(), Instant.now()).abs().toSeconds() < 5);
+            assertThrows(IllegalStateException.class, () -> atlas.signIn("s1", "robin", null));
+            assertThrows(IllegalArgumentException.class, () -> atlas.signIn("s1", "", null));
+            // Another session of the same user keeps its stream.
+            var mine = http.sendAsync(request("GET", url + "/changes", "s1", null), HttpResponse.BodyHandlers.ofString());
+            var others = http.sendAsync(request("GET", url + "/changes", "s2", "kim"), HttpResponse.BodyHandlers.ofString());
+            Thread.sleep(500);
+            atlas.signOut("s1");
+            assertEquals(200, mine.get(5, TimeUnit.SECONDS).statusCode());
+            Thread.sleep(200);
+            assertFalse(others.isDone());
+            others.cancel(true);
+            assertEquals(401, status("GET", url, "s1", null));
+            assertThrows(IllegalStateException.class, () -> atlas.signIn("s1", "kim", null));
+            // A session that has started nothing can be ended too.
+            atlas.signOut("s3");
+            assertEquals(401, status("GET", url, "s3", "kim"));
         });
     }
 

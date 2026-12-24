@@ -3,6 +3,8 @@ package journeyatlas.host;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
@@ -18,11 +20,13 @@ import journeyatlas.engine.Json;
 import journeyatlas.engine.Provider;
 import journeyatlas.engine.Service;
 import journeyatlas.engine.ServiceException;
+import journeyatlas.engine.SessionGuard;
+import journeyatlas.engine.SessionService;
 
 /**
  * This repository's guards and side effects, for J-014 to J-018. Journey files refer to them by
- * name, and validation fails on a name that is missing here. Guards are pure functions of the
- * context.
+ * name, and validation fails on a name that is missing here. Guards only read the
+ * context, and the session.
  */
 final class Handlers {
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
@@ -37,6 +41,10 @@ final class Handlers {
     }
 
     static final Map<String, Guard> GUARDS = Map.ofEntries(
+            // The conformance suite's J-910 and J-911. See "Guards and side effects for J-910" in engines/README.md.
+            Map.entry("signedInRecently", (SessionGuard) (ctx, session) -> session != null && session.signedInAt() != null
+                    && Duration.between(session.signedInAt(), Instant.now()).toMillis() < 3000),
+            Map.entry("signedInStrongly", (SessionGuard) (ctx, session) -> session != null && "strong".equals(session.level())),
             Map.entry("clientIsValid", ctx -> Json.getPath(ctx, "client.name") instanceof String name && !name.isBlank()
                     && Json.getPath(ctx, "client.email") instanceof String email && EMAIL.matcher(email).matches()),
             Map.entry("invoiceHasLines", ctx -> Json.getPath(ctx, "invoice.lines") instanceof List<?> lines && !lines.isEmpty()),
@@ -127,7 +135,21 @@ final class Handlers {
             },
             "mail.discard", ctx -> map("mail", map("draft", null)));
 
-    static final Map<String, Service> SERVICES = merged(OTHER_SERVICES, MAIL_SERVICES);
+    /** The conformance suite's J-910: signs in whoever the form names, which only a test may do. */
+    private static final Map<String, Service> CONFORMANCE_SERVICES = Map.of(
+            "conformance.signIn", (SessionService) (ctx, session) -> {
+                if (session == null) throw new ServiceException("sessions are off");
+                session.signIn((String) ctx.get("who"), (String) ctx.get("level"));
+                if ("slow".equals(ctx.get("level"))) Thread.sleep(100);
+                if ("too-slow".equals(ctx.get("level"))) Thread.sleep(1000);
+                return Map.of("signedIn", true);
+            },
+            "conformance.signOut", (SessionService) (ctx, session) -> {
+                if (session != null) session.signOut();
+                return null;
+            });
+
+    static final Map<String, Service> SERVICES = merged(merged(OTHER_SERVICES, MAIL_SERVICES), CONFORMANCE_SERVICES);
 
     private static Map<String, Service> merged(Map<String, Service> a, Map<String, Service> b) {
         Map<String, Service> out = new LinkedHashMap<>(a);

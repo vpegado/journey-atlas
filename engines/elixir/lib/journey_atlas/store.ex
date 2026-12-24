@@ -42,7 +42,9 @@ defmodule JourneyAtlas.Store do
     """
     CREATE TABLE IF NOT EXISTS sessions (
       id text PRIMARY KEY, user_id text, created_at text NOT NULL, ended_at text)
-    """
+    """,
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS signed_in_at bigint",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sign_in_level text"
   ]
 
   @doc """
@@ -152,16 +154,16 @@ defmodule JourneyAtlas.Store do
   `{session, instance}`, each nil when there is none.
   """
   def access(session, instance) do
-    [[caller, caller_user, ended_at, journey, session_id, owner]] =
+    [[caller, caller_user, ended_at, signed_in_at, level, journey, session_id, owner]] =
       query(
         """
-        SELECT c.id, c.user_id, c.ended_at, i.journey, i.session_id, o.user_id
+        SELECT c.id, c.user_id, c.ended_at, c.signed_in_at, c.sign_in_level, i.journey, i.session_id, o.user_id
         FROM (SELECT 1) AS one LEFT JOIN sessions c ON c.id = $1 LEFT JOIN instances i ON i.id = $2 LEFT JOIN sessions o ON o.id = i.session_id
         """,
         [session, instance]
       )
 
-    {caller && %{user: caller_user, ended: ended_at != nil}, journey && %{journey: journey, session: session_id, user: owner}}
+    {caller && %{user: caller_user, ended: ended_at != nil, signed_in_at: signed_in_at, level: level}, journey && %{journey: journey, session: session_id, user: owner}}
   end
 
   @doc """
@@ -169,23 +171,81 @@ defmodule JourneyAtlas.Store do
   session keeps its first user, and takes none once it has ended.
   """
   def save_session(id, user, at) do
-    [[user, ended_at]] =
+    [[user, ended_at, signed_in_at, level]] =
       query(
         """
         INSERT INTO sessions (id, user_id, created_at) VALUES ($1, $2, $3)
         ON CONFLICT (id) DO UPDATE SET user_id = CASE WHEN sessions.ended_at IS NULL THEN COALESCE(sessions.user_id, excluded.user_id) ELSE sessions.user_id END
-        RETURNING user_id, ended_at
+        RETURNING user_id, ended_at, signed_in_at, sign_in_level
         """,
         [id, user, at]
       )
 
-    %{user: user, ended: ended_at != nil}
+    %{user: user, ended: ended_at != nil, signed_in_at: signed_in_at, level: level}
   end
 
-  @doc "Saves a transition if the instance is still at expected_etag; returns false on a conflict."
-  def update(i, expected, e) do
+  @doc """
+  Saves a transition if the instance is still at expected_etag; returns false on a conflict. With a
+  `change` to the session that acts, both are saved in one transaction, or neither: then
+  `:session_taken` when the session has ended or has another user by now.
+  """
+  def update(i, expected, e, change \\ nil)
+  def update(i, expected, e, nil), do: save(__MODULE__, i, expected, e)
+
+  def update(i, expected, e, change) do
+    result =
+      Postgrex.transaction(__MODULE__, fn conn ->
+        cond do
+          not save(conn, i, expected, e) -> Postgrex.rollback(conn, false)
+          not apply_change(conn, change) -> Postgrex.rollback(conn, :session_taken)
+          true -> true
+        end
+      end)
+
+    case result do
+      {:ok, true} -> true
+      {:error, reason} when reason in [false, :session_taken] -> reason
+    end
+  end
+
+  @doc """
+  Signs a session in, ends it, or both, outside any transition. A change is `%{id, user, sign_in:
+  %{at, level} | nil, ends, at}`. Returns false, with nothing saved, when a sign-in finds that the
+  session has ended or has another user.
+  """
+  def change_session(change), do: apply_change(__MODULE__, change)
+
+  defp apply_change(conn, change) do
+    signed_in =
+      change.sign_in == nil or
+        execute(
+          conn,
+          """
+          INSERT INTO sessions (id, user_id, created_at, signed_in_at, sign_in_level) VALUES ($1, $2, $3, $4, $5)
+          ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, signed_in_at = excluded.signed_in_at, sign_in_level = excluded.sign_in_level
+          WHERE sessions.ended_at IS NULL AND (sessions.user_id IS NULL OR sessions.user_id = excluded.user_id)
+          """,
+          [change.id, change.user, change.at, change.sign_in.at, change.sign_in.level]
+        ).num_rows == 1
+
+    if signed_in and change.ends,
+      do:
+        execute(
+          conn,
+          """
+          INSERT INTO sessions (id, user_id, created_at, ended_at) VALUES ($1, $2, $3, $3)
+          ON CONFLICT (id) DO UPDATE SET ended_at = COALESCE(sessions.ended_at, excluded.ended_at)
+          """,
+          [change.id, change.user, change.at]
+        )
+
+    signed_in
+  end
+
+  defp save(conn, i, expected, e) do
     %{num_rows: n} =
       execute(
+        conn,
         """
         WITH u AS (
           UPDATE instances SET state = $3, context = $4, etag = $5, final = $6, outcome = $7,
@@ -241,6 +301,17 @@ defmodule JourneyAtlas.Store do
       )
 
     n == 1
+  end
+
+  @doc "Tells change streams in every engine process on this database that a session has ended."
+  def announce_ended(session) do
+    execute("SELECT pg_notify($1, $2)", [JourneyAtlas.Changes.ended_channel(), session])
+    :ok
+  rescue
+    e ->
+      require Logger
+      Logger.error("could not announce that a session ended: #{Exception.message(e)}")
+      :error
   end
 
   @doc "Sends notifications on the change channel, in order, in one statement; see JourneyAtlas.Changes.Announcer."
@@ -300,6 +371,6 @@ defmodule JourneyAtlas.Store do
   defp query(sql, args), do: execute(sql, args).rows
 
   # Each statement is prepared once per connection, under a name made from its text, and reused.
-  defp execute(sql, args),
-    do: Postgrex.query!(__MODULE__, sql, args, cache_statement: "s#{:erlang.phash2(sql)}")
+  defp execute(conn \\ __MODULE__, sql, args),
+    do: Postgrex.query!(conn, sql, args, cache_statement: "s#{:erlang.phash2(sql)}")
 end

@@ -148,7 +148,7 @@ Applying event `e` to an instance in state `s`:
 2. If `If-Match` is sent and does not match the current `ETag`: `412`, with the current representation as the body.
 3. If `e` is not in `s.on` or a non-timer `anyState` entry, or `s` is a [call state](#calling-another-journey): `409 event-not-allowed`. Timers cannot be fired by clients.
 4. The request body is a JSON object of bind path to value, such as `{"client.name": "Acme AB"}`. Each key must be the `bind` of an input component in the current view, and each value must match that component's input type (`string`, `number`, `date` as `YYYY-MM-DD`, `array`). A field with `required: true` must be non-empty, unless the transition has `"checkRequired": false`. Otherwise `422 invalid-input` with `errors`. Valid values are written into a copy of the context.
-5. The guard is evaluated on that copy. If it fails: `422 guard-failed`, and nothing is saved.
+5. The guard is evaluated on that copy, and on [the session that acts](#sessions-and-access). If it fails: `422 guard-failed`, and nothing is saved.
 6. If the transition names `invoke`, the side effect runs with the copy. On success its result is merged into the context and the instance moves to `target`. On failure it moves to `onError`, or, without one, the engine answers `502 invoke-failed` and saves nothing. A side effect that has not answered within `INVOKE_TIMEOUT_MS` has failed: the engine stops waiting for it and tries to cancel it, but a request it already sent may still take effect.
 7. If the new state is a decision state, its `always` entries pick the state the instance rests in, as above.
 8. If the state it rests in has `load`, its providers run, as in [Loading data on entering a state](#loading-data-on-entering-a-state).
@@ -177,7 +177,7 @@ The response is the new state's representation.
 | `actions` | Available transitions, each `{ "method": "POST", "href": … }` |
 | `links` | `self`, `journey` and `history`, and `next` once the instance has [gone on to another journey](#going-on-to-another-journey), `call` while it waits for a [journey it called](#calling-another-journey), and `return` once a called instance has ended |
 
-An action is listed when its guard passes on the current context. If the current view has input fields, a guarded action is listed anyway, because the submitted values decide the guard, and it is checked again when the event arrives. Final states, call states and fallback steps have no actions.
+An action is listed when its guard passes on the current context and for the session that reads the step. If the current view has input fields, a guarded action is listed anyway, because the submitted values decide the guard, and it is checked again when the event arrives. Final states, call states and fallback steps have no actions.
 
 Headers: `ETag: "v<n>"` where `n` starts at 1 and grows by one per transition, `Content-Language`, and `Vary: Accept-Language, Journey-Components`.
 
@@ -243,13 +243,13 @@ Without sessions, anyone who can reach the API and has an instance's id can read
 
 The session's id is any text but `system`. It is not a secret, since history shows it, so it must never be the token itself. The user's id is the host's own choice, and must come from a verified sign-in, never from a journey's context.
 
-**Whose an instance is.** An instance belongs to the session it is started in, for good. One started by [`then`](#going-on-to-another-journey) or [`call`](#calling-another-journey) belongs to the session of the instance that led to it, whoever acted. A session has at most one user: the first `identify` gives it is kept, from the session's next request on, and every instance in the session is then that user's. An instance started before sessions were on belongs to no one.
+**Whose an instance is.** An instance belongs to the session it is started in, for good. One started by [`then`](#going-on-to-another-journey) or [`call`](#calling-another-journey) belongs to the session of the instance that led to it, whoever acted. A session has at most one user: the first that `identify` gives it or that signs in is kept, from the session's next request on, and every instance in the session is then that user's. An instance started before sessions were on belongs to no one.
 
 **The access rule.** A caller may use an instance of their own session, or of any session of the same user, so a journey started on the web can go on in the app. A host can replace the rule with `access`, a function given the `action` (`read` for the representation, history and changes, `fire` for an event), the `caller` and the `instance`, each with its session and user. It is not asked about a request without a valid session, or an instance that does not exist.
 
 | Request | Answer |
 | --- | --- |
-| No valid session: none, one that has ended, or one that `identify` says has another user than its first | `401 no-session`, for starting an instance and for every URL of an instance, whether or not it exists |
+| No valid session: none, one that has ended, or one that `identify` says has another user than its own | `401 no-session`, for starting an instance and for every URL of an instance, whether or not it exists |
 | A valid session the rule does not let in | `404 not-found`, the same as for an instance that does not exist |
 | `GET /health` | `403 forbidden`, unless the host's `healthAccess` lets the request in, since it shows every journey's numbers |
 | `GET /journeys` and `GET /journeys/{id}` | As without sessions |
@@ -258,15 +258,44 @@ The [inspector](#inspector) and [authoring](#authoring) endpoints do not ask for
 
 Access is checked first, before a stale `If-Match` is answered with the step or a [fallback](#fallback-steps) pauses the timer. It takes one database read per request to an instance, also in Elixir, which otherwise answers active instances from memory: another process may have ended the session. On the [benchmark](../bench/README.md) with 16 connections, that is about a fifth to a quarter fewer requests a second for the `journey` workload, and three to five tenths fewer for `get`. A change stream checks again at each keep-alive, and ends when it is refused. Representations and history are sent with `Cache-Control: no-store`.
 
-Sessions are stored when they first start an instance:
+**Signing in.** A person often starts a journey unknown and is identified part-way, as with BankID in J-015. The side effect that verifies who they are gets the session that acts, and signs it in with the user's id and, optionally, a level: how strongly they signed in, in the host's own words. From then on every instance in the session is the user's.
+
+```ts
+'bankid.collect': async (ctx, signal, session) => {
+  const person = await collect(ctx, signal);
+  session?.signIn({ user: person.id, level: 'bankid' });
+  return { identity: { name: person.name } };
+},
+```
+
+In Elixir, a side effect that takes `fn ctx, session` returns it with its result, `{:ok, result, sign_in: %{user: id, level: "bankid"}}`. In Java, a `SessionService` calls `session.signIn(id, "bankid")`. With sessions off the session is null (`nil` in Elixir), and so it is for a host that fires an event without giving one.
+
+- The sign-in is saved in the same transaction as the step, or not at all. A side effect that fails or runs out of time signs no one in.
+- A session keeps its user. Signing in as someone else fails the side effect, so the event goes to `onError`, or is answered `502 invoke-failed`. Signing in again as the same user renews the time and level.
+- If, by the time the step is saved, the session has ended or has got another user, as when two people sign in to it at once, nothing is saved and the event is answered `401 no-session`.
+
+**Signing out.** `session.signOut()`, or `sign_out: true` in Elixir, ends the session, saved with the step in the same way. The event itself is answered as usual. After it, the session's requests are refused, while its user reaches the instances from another session. Its open change streams end at once: the process that ended it sends `pg_notify('session_ended', '<session id>')`, and one that misses that ends them at the next keep-alive.
+
+**From the host's own code**, for sign-ins outside any journey: `engine.signIn(session, { user, level })` and `engine.signOut(session)` in Node, `sign_in!/2` and `sign_out/1` in Elixir, and `signIn` and `signOut` on `JourneyAtlas` in Java. Signing in a session that has ended or has another user throws. A host that issues tokens should also replace the session's token at sign-in, so one planted before it is worth nothing after.
+
+**Guards** can read the session as well as the context, such as to ask for a sign-in from the last five minutes before a payment. They get its id, its user, and when and how strongly the user signed in, both null when only `identify` has named the user. Which session that is:
+
+| When | The session a guard sees |
+| --- | --- |
+| An event | The one that acts; in a decision after a side effect, as the side effect left it |
+| A step is drawn, to list its actions | The one that reads it, so two people may be offered different actions on the same version |
+| A called journey returns | The one that ended the called journey, if it has not ended itself |
+| A timer, a preview, or sessions off | None: null |
+
+A guard that asks for a recent sign-in stops holding as time passes, so an action offered with a step may be refused with `422 guard-failed`.
+
+Sessions are stored when they first start an instance, sign in or end:
 
 ```
-sessions (id, user_id, created_at, ended_at)
+sessions (id, user_id, created_at, ended_at, signed_in_at, sign_in_level)
 instances.session_id → sessions.id
 history.actor: the session that acted, or "system" for a timer
 ```
-
-Setting `ended_at` ends a session: its requests are refused, while its user reaches the instances from another session. The engines have no call for that yet, so a host ends one by no longer returning it from `identify`.
 
 The engine's own functions, such as `start` and `fire`, do not check access: a host that calls them answers for who it acts for. To start an instance for someone, such as when a bank's monitoring asks a customer about a payment, it gives the session and user the instance is for: `openSession` and then `start` with the `session` in Node, `open_session!/1` and `start/5` in Elixir, and `JourneyAtlas.start` with a `Caller` in Java.
 
@@ -284,12 +313,12 @@ data: {"etag":"\"v3\""}
 
 ```
 
-Versions only grow within a stream, and when several transitions come close together a client may see only the last. Every 15 seconds the engine sends a comment line, `: keep-alive`, so proxies keep the connection open and the engine notices a client that has gone. The stream does not end when the journey finishes: a client closes it when it no longer needs it. A client that reconnects gets the current version first, so it catches up on anything it missed.
+Versions only grow within a stream, and when several transitions come close together a client may see only the last. Every 15 seconds the engine sends a comment line, `: keep-alive`, so proxies keep the connection open and the engine notices a client that has gone. The stream ends when the [session](#sessions-and-access) that opened it does, but not when the journey finishes: a client closes it when it no longer needs it. A client that reconnects gets the current version first, so it catches up on anything it missed.
 
 Changes travel through Postgres, so streams follow transitions saved by any process on the same database, even one of another engine:
 
 - **Announcing.** After a transition is committed, the process that saved it sends `pg_notify('instance_changes', '<instance id> <etag>')` in a transaction of its own. A notification inside the transition's transaction would make Postgres commit notifying transactions one at a time: on the local Postgres, 32 connections went from about 2,700 commits a second to 190. On its own, it writes nothing to disk and cost nothing measurable. Node sends it in the same round trip as the `COMMIT` when it saved under the row lock, and hands it to an announcer otherwise. Elixir and Java always hand it to one announcer. An announcer sends whatever has piled up as one statement, so under load many transitions share one.
-- **Listening.** A process listens on `instance_changes` only while it has a stream open, because Postgres delivers every notification to every listening connection. With one Node worker per CPU always listening, the journey benchmark ran about a tenth slower with no stream open.
+- **Listening.** A process listens on `instance_changes`, and on `session_ended`, only while it has a stream open, because Postgres delivers every notification to every listening connection. With one Node worker per CPU always listening, the journey benchmark ran about a tenth slower with no stream open.
 - **Catching up.** A process that stops between the commit and the notification leaves the change unannounced, so each stream also reads the instance's version when it sends a keep-alive: a change reaches a client within 15 seconds at the latest.
 
 On the journey benchmark, with 1 and 16 connections, throughput moved by between −8 % and +3 % per engine, where two runs of the same code differ by about 4 %.
@@ -566,6 +595,17 @@ J-902, in [`conformance/journeys`](../conformance/journeys/J-902.json), checks l
 | --- | --- |
 | `conformance.count` | Returns `{ "loaded": { "count": <loaded.count + 1> } }`, counting from 0. Fails when `mode` is `fail-start` |
 | `conformance.check` | Returns `{ "loaded": { "checked": true } }`. Fails when `mode` is `fail` |
+
+### Guards and side effects for J-910
+
+J-910 and J-911, in [`conformance/journeys`](../conformance/journeys), check signing in and out. They run only in the conformance suite: `conformance.signIn` believes whatever name it is given.
+
+| Name | Rule |
+| --- | --- |
+| `conformance.signIn` | Signs the session in as the user in `who`, with the level in `level`, and returns `{ "signedIn": true }`. Fails without a session. With `level` `slow` it takes 0.1 s, and with `too-slow` 1 s, longer than the suite's `INVOKE_TIMEOUT_MS` |
+| `conformance.signOut` | Signs the session out, if there is one |
+| `signedInRecently` | The session signed in less than 3 s ago |
+| `signedInStrongly` | The session's level is `strong` |
 
 ### Guards and side effects for J-014
 

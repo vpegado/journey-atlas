@@ -161,6 +161,32 @@ export interface Caller {
   user?: string | null;
 }
 
+/** The session that acts or reads, as guards and side effects see it. */
+export interface Session {
+  id: string;
+  /** The person signed in, or null while the session is anonymous. */
+  user: string | null;
+  /** When they last signed in, in milliseconds since 1970; null when the engine was not told, as when only `identify` names the user. */
+  signedInAt: number | null;
+  /** How strongly they signed in, in the host's own words, such as `bankid`; null when not told. */
+  level: string | null;
+}
+
+/** A verified sign-in. */
+export interface SignIn {
+  /** The person, by an id of the host's choosing: the one `identify` uses for them. */
+  user: string;
+  level?: string | null;
+}
+
+/** The session that acts, which a side effect can sign in or out. Either is saved with the step, or not at all. */
+export interface ActingSession extends Readonly<Session> {
+  /** Signs the session in, or in again. Throws when it has another user, which fails the side effect unless caught. */
+  signIn(signIn: SignIn): void;
+  /** Ends the session: its later requests are refused, and its open change streams end. */
+  signOut(): void;
+}
+
 /** What an access rule decides on. */
 export interface AccessRequest {
   /** `read` for the step, its history and its changes; `fire` for an event. */
@@ -198,20 +224,23 @@ export interface FallbackEvent {
 
 export type AnalyticsEvent = TransitionEvent | FallbackEvent;
 
-/** A named rule a transition or decision checks. Pure: it reads only the context. */
-export type Guard = (context: JsonObject) => boolean;
+/**
+ * A named rule a transition or decision checks. It only reads: the context, and the session that acts
+ * or, when a step is drawn, reads. That is null with sessions off, for a timer and in previews.
+ */
+export type Guard = (context: JsonObject, session: Session | null) => boolean;
 /**
  * A side effect a transition names with `invoke`. It returns the part of the context to merge, or
  * throws to fail. The signal aborts when the engine stops waiting, after `invokeTimeoutMs`: pass
- * it to fetch and the like.
+ * it to fetch and the like. The session is the one that acts, or null with sessions off.
  */
-export type Service = (context: JsonObject, signal: AbortSignal) => Promise<JsonObject | undefined>;
+export type Service = (context: JsonObject, signal: AbortSignal, session: ActingSession | null) => Promise<JsonObject | undefined>;
 /**
  * A context data provider a state names with `load`. It runs each time an instance comes to rest
  * in that state, with the same contract as a side effect, but should only read: it can run more
  * than once for the same state.
  */
-export type Provider = Service;
+export type Provider = (context: JsonObject, signal: AbortSignal) => Promise<JsonObject | undefined>;
 
 export interface Registry {
   guards: Record<string, Guard>;

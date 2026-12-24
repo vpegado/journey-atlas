@@ -164,18 +164,18 @@ defmodule JourneyAtlas.Router do
       {body, conn} = read_json(conn)
       context = Engine.client_context!(journey, body)
       session = caller && Engine.open_session!(caller)
-      instance = Engine.start(id, context, channel(conn), client(conn), session: session)
+      instance = Engine.start(id, context, channel(conn), client(conn), session: session && session.id)
 
       conn
       |> put_resp_header("location", "#{base()}/journeys/#{id}/instances/#{instance.id}")
-      |> send_instance(201, instance)
+      |> send_instance(201, instance, session)
     end)
   end
 
   get "/journeys/:id/instances/:iid" do
     respond(conn, fn ->
-      allow!(conn, id, iid, :read)
-      send_instance(conn, 200, Engine.get!(id, iid))
+      session = allow!(conn, id, iid, :read)
+      send_instance(conn, 200, Engine.get!(id, iid), session)
     end)
   end
 
@@ -230,14 +230,14 @@ defmodule JourneyAtlas.Router do
 
   post "/journeys/:id/instances/:iid/events/:event" do
     respond(conn, fn ->
-      caller = allow!(conn, id, iid, :fire)
+      session = allow!(conn, id, iid, :fire)
       {body, conn} = read_json(conn)
       if_match = conn |> get_req_header("if-match") |> List.first()
-      opts = %{if_match: if_match, channel: channel(conn), client: client(conn), actor: caller && caller.session}
+      opts = %{if_match: if_match, channel: channel(conn), client: client(conn), session: session}
 
-      case Engine.fire(id, iid, event, body || %{}, opts) do
-        {:ok, instance} -> send_instance(conn, 200, instance)
-        {:precondition_failed, instance} -> send_instance(conn, 412, instance)
+      case Engine.step(id, iid, event, body || %{}, opts) do
+        {:ok, instance, session} -> send_instance(conn, 200, instance, session)
+        {:precondition_failed, instance} -> send_instance(conn, 412, instance, session)
       end
     end)
   end
@@ -308,7 +308,6 @@ defmodule JourneyAtlas.Router do
   defp allow!(conn, id, iid, action) do
     caller = caller!(conn)
     if caller, do: Engine.authorize!(caller, id, iid, action)
-    caller
   end
 
   # With sessions on, what one person sees must not be kept for the next.
@@ -370,15 +369,16 @@ defmodule JourneyAtlas.Router do
     unless accepts?(conn, @event_stream),
       do: raise(Problem.new(406, "not-acceptable", "Not acceptable", "This resource is served as text/event-stream"))
 
-    caller = allow!(conn, id, iid, :read)
-    Changes.subscribe(iid)
+    caller = caller!(conn)
+    if caller, do: Engine.authorize!(caller, id, iid, :read)
+    Changes.subscribe(iid, caller && caller.session)
 
     instance =
       try do
         Engine.get!(id, iid)
       rescue
         e ->
-          Changes.unsubscribe(iid)
+          Changes.unsubscribe(iid, caller && caller.session)
           reraise e, __STACKTRACE__
       end
 
@@ -395,7 +395,7 @@ defmodule JourneyAtlas.Router do
   defp stream_changes(conn, id, iid, caller, due, last, etag) when etag > last do
     case chunk(conn, "event: change\ndata: #{JSON.encode!(%{"etag" => "\"v#{etag}\""})}\n\n") do
       {:ok, conn} -> stream_changes(conn, id, iid, caller, due, etag, etag)
-      {:error, _} -> done_streaming(conn, iid)
+      {:error, _} -> done_streaming(conn, iid, caller)
     end
   end
 
@@ -403,6 +403,9 @@ defmodule JourneyAtlas.Router do
     receive do
       {:instance_changed, ^iid, etag} ->
         stream_changes(conn, id, iid, caller, due, last, etag)
+
+      :session_ended ->
+        done_streaming(conn, iid, caller)
     after
       # Due whether or not the instance changes, since access is checked again then.
       max(0, due - System.monotonic_time(:millisecond)) ->
@@ -410,7 +413,7 @@ defmodule JourneyAtlas.Router do
              etag when is_integer(etag) <- current_etag(id, iid, caller, last) do
           stream_changes(conn, id, iid, caller, next_keep_alive(), last, etag)
         else
-          _ -> done_streaming(conn, iid)
+          _ -> done_streaming(conn, iid, caller)
         end
     end
   end
@@ -426,8 +429,8 @@ defmodule JourneyAtlas.Router do
     _ -> last
   end
 
-  defp done_streaming(conn, iid) do
-    Changes.unsubscribe(iid)
+  defp done_streaming(conn, iid, caller) do
+    Changes.unsubscribe(iid, caller && caller.session)
     conn
   end
 
@@ -498,8 +501,8 @@ defmodule JourneyAtlas.Router do
   end
 
   # The representation, with the instance settled for a fallback step: see Engine.settle_fallback/4.
-  defp represent(instance, locale, channel, client, components) do
-    representation = Engine.representation(instance, locale, channel, components)
+  defp represent(instance, locale, channel, client, components, session) do
+    representation = Engine.representation(instance, locale, channel, components, session)
     Engine.settle_fallback(instance, representation["fallback"], channel, client)
     representation
   end
@@ -524,7 +527,7 @@ defmodule JourneyAtlas.Router do
     end
   end
 
-  defp send_instance(conn, status, instance) do
+  defp send_instance(conn, status, instance, session) do
     journey = Engine.definition_for(instance)
     accept_language = conn |> get_req_header("accept-language") |> List.first()
     locale = Copy.negotiate(accept_language, journey.locales, Engine.runtime().default_locale)
@@ -534,7 +537,7 @@ defmodule JourneyAtlas.Router do
     |> put_resp_header("content-language", locale)
     |> put_resp_header("vary", @vary)
     |> personal()
-    |> send_json(status, represent(instance, locale, channel(conn), client(conn), components(conn)))
+    |> send_json(status, represent(instance, locale, channel(conn), client(conn), components(conn), session))
   end
 
   defp send_json(conn, status, body) do

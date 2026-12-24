@@ -86,10 +86,38 @@ test("an instance the host starts for a user is theirs, and one from before sess
   await serve({}, async (base, { engine }) => {
     const kim = { 'x-session': 's1', 'x-user': 'kim' };
     const session = await engine.openSession({ session: 'from-the-host', user: 'kim' });
-    const theirs = await engine.start('T-1', undefined, 'web', null, { session });
+    const theirs = await engine.start('T-1', undefined, 'web', null, { session: session.id });
     assert.equal((await fetch(`${base}/journeys/T-1/instances/${theirs.id}`, { headers: kim })).status, 200);
     const nobodys = await engine.start('T-1', undefined, 'web');
     assert.equal((await fetch(`${base}/journeys/T-1/instances/${nobodys.id}`, { headers: kim })).status, 404);
+  });
+});
+
+test('a host signs a session in and out itself, and signing out ends its streams at once', async () => {
+  await serve({}, async (base, { engine }) => {
+    const s1 = { 'x-session': 's1' };
+    const started = await (await fetch(`${base}/journeys/T-1/instances`, { method: 'POST', headers: s1 })).json();
+    const url = base + started.links.self.href;
+    await engine.signIn('s1', { user: 'kim', level: 'bankid' });
+    const session = await engine.openSession({ session: 's1' });
+    assert.deepEqual([session.user, session.level], ['kim', 'bankid']);
+    assert.ok(Math.abs(Date.now() - session.signedInAt!) < 5_000);
+    await assert.rejects(engine.signIn('s1', { user: 'robin' }), { status: 401 });
+    await assert.rejects(engine.signIn('s1', { user: '' }), TypeError);
+    // Another session of the same user keeps its stream.
+    const [mine, others] = await Promise.all([fetch(`${url}/changes`, { headers: s1 }), fetch(`${url}/changes`, { headers: { 'x-session': 's2', 'x-user': 'kim' } })]);
+    const at = Date.now();
+    await engine.signOut('s1');
+    await mine.text();
+    assert.ok(Date.now() - at < 5_000, 'before the next keep-alive');
+    assert.equal((await fetch(url, { headers: s1 })).status, 401);
+    await assert.rejects(engine.signIn('s1', { user: 'kim' }), { status: 401 });
+    const reader = others.body!.getReader();
+    assert.equal((await reader.read()).done, false);
+    await reader.cancel();
+    // A session that has started nothing can be ended too.
+    await engine.signOut('s3');
+    assert.equal((await fetch(url, { headers: { 'x-session': 's3', 'x-user': 'kim' } })).status, 401);
   });
 });
 

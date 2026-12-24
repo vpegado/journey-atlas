@@ -77,10 +77,9 @@ class JourneyController {
      * Checked before an instance is read or its body answered, since reading a step can pause its
      * timer and a 412 holds the whole step.
      */
-    private Caller allow(HttpServletRequest req, String id, String iid, Access.Action action) throws java.sql.SQLException {
+    private Session allow(HttpServletRequest req, String id, String iid, Access.Action action) throws java.sql.SQLException {
         Caller caller = caller(req);
-        if (caller != null) engine.authorize(caller, id, iid, action);
-        return caller;
+        return caller == null ? null : engine.authorize(caller, id, iid, action);
     }
 
     /** With sessions on, what one person sees must not be kept for the next. */
@@ -242,10 +241,11 @@ class JourneyController {
         Caller caller = caller(req);
         Journey journey = engine.journey(id);
         Map<String, Object> context = Engine.clientContext(journey, readJson(req));
-        String session = caller == null ? null : engine.openSession(caller);
-        Instance instance = engine.start(id, context, new Engine.Who(channel(req), client(req), session), null, session);
+        Session session = caller == null ? null : engine.openSession(caller);
+        String owner = session == null ? null : session.id();
+        Instance instance = engine.start(id, context, new Engine.Who(channel(req), client(req), owner), null, owner);
         res.setHeader("Location", base + "/journeys/" + id + "/instances/" + instance.id());
-        sendInstance(req, res, 201, instance);
+        sendInstance(req, res, 201, instance, session);
     }
 
     @GetMapping("/journeys/{id}/instances/{iid}")
@@ -253,8 +253,8 @@ class JourneyController {
             throws Exception {
         String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
-        allow(req, id, iid, Access.Action.READ);
-        sendInstance(req, res, 200, engine.get(id, iid));
+        Session session = allow(req, id, iid, Access.Action.READ);
+        sendInstance(req, res, 200, engine.get(id, iid), session);
     }
 
     @GetMapping("/journeys/{id}/instances/{iid}/history")
@@ -275,8 +275,9 @@ class JourneyController {
         if (!accepts(req, EVENT_STREAM)) {
             throw new Problem(406, "not-acceptable", "Not acceptable", "This resource is served as text/event-stream");
         }
-        Caller caller = allow(req, id, iid, Access.Action.READ);
-        SseEmitter emitter = changes.open(iid, () -> engine.get(id, iid).etag(), () -> {
+        Caller caller = caller(req);
+        if (caller != null) engine.authorize(caller, id, iid, Access.Action.READ);
+        SseEmitter emitter = changes.open(iid, caller == null ? null : caller.session(), () -> engine.get(id, iid).etag(), () -> {
             if (caller != null) engine.authorize(caller, id, iid, Access.Action.READ);
         });
         res.setHeader("Cache-Control", "no-store");
@@ -288,14 +289,14 @@ class JourneyController {
             HttpServletResponse res) throws Exception {
         String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
-        Caller caller = allow(req, id, iid, Access.Action.FIRE);
+        Session session = allow(req, id, iid, Access.Action.FIRE);
         Object body = readJson(req);
         try {
-            Instance instance = engine.fire(id, iid, event, body == null ? new LinkedHashMap<>() : body,
-                    req.getHeader("If-Match"), new Engine.Who(channel(req), client(req), caller == null ? null : caller.session()));
-            sendInstance(req, res, 200, instance);
+            Engine.Stepped stepped = engine.fire(id, iid, event, body == null ? new LinkedHashMap<>() : body,
+                    req.getHeader("If-Match"), new Engine.Who(channel(req), client(req), session == null ? null : session.id()), session);
+            sendInstance(req, res, 200, stepped.instance(), stepped.session());
         } catch (Problem.PreconditionFailed e) {
-            sendInstance(req, res, 412, e.instance);
+            sendInstance(req, res, 412, e.instance, session);
         }
     }
 
@@ -406,14 +407,14 @@ class JourneyController {
         return c == null || c.isEmpty() ? "unknown" : c;
     }
 
-    private void sendInstance(HttpServletRequest req, HttpServletResponse res, int status, Instance instance) throws IOException {
+    private void sendInstance(HttpServletRequest req, HttpServletResponse res, int status, Instance instance, Session session) throws IOException {
         Journey journey = engine.definitionFor(instance);
         String locale = Copy.negotiate(req.getHeader("Accept-Language"), journey.locales(), engine.options.defaultLocale());
         res.setHeader("ETag", Engine.etag(instance));
         res.setHeader("Content-Language", locale);
         res.setHeader("Vary", VARY);
         personal(res);
-        Map<String, Object> representation = engine.representation(instance, locale, channel(req), components(req));
+        Map<String, Object> representation = engine.representation(instance, locale, channel(req), components(req), session);
         // A fallback step is recorded once, and pauses the instance's timer.
         try {
             @SuppressWarnings("unchecked")

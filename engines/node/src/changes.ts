@@ -5,12 +5,16 @@
 import pg from 'pg';
 
 export const CHANNEL = 'instance_changes';
+/** Told the id of each session that ends, so its open streams end too. */
+export const ENDED_CHANNEL = 'session_ended';
 
 /** How often a stream sends a keep-alive comment and reads the instance's version again. */
 export const KEEP_ALIVE_MS = 15_000;
 
-/** One open stream: told each newer version of its instance, and ended when the engine stops. */
+/** One open stream: told each newer version of its instance, and ended when its session does or the engine stops. */
 export interface Subscriber {
+  /** The session that follows the instance; null with sessions off. */
+  session: string | null;
   change(etag: number): void;
   end(): void;
 }
@@ -72,13 +76,13 @@ export class Changes {
 
   private listen(): Promise<void> {
     if (this.closed) return Promise.reject(new Error('the engine is stopping'));
-    this.listening ??= this.connect().then((client) => client.query(`LISTEN ${CHANNEL}`)).then(() => undefined);
+    this.listening ??= this.connect().then((client) => client.query(`LISTEN ${CHANNEL}; LISTEN ${ENDED_CHANNEL}`)).then(() => undefined);
     return this.listening;
   }
 
   private unlisten(): void {
     this.listening = null;
-    this.client?.query(`UNLISTEN ${CHANNEL}`).catch(() => undefined);
+    this.client?.query(`UNLISTEN ${CHANNEL}; UNLISTEN ${ENDED_CHANNEL}`).catch(() => undefined);
   }
 
   private async connect(): Promise<pg.Client> {
@@ -96,7 +100,7 @@ export class Changes {
     };
     client.on('error', lost);
     client.on('end', () => lost());
-    client.on('notification', (n) => this.notified(n.payload ?? ''));
+    client.on('notification', (n) => (n.channel === ENDED_CHANNEL ? this.ended(n.payload ?? '') : this.notified(n.payload ?? '')));
     this.client = client;
     try {
       await client.connect();
@@ -105,6 +109,10 @@ export class Changes {
       throw e;
     }
     return client;
+  }
+
+  private ended(session: string): void {
+    for (const set of this.subscribers.values()) for (const s of set) if (s.session === session) s.end();
   }
 
   // The payload is "<instance id> <etag>".

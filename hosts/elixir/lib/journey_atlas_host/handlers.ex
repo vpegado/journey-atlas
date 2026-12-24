@@ -25,6 +25,11 @@ defmodule JourneyAtlasHost.Handlers do
 
   def guards do
     %{
+      # The conformance suite's J-910 and J-911. See "Guards and side effects for J-910" in engines/README.md.
+      "signedInRecently" => fn _ctx, session ->
+        session != nil and session.signed_in_at != nil and System.system_time(:millisecond) - session.signed_in_at < 3000
+      end,
+      "signedInStrongly" => fn _ctx, session -> session != nil and session.level == "strong" end,
       "clientIsValid" => fn ctx ->
         name = Util.get_path(ctx, "client.name")
         email = Util.get_path(ctx, "client.email")
@@ -62,6 +67,19 @@ defmodule JourneyAtlasHost.Handlers do
   @doc "Side effects return {:ok, result_to_merge} or {:error, reason}."
   def services do
     %{
+      # The conformance suite's J-910: signs in whoever the form names, which only a test may do.
+      "conformance.signIn" => fn ctx, session ->
+        case ctx["level"] do
+          "slow" -> Process.sleep(100)
+          "too-slow" -> Process.sleep(1000)
+          _ -> :ok
+        end
+
+        if session,
+          do: {:ok, %{"signedIn" => true}, sign_in: %{user: ctx["who"], level: ctx["level"]}},
+          else: {:error, "sessions are off"}
+      end,
+      "conformance.signOut" => fn _ctx, session -> if session, do: {:ok, %{}, sign_out: true}, else: {:ok, %{}} end,
       # Stand-in for the invoicing service.
       "invoices.send" => fn ctx ->
         email = to_string(Util.get_path(ctx, "client.email") || "")

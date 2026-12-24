@@ -2,7 +2,7 @@ import { setup } from 'xstate';
 import type { AnyStateMachine } from 'xstate';
 import type { Copy } from './copy.ts';
 import type { Found, Schemas } from './schemas.ts';
-import type { Call, Json, JsonObject, Journey, Registry, Stage, State, TextRef, Timer, Transition, ViewNode } from './types.ts';
+import type { Call, Json, JsonObject, Journey, Registry, Session, Stage, State, TextRef, Timer, Transition, ViewNode } from './types.ts';
 import { checkHealth } from './health.ts';
 import { isPlainObject, parseDuration } from './util.ts';
 
@@ -419,15 +419,14 @@ export function definitionOf(journey: Journey): JsonObject {
   return def;
 }
 
-// The XState machine the interpreter drives. A transition that invokes a side effect also gets an
-// internal "<event>:error" transition to its onError state; timers are root-level events.
+// The XState machine that checks an event's guard and fires timers, which are root-level events.
 function buildMachine(journey: Omit<Journey, 'machine'>, registry: Registry): AnyStateMachine {
   type XTransition = { target: string; guard?: string };
-  const guards: Record<string, (args: { context: JsonObject }) => boolean> = {};
+  const guards: Record<string, (args: { context: JsonObject; event: { session?: Session | null } }) => boolean> = {};
   const toX = (t: Transition, prefix = ''): XTransition => {
     if (t.guard) {
       const guard = registry.guards[t.guard]!;
-      guards[t.guard] = ({ context }) => guard(context);
+      guards[t.guard] = ({ context, event }) => guard(context, event.session ?? null);
       return { target: prefix + t.target, guard: t.guard };
     }
     return { target: prefix + t.target };
@@ -441,14 +440,12 @@ function buildMachine(journey: Omit<Journey, 'machine'>, registry: Registry): An
     const on: Record<string, XTransition> = {};
     for (const [event, t] of Object.entries(s.on)) {
       on[event] = toX(t);
-      if (t.onError) on[`${event}:error`] = { target: t.onError };
     }
     states[s.name] = { on };
   }
   const rootOn: Record<string, XTransition> = {};
   for (const [event, t] of Object.entries(journey.anyEvents)) {
     rootOn[event] = toX(t, '.');
-    if (t.onError) rootOn[`${event}:error`] = { target: `.${t.onError}` };
   }
   for (const t of journey.timers) rootOn[t.event] = { target: `.${t.target}` };
   // The machine's shape comes from data, so XState cannot type it statically.

@@ -2,7 +2,7 @@
 
 `@journey-atlas/engine`: the journey runtime as a library for Node 24 or later. A host project provides everything that is particular to it: the journeys, its design system's component schemas, its copy, the guards, side effects and context data providers the journeys name, and a Postgres database. The library validates the journeys, runs them, and returns a request handler that the host mounts in its own HTTP server. The engine follows the [contract](../README.md#contract) shared by all three engines.
 
-XState v5 is the interpreter. Each journey compiles to an XState machine with named guards. The engine restores an instance's snapshot from Postgres, asks the machine which actions are available with `can()`, and applies events with XState's pure `transition()` function. A transition that invokes a side effect also gets an internal `<event>:error` transition to its `onError` state.
+XState v5 is the interpreter. Each journey compiles to an XState machine with named guards. The engine restores an instance's snapshot from Postgres, asks the machine with `can()` which actions are available and whether an event may happen, and fires timers with XState's pure `transition()` function. After an event's side effect has run, the engine goes to the transition's `target` or `onError` itself, so its guard is checked once, before the side effect.
 
 This repository's own host, which serves J-014 to J-019 with the design system in this repository, is in [`hosts/node`](../../hosts/node/).
 
@@ -62,7 +62,7 @@ To shut down, call `atlas.stop()` first, which stops the timer sweeper and ends 
 | `journeys` | Journey definitions, as their JSON files hold them, or as `{ source, definition }`, where `source` prefixes the definition's validation errors. `readJourneyDirs(dirs)` reads every `*.json` in the folders |
 | `components` | The component schemas of your design system, as JSON objects in the format of [`schemas/component.schema.json`](../../schemas/component.schema.json). Views are validated against these and nothing else, so the engine knows no component of its own. `readJsonDir(dir)` reads a folder of them |
 | `copy` | Copy catalogs, merged in order. See [Copy](../README.md#copy). `readCopyFiles(files)` reads them |
-| `guards` | `(context) => boolean`, by the names journeys use in `guard` |
+| `guards` | `(context, session) => boolean`, by the names journeys use in `guard`. `session` is who acts or reads, or null |
 | `services` | Side effects, by the names transitions use in `invoke`. See [Calling other services](../README.md#calling-other-services) |
 | `providers` | Context data providers, by the names states use in `load`. See [Loading data on entering a state](../README.md#loading-data-on-entering-a-state) |
 | `databaseUrl` | Postgres, where instances live. The engine creates its tables |
@@ -90,7 +90,7 @@ A journey that names a guard, side effect, provider or component the host has no
 | `poolSize` | `10` | Most database connections |
 | `logger` | `console` | `{ warn(message), error(message, error) }` |
 
-`atlas.engine` starts instances, applies events and reads them without HTTP: `start`, `fire`, `get`, `history` and `representation`. These do not check access; `openSession` and `authorize` do what the handler does with a caller.
+`atlas.engine` starts instances, applies events and reads them without HTTP: `start`, `fire`, `get`, `history` and `representation`. These do not check access; `openSession` and `authorize` do what the handler does with a caller, and return the session to pass to `fire`. `signIn` and `signOut` sign a session in and out: see [Sessions and access](../README.md#sessions-and-access).
 
 ## Processes
 

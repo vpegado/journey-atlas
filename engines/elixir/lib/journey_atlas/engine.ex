@@ -234,12 +234,52 @@ defmodule JourneyAtlas.Engine do
   @doc """
   Stores a caller's session, if it is new, so instances can be started in it. Refuses one that has
   ended or belongs to another user with 401. The caller is `%{session: id, user: id | nil}`. Returns
-  the session's id.
+  the session: `%{id, user, signed_in_at, level}`.
   """
   def open_session!(caller) do
     {session, _} = Store.access(caller.session, nil)
     recognise!(caller, session, true)
-    caller.session
+  end
+
+  @doc """
+  Signs a session in from the host's own code, as after a sign-in outside any journey. The host
+  answers for having verified it. Refuses a session that has ended or has another user with 401.
+  """
+  def sign_in!(session, sign_in) do
+    {:ok, user, level} = with {:error, reason} <- check_sign_in(sign_in), do: raise(ArgumentError, reason)
+    now = now()
+
+    if Store.change_session(%{id: session, user: user, sign_in: %{at: now, level: level}, ends: false, at: iso(now)}),
+      do: :ok,
+      else: raise(no_session())
+  end
+
+  @doc "Ends a session from the host's own code: its requests are refused, and its open change streams end."
+  def sign_out(session) do
+    Store.change_session(%{id: session, user: nil, sign_in: nil, ends: true, at: iso(now())})
+    Store.announce_ended(session)
+    :ok
+  end
+
+  defp check_sign_in(sign_in) do
+    user = sign_in[:user]
+    level = sign_in[:level]
+
+    cond do
+      not is_binary(user) or user == "" -> {:error, "signing in needs a user id"}
+      level != nil and not is_binary(level) -> {:error, "a sign-in's level is text or nil"}
+      true -> {:ok, user, level}
+    end
+  end
+
+  # The session a history entry says acted, if it still can.
+  defp session_of(actor) when actor in [nil, "system"], do: nil
+
+  defp session_of(actor) do
+    case Store.access(actor, nil) do
+      {%{ended: false} = s, _} -> %{id: actor, user: s.user, signed_in_at: s.signed_in_at, level: s.level}
+      _ -> nil
+    end
   end
 
   @doc """
@@ -247,15 +287,15 @@ defmodule JourneyAtlas.Engine do
   session has ended or belongs to another user, and otherwise the same 404 for an instance they may
   not see as for one that does not exist. Read from the database on every request, since another
   process may have ended the session. `get!/2`, `fire/5` and `history/2` do not check: the plug
-  calls this first, and a host that calls them itself answers for who it acts for.
+  calls this first, and a host that calls them itself answers for who it acts for. Returns the session.
   """
   def authorize!(caller, journey_id, id, action) do
     {session, instance} = Store.access(caller.session, id)
     known = recognise!(caller, session, false)
 
     with %{journey: ^journey_id} <- instance,
-         true <- runtime().access.(%{action: action, caller: known, instance: Map.put(instance, :id, id)}) do
-      :ok
+         true <- runtime().access.(%{action: action, caller: %{session: known.id, user: known.user}, instance: Map.put(instance, :id, id)}) do
+      known
     else
       _ -> raise no_instance(journey_id, id)
     end
@@ -270,7 +310,7 @@ defmodule JourneyAtlas.Engine do
 
     if session != nil and (session.ended or (user != nil and session.user != user)), do: raise(no_session())
 
-    %{session: caller.session, user: user || (session && session.user)}
+    %{id: caller.session, user: user || (session && session.user), signed_in_at: session && session.signed_in_at, level: session && session.level}
   end
 
   def history(journey_id, id) do
@@ -278,8 +318,20 @@ defmodule JourneyAtlas.Engine do
     Store.history(id)
   end
 
-  @doc "Fires an event through the instance's process. Returns {:ok, instance} or {:precondition_failed, instance}."
+  @doc """
+  Fires an event through the instance's process. Returns {:ok, instance} or {:precondition_failed,
+  instance}. `opts` has `:if_match`, `:channel`, `:client`, and `:session`, the one that acts, as
+  `open_session!/1` and `authorize!/4` return it.
+  """
   def fire(journey_id, id, event, body, opts) do
+    with {:ok, instance, _session} <- step(journey_id, id, event, body, opts), do: {:ok, instance}
+  end
+
+  @doc """
+  As `fire/5`, but returns {:ok, instance, session}, with the session that acted as the event left
+  it, nil once it has ended: the one to draw the next step for.
+  """
+  def step(journey_id, id, event, body, opts) do
     journey!(journey_id)
     current = get!(journey_id, id)
 
@@ -290,10 +342,10 @@ defmodule JourneyAtlas.Engine do
       {:error, %Problem{} = p} ->
         raise p
 
-      {:ok, updated} ->
+      {:ok, updated, session} ->
         settle_calls(updated)
         # A called journey that ended at once has already moved this instance on.
-        {:ok, if(Map.get(updated, :call), do: get!(journey_id, id), else: updated)}
+        {:ok, if(Map.get(updated, :call), do: get!(journey_id, id), else: updated), session}
 
       other ->
         other
@@ -353,7 +405,7 @@ defmodule JourneyAtlas.Engine do
       context = copy_paths(taken.context, called.context, instance.context)
       ended = List.last(Store.history(called.id))
 
-      with {:ok, target, context} <- arrive(journey, decide(journey, taken.target, context), context) do
+      with {:ok, target, context} <- arrive(journey, decide(journey, taken.target, context, session_of(ended["actor"])), context) do
         commit(journey, instance, "return:#{called.outcome}", target, context, %{channel: ended["channel"], client: ended["client"], actor: ended["actor"]})
       end
     end
@@ -366,6 +418,7 @@ defmodule JourneyAtlas.Engine do
     state = journey.states[instance.state]
     # An instance waiting for a journey it called takes no events: that journey does.
     tr = if state.call == nil, do: Map.get(state.on, event) || Map.get(journey.any_events, event)
+    session = Map.get(opts, :session)
 
     cond do
       instance.final ->
@@ -382,10 +435,13 @@ defmodule JourneyAtlas.Engine do
 
       true ->
         with {:ok, candidate} <- apply_inputs(state, tr, instance.context, body),
-             :ok <- check_guard(tr, event, candidate),
-             {:ok, target, context} <- run_invoke(tr, candidate),
-             {:ok, target, context} <- arrive(journey, decide(journey, target, context), context) do
-          commit(journey, instance, event, target, context, %{channel: opts.channel, client: Map.get(opts, :client), actor: Map.get(opts, :actor)})
+             :ok <- check_guard(tr, event, candidate, session),
+             {:ok, target, context, change} <- run_invoke(tr, candidate, session),
+             session = after_change(session, change),
+             {:ok, target, context} <- arrive(journey, decide(journey, target, context, session), context),
+             who = %{channel: opts.channel, client: Map.get(opts, :client), actor: get_in(opts, [:session, :id])},
+             {:ok, updated} <- commit(journey, instance, event, target, context, who, change) do
+          {:ok, updated, session}
         end
     end
   end
@@ -437,11 +493,16 @@ defmodule JourneyAtlas.Engine do
 
   defp check_input(type, _v), do: "has unknown input type \"#{type}\""
 
-  defp guard_passes?(%{guard: nil}, _ctx), do: true
-  defp guard_passes?(%{guard: guard}, ctx), do: runtime().registry.guards[guard].(ctx)
+  # The session is the one that acts or reads; nil with sessions off, for a timer and in previews.
+  defp guard_passes?(%{guard: nil}, _ctx, _session), do: true
+  defp guard_passes?(%{guard: guard}, ctx, session), do: run_handler(runtime().registry.guards[guard], ctx, session)
 
-  defp check_guard(tr, event, ctx) do
-    if guard_passes?(tr, ctx),
+  # A guard or side effect that does not need the session takes only the context.
+  defp run_handler(fun, ctx, session) when is_function(fun, 2), do: fun.(ctx, session)
+  defp run_handler(fun, ctx, _session), do: fun.(ctx)
+
+  defp check_guard(tr, event, ctx, session) do
+    if guard_passes?(tr, ctx, session),
       do: :ok,
       else:
         {:error,
@@ -449,22 +510,55 @@ defmodule JourneyAtlas.Engine do
            %{"guard" => tr.guard})}
   end
 
-  defp run_invoke(%{invoke: nil} = tr, ctx), do: {:ok, tr.target, ctx}
+  # Returns where to go, the context, and what the side effect did to the session, or nil.
+  defp run_invoke(%{invoke: nil} = tr, ctx, _session), do: {:ok, tr.target, ctx, nil}
 
-  defp run_invoke(tr, ctx) do
-    case call_service(runtime().registry.services[tr.invoke], ctx, runtime().invoke_timeout_ms) do
-      {:ok, result} when is_map(result) ->
-        {:ok, tr.target, Util.deep_merge(ctx, result)}
+  defp run_invoke(tr, ctx, session) do
+    service = runtime().registry.services[tr.invoke]
 
-      {:ok, _} ->
-        {:ok, tr.target, ctx}
+    call = fn ctx ->
+      case run_handler(service, ctx, session) do
+        {:ok, result, changes} -> with {:ok, change} <- session_change(session, changes), do: {:ok, {result, change}}
+        {:ok, result} -> {:ok, {result, nil}}
+        other -> other
+      end
+    end
+
+    case call_service(call, ctx, runtime().invoke_timeout_ms) do
+      {:ok, {result, change}} ->
+        {:ok, tr.target, if(is_map(result), do: Util.deep_merge(ctx, result), else: ctx), change}
 
       {:error, reason} ->
         if tr.on_error,
-          do: {:ok, tr.on_error, ctx},
+          do: {:ok, tr.on_error, ctx, nil},
           else: {:error, Problem.new(502, "invoke-failed", "Side effect failed", "#{tr.invoke}: #{reason}")}
     end
   end
+
+  # What a side effect asked for with `sign_in: %{user: id, level: text}` and `sign_out: true`, to save
+  # with the step.
+  defp session_change(nil, _changes), do: {:error, "there is no session to sign in or out"}
+
+  defp session_change(session, changes) do
+    now = now()
+    change = %{id: session.id, user: session.user, sign_in: nil, ends: changes[:sign_out] == true, at: iso(now)}
+
+    with %{} = sign_in <- changes[:sign_in],
+         {:ok, user, level} <- check_sign_in(sign_in) do
+      if session.user in [nil, user],
+        do: {:ok, %{change | user: user, sign_in: %{at: now, level: level}}},
+        else: {:error, "the session has another user"}
+    else
+      nil -> {:ok, change}
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, "sign_in must be a map with a user"}
+    end
+  end
+
+  defp after_change(session, nil), do: session
+  defp after_change(_session, %{ends: true}), do: nil
+  defp after_change(session, %{sign_in: nil}), do: session
+  defp after_change(session, change), do: %{session | user: change.user, signed_in_at: change.sign_in.at, level: change.sign_in.level}
 
   # Runs a side effect or a provider in its own process, which is killed if it has not answered
   # within ms. One that raises has failed too.
@@ -539,7 +633,7 @@ defmodule JourneyAtlas.Engine do
 
       # A timer whose providers fail stays due, and is tried again at the next sweep.
       with {:ok, target, context} <-
-             arrive(journey, decide(journey, timer.target, instance.context), instance.context),
+             arrive(journey, decide(journey, timer.target, instance.context, nil), instance.context),
            {:ok, updated} <- commit(journey, instance, timer.event, target, context, %{channel: "system", client: nil, actor: "system"}) do
         {:ok, updated}
       else
@@ -555,19 +649,20 @@ defmodule JourneyAtlas.Engine do
   end
 
   # From a decision state, follows "always" to the state the instance rests in. Validation rules out loops.
-  defp decide(journey, target, context) do
+  defp decide(journey, target, context, session) do
     case journey.states[target].always do
       nil ->
         target
 
       always ->
-        taken = Enum.find(always, &(&1.guard == nil or guard_passes?(&1, context)))
-        decide(journey, taken.target, context)
+        taken = Enum.find(always, &(&1.guard == nil or guard_passes?(&1, context, session)))
+        decide(journey, taken.target, context, session)
     end
   end
 
-  # who: the channel, client and actor the transition is recorded with.
-  defp commit(journey, instance, event, target, context, who) do
+  # who: the channel, client and actor the transition is recorded with. change: what to save about the
+  # session with it, or nil.
+  defp commit(journey, instance, event, target, context, who, change \\ nil) do
     now = now()
     at = iso(now)
     target_state = journey.states[target]
@@ -595,11 +690,17 @@ defmodule JourneyAtlas.Engine do
 
     entry = %{event: event, from: instance.state, to: target, channel: who.channel, client: who.client, actor: who.actor, at: at, at_ms: now}
 
-    if Store.update(updated, instance.etag, entry) do
-      emit(journey, updated, entry)
-      {:ok, updated}
-    else
-      {:precondition_failed, Store.get(instance.id)}
+    case Store.update(updated, instance.etag, entry, change) do
+      true ->
+        if change && change.ends, do: Store.announce_ended(change.id)
+        emit(journey, updated, entry)
+        {:ok, updated}
+
+      false ->
+        {:precondition_failed, Store.get(instance.id)}
+
+      :session_taken ->
+        {:error, no_session()}
     end
   end
 
@@ -777,7 +878,8 @@ defmodule JourneyAtlas.Engine do
     :ok
   end
 
-  def representation(instance, locale, channel, components \\ nil) do
+  @doc "The step as sent to an app. `session` is the one that reads it, which guards see."
+  def representation(instance, locale, channel, components \\ nil, session \\ nil) do
     rt = runtime()
     journey = definition_for(instance)
     state = journey.states[instance.state]
@@ -791,7 +893,7 @@ defmodule JourneyAtlas.Engine do
         any = Map.drop(journey.any_events, Map.keys(state.on))
 
         for {event, tr} <- Map.merge(state.on, any),
-            (tr.guard != nil and has_inputs) or guard_passes?(tr, instance.context),
+            (tr.guard != nil and has_inputs) or guard_passes?(tr, instance.context, session),
             into: %{},
             do: {event, %{"method" => "POST", "href" => "#{base}/events/#{URI.encode(event, &URI.char_unreserved?/1)}"}}
       end
@@ -919,7 +1021,7 @@ defmodule JourneyAtlas.Engine do
   defp guard_holds?(%{guard: nil}, _ctx), do: true
 
   defp guard_holds?(tr, ctx) do
-    guard_passes?(tr, ctx) == true
+    guard_passes?(tr, ctx, nil) == true
   rescue
     _ -> false
   end

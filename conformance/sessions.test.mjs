@@ -194,6 +194,121 @@ test('history says which session acted, and system for a timer', async () => {
   assert.deepEqual(entries.map((e) => [e.event, e.actor]), [['start', first.session], ['ping', second.session], [entries[2].event, 'system']]);
 });
 
+// Sign-in and sign-out, with J-910, whose side effect signs in whoever its form names.
+const signIn = (rep, who, user, level = 'weak', event = 'sign-in') => fire(rep, event, who, { who: user, level });
+
+test('a side effect signs its session in, and every instance in it is then the user\'s', async () => {
+  const me = person();
+  const other = await start('J-014', me);
+  const rep = await start('J-910', me);
+  await expectNone(rep, person('sign-in-ana'));
+  const res = await signIn(rep, me, 'sign-in-ana');
+  assert.deepEqual([res.status, res.body.state, res.body.context.signedIn], [200, 'signed-in', true]);
+  for (const r of [rep, other]) {
+    await expectAccess(r, person('sign-in-ana'));
+    await expectAccess(r, me);
+    await expectNone(r, person('sign-in-robin'));
+  }
+});
+
+test('signing in as another user is a failed side effect, and changes nothing', async () => {
+  const me = person();
+  const rep = await start('J-910', me);
+  await signIn(rep, me, 'refuse-kim');
+  await fire(rep, 'back', me);
+  const refused = await signIn(rep, me, 'refuse-robin');
+  assert.deepEqual([refused.status, refused.body.state], [200, 'refused']);
+  await fire(rep, 'back', me);
+  expectProblem(await signIn(rep, me, 'refuse-robin', 'weak', 'strict'), 502, 'invoke-failed');
+  // Nor is one without a user a sign-in.
+  assert.equal((await signIn(rep, me, '')).body.state, 'refused');
+  await expectAccess(rep, person('refuse-kim'));
+  await expectNone(rep, person('refuse-robin'));
+  // The user a gateway names counts too, before the engine has stored the session.
+  const named = person('refuse-kim');
+  await fire(rep, 'back', me);
+  assert.equal((await signIn(rep, named, 'refuse-robin')).body.state, 'refused');
+});
+
+test('a sign-in whose side effect runs out of time is not one', async () => {
+  const me = person();
+  const rep = await start('J-910', me);
+  assert.equal((await signIn(rep, me, 'late-kim', 'too-slow')).body.state, 'refused');
+  await new Promise((r) => setTimeout(r, 1000));
+  await expectNone(rep, person('late-kim'));
+});
+
+test('of two people signing in to one session at once, one does, and the other\'s step is not saved', async () => {
+  const me = person();
+  const reps = [await start('J-910', me), await start('J-910', me)];
+  const users = ['race-kim', 'race-robin'];
+  const results = await Promise.all(reps.map((rep, i) => signIn(rep, me, users[i], 'slow')));
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 401], JSON.stringify(results.map((r) => r.body)));
+  const lost = results.findIndex((r) => r.status === 401);
+  expectProblem(results[lost], 401, 'no-session');
+  const after = await call('GET', reps[lost].links.self.href, me);
+  assert.deepEqual([after.body.state, after.headers.get('etag')], ['start', '"v1"']);
+  await expectAccess(reps[lost], person(users[1 - lost]));
+  await expectNone(reps[lost], person(users[lost]));
+});
+
+test('a guard sees when and how strongly the session that acts signed in', async () => {
+  const me = person();
+  const rep = await start('J-910', me);
+  const strong = await signIn(rep, me, 'guard-kim', 'strong', 'sign-in-decide');
+  assert.equal(strong.body.state, 'strong');
+  await fire(rep, 'back', me);
+  // The step is drawn for the session as the event left it, and for whoever reads it.
+  const weak = await signIn(rep, me, 'guard-kim', 'weak', 'sign-in-decide');
+  assert.equal(weak.body.state, 'signed-in');
+  assert.ok(weak.body.actions.secret);
+  const elsewhere = person('guard-kim');
+  assert.equal((await call('GET', rep.links.self.href, elsewhere)).body.actions.secret, undefined);
+  expectProblem(await fire(rep, 'secret', elsewhere), 422, 'guard-failed');
+  await new Promise((r) => setTimeout(r, 3100));
+  assert.equal((await call('GET', rep.links.self.href, me)).body.actions.secret, undefined);
+  expectProblem(await fire(rep, 'secret', me), 422, 'guard-failed');
+  // Signing in again is enough.
+  await fire(rep, 'back', me);
+  await signIn(rep, me, 'guard-kim');
+  assert.equal((await fire(rep, 'secret', me)).body.state, 'secret');
+});
+
+test('a caller goes on by the sign-in of the session that ended the journey it called', async () => {
+  for (const [level, outcome] of [['strong', 'trusted'], ['weak', 'untrusted']]) {
+    const me = person();
+    const rep = await start('J-911', me);
+    const called = (await call('GET', (await fire(rep, 'ask', me)).body.links.call.href, me)).body;
+    await signIn(called, me, 'caller-kim', level);
+    assert.equal((await fire(called, 'done', me)).status, 200);
+    assert.equal((await call('GET', rep.links.self.href, me)).body.state, outcome);
+  }
+});
+
+test('signing out ends the session and its streams at once, and its user keeps the instances', async () => {
+  const me = person();
+  const rep = await start('J-910', me);
+  const other = await start('J-014', me);
+  await signIn(rep, me, 'out-kim');
+  await fire(rep, 'back', me);
+  const kim = person('out-kim');
+  const open = (who) => fetch(`${BASE}${other.links.self.href}/changes`, { headers: { Accept: 'text/event-stream', 'Journey-Session': sign(who) } });
+  const [mine, theirs] = await Promise.all([open(me), open(kim)]);
+  const reader = theirs.body.getReader();
+  await reader.read();
+  const at = Date.now();
+  const left = await fire(rep, 'sign-out', me);
+  assert.deepEqual([left.status, left.body.state], [200, 'left']);
+  await mine.text();
+  assert.ok(Date.now() - at < 5000, 'before the next keep-alive');
+  const still = await Promise.race([reader.read().then(() => 'ended or changed'), new Promise((r) => setTimeout(r, 300, 'open'))]);
+  assert.equal(still, 'open');
+  await reader.cancel();
+  for (const res of Object.values(await reach(other, me))) expectProblem(res, 401, 'no-session');
+  expectProblem(await call('POST', '/journeys/J-014/instances', me), 401, 'no-session');
+  await expectAccess(other, kim);
+});
+
 test('what one person sees is not kept for the next', async () => {
   const me = person();
   const rep = await start('J-014', me);

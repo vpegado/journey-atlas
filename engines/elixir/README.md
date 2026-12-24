@@ -52,8 +52,8 @@ A journey that does not validate stops `JourneyAtlas` from starting, with `{:err
 | `:journeys` | Journey definitions, as decoded JSON, or as `{source, definition}`, where `source` prefixes the definition's validation errors. `JourneyAtlas.Files.read_journey_dirs/1` reads every `*.json` in the folders |
 | `:components` | The component schemas of your design system, as decoded JSON in the format of [`schemas/component.schema.json`](../../schemas/component.schema.json). Views are validated against these and nothing else. `JourneyAtlas.Files.read_json_dir/1` reads a folder of them |
 | `:copy` | Copy catalogs, merged in order. `JourneyAtlas.Files.read_copy_files/1` reads them |
-| `:guards` | `fn context -> boolean end`, by the names journeys use in `guard` |
-| `:services` | Side effects, by the names transitions use in `invoke`: `fn context -> {:ok, map} \| {:error, reason} end`. Raising fails them too |
+| `:guards` | `fn context -> boolean end` or `fn context, session -> boolean end`, by the names journeys use in `guard`. `session` is who acts or reads, or nil |
+| `:services` | Side effects, by the names transitions use in `invoke`: `fn context -> {:ok, map} \| {:error, reason} end`. Raising fails them too. One that takes `fn context, session` can sign it in or out: see [Sessions and access](../README.md#sessions-and-access) |
 | `:providers` | Context data providers, by the names states use in `load`, with the same contract |
 | `:database_url` | Postgres, where instances live. The engine creates its tables |
 
@@ -76,7 +76,7 @@ A journey that does not validate stops `JourneyAtlas` from starting, with `{:err
 | `:timer_poll_ms` | `1000` | How often due timers are looked for |
 | `:install` | `true` | Whether to create the tables and store every journey version before serving |
 
-`JourneyAtlas.Engine` starts instances, applies events and reads them without HTTP: `start/5`, `fire/5`, `get!/2`, `history/2` and `representation/3`. These do not check access; `open_session!/1` and `authorize!/4` do what the plug does with a caller.
+`JourneyAtlas.Engine` starts instances, applies events and reads them without HTTP: `start/5`, `fire/5`, `get!/2`, `history/2` and `representation/3`. These do not check access; `open_session!/1` and `authorize!/4` do what the plug does with a caller, and return the session to pass to `fire/5`. `sign_in!/2` and `sign_out/1` sign a session in and out.
 
 ## Developing it
 

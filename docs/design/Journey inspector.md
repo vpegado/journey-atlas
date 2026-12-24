@@ -35,7 +35,7 @@ It is the journey file normalised, not a new model, so it costs each engine litt
 A representation of the state without an instance: `state`, `outcome`, `view` with copy resolved for `Accept-Language` and `Journey-Channel`, `context`, and `actions`. The optional body is the context to render with, `{}` without one. The client picks an example from the definition and sends it: the engine has no default example, because Elixir's JSON maps do not keep key order, so "the first example" would differ between engines.
 
 - Nothing is saved, and no history, analytics event, side effect, provider or timer runs. A guard that fails with an error on a hand-written context counts as not holding.
-- `actions` lists the state's events with `target` instead of `href`, and `guard` with `passes: true|false` from the guard run on the given context, so a client can show which actions a person would see. Guards are pure functions of the context, so running them is safe.
+- `actions` lists the state's events with `target` instead of `href`, and `guard` with `passes: true|false` from the guard run on the given context, so a client can show which actions a person would see. Guards only read, so running them is safe; one that reads the session gets none.
 - A decision state answers `200` with `view: null`, its `always` entries, each with whether its guard passes, and `next`, the state an instance would rest in.
 - An unknown state is `404 not-found`. A context with top-level keys the journey does not declare is `422 invalid-context`, as for starting an instance.
 - No `ETag`: a preview has no version.

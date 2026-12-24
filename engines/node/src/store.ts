@@ -3,7 +3,7 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { createHash } from 'node:crypto';
 import type { InstanceRow as InstanceRowForHealth } from './health.ts';
 import type { HistoryEntry, Instance, Json, JsonObject } from './types.ts';
-import { CHANNEL } from './changes.ts';
+import { CHANNEL, ENDED_CHANNEL } from './changes.ts';
 
 // Deadlines are milliseconds since 1970, which fit a JavaScript number; pg returns bigint as text.
 pg.types.setTypeParser(pg.types.builtins.INT8, Number);
@@ -40,6 +40,8 @@ ALTER TABLE history ADD COLUMN IF NOT EXISTS client text;
 ALTER TABLE history ADD COLUMN IF NOT EXISTS actor text;
 CREATE TABLE IF NOT EXISTS sessions (
   id text PRIMARY KEY, user_id text, created_at text NOT NULL, ended_at text);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS signed_in_at bigint;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sign_in_level text;
 `;
 
 // The instance and its history entry are saved by one statement, so together and in one round
@@ -69,13 +71,21 @@ const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, t
 
 // A session, and an instance with the user of the session it belongs to, in one round trip.
 const ACCESS = `
-SELECT c.id AS caller, c.user_id AS caller_user, c.ended_at, i.journey, i.session_id, o.user_id AS owner
+SELECT c.id AS caller, c.user_id AS caller_user, c.ended_at, c.signed_in_at, c.sign_in_level, i.journey, i.session_id, o.user_id AS owner
 FROM (SELECT 1) AS one LEFT JOIN sessions c ON c.id = $1 LEFT JOIN instances i ON i.id = $2 LEFT JOIN sessions o ON o.id = i.session_id`;
 // A session keeps its first user, and takes none once it has ended.
 const SAVE_SESSION = `
 INSERT INTO sessions (id, user_id, created_at) VALUES ($1, $2, $3)
 ON CONFLICT (id) DO UPDATE SET user_id = CASE WHEN sessions.ended_at IS NULL THEN COALESCE(sessions.user_id, excluded.user_id) ELSE sessions.user_id END
-RETURNING user_id, ended_at`;
+RETURNING user_id, ended_at, signed_in_at, sign_in_level`;
+// Neither changes a session that has ended or has another user: no row then.
+const SIGN_IN = `
+INSERT INTO sessions (id, user_id, created_at, signed_in_at, sign_in_level) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, signed_in_at = excluded.signed_in_at, sign_in_level = excluded.sign_in_level
+WHERE sessions.ended_at IS NULL AND (sessions.user_id IS NULL OR sessions.user_id = excluded.user_id) RETURNING id`;
+const END_SESSION = `
+INSERT INTO sessions (id, user_id, created_at, ended_at) VALUES ($1, $2, $3, $3)
+ON CONFLICT (id) DO UPDATE SET ended_at = COALESCE(sessions.ended_at, excluded.ended_at)`;
 
 interface InstanceRow {
   journey: string;
@@ -102,14 +112,29 @@ interface InstanceRow {
 export interface StoredSession {
   user: string | null;
   ended: boolean;
+  signedInAt: number | null;
+  level: string | null;
 }
+
+/** A sign-in, a sign-out or both, to save. */
+export interface SessionChange {
+  id: string;
+  user: string | null;
+  signIn: { at: number; level: string | null } | null;
+  end: boolean;
+  /** Now, as history has it. */
+  at: string;
+}
+
+/** A sign-in that was not saved, as the session has ended or has another user by now. */
+export class SessionTaken extends Error {}
 
 export interface StoredEntry extends HistoryEntry {
   seq: number;
 }
 
-/** Saves a transition of the locked instance, in the same transaction. */
-export type Save = (instance: Instance, entry: HistoryEntry) => Promise<void>;
+/** Saves a transition of the locked instance, and what it does to the session that acts, in the same transaction. */
+export type Save = (instance: Instance, entry: HistoryEntry, change?: SessionChange | null) => Promise<void>;
 
 type Queryable = pg.Pool | PoolClient;
 
@@ -160,19 +185,33 @@ export class Store {
 
   /** The stored session with this id, and the instance with this id and whose it is; null for each there is none of. */
   async access(session: string, instance: string | null): Promise<{ session: StoredSession | null; instance: { journey: string; session: string | null; user: string | null } | null }> {
-    const rows = await this.query<{ caller: string | null; caller_user: string | null; ended_at: string | null; journey: string | null; session_id: string | null; owner: string | null }>(
+    const rows = await this.query<{ caller: string | null; caller_user: string | null; ended_at: string | null; signed_in_at: number | null; sign_in_level: string | null; journey: string | null; session_id: string | null; owner: string | null }>(
       this.pool, ACCESS, [session, instance]);
     const r = rows[0]!;
     return {
-      session: r.caller === null ? null : { user: r.caller_user, ended: r.ended_at !== null },
+      session: r.caller === null ? null : { user: r.caller_user, ended: r.ended_at !== null, signedInAt: r.signed_in_at, level: r.sign_in_level },
       instance: r.journey === null ? null : { journey: r.journey, session: r.session_id, user: r.owner },
     };
   }
 
   /** Stores a session, or gives a stored one without a user this one, and returns it as it then is. */
   async saveSession(id: string, user: string | null, at: string): Promise<StoredSession> {
-    const rows = await this.query<{ user_id: string | null; ended_at: string | null }>(this.pool, SAVE_SESSION, [id, user, at]);
-    return { user: rows[0]!.user_id, ended: rows[0]!.ended_at !== null };
+    const rows = await this.query<{ user_id: string | null; ended_at: string | null; signed_in_at: number | null; sign_in_level: string | null }>(this.pool, SAVE_SESSION, [id, user, at]);
+    const r = rows[0]!;
+    return { user: r.user_id, ended: r.ended_at !== null, signedInAt: r.signed_in_at, level: r.sign_in_level };
+  }
+
+  /** Signs a session in or out outside any transition, and ends its streams in every process if it ended. */
+  async changeSession(change: SessionChange): Promise<void> {
+    await this.applyChange(this.pool, change);
+    if (change.end) await this.query(this.pool, 'SELECT pg_notify($1, $2)', [ENDED_CHANNEL, change.id]);
+  }
+
+  private async applyChange(db: Queryable, { id, user, signIn, end, at }: SessionChange): Promise<void> {
+    if (signIn && (await this.query(db, SIGN_IN, [id, user, at, signIn.at, signIn.level])).length !== 1) {
+      throw new SessionTaken('the session has ended or has another user');
+    }
+    if (end) await this.query(db, END_SESSION, [id, user, at]);
   }
 
   async get(id: string): Promise<Instance | null> {
@@ -227,11 +266,12 @@ export class Store {
   async locked<T>(id: string, work: (instance: Instance | null, save: Save) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     let saved: number | null = null;
+    let endedSession: string | null = null;
     try {
       await client.query('BEGIN');
       const rows = await this.query<InstanceRow>(client, `${SELECT} FOR UPDATE`, [id]);
       const instance = rows[0] ? fromRow(id, rows[0]) : null;
-      const result = await work(instance, async (i, h) => {
+      const result = await work(instance, async (i, h, change) => {
         const res = await client.query({
           name: statementName(UPDATE),
           text: UPDATE,
@@ -240,9 +280,11 @@ export class Store {
         i.call?.journey ?? null, i.call?.id ?? null, h.actor],
         });
         if (res.rowCount !== 1) throw new Error(`instance ${id} changed while locked`);
+        if (change) await this.applyChange(client, change);
         saved = i.etag;
+        if (change?.end) endedSession = change.id;
       });
-      await client.query(saved === null ? 'COMMIT' : `COMMIT; ${announcement(client, id, saved)}`);
+      await client.query(saved === null ? 'COMMIT' : `COMMIT; ${announcement(client, id, saved, endedSession)}`);
       return result;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => undefined);
@@ -330,8 +372,9 @@ export class Store {
 // Postgres commit every notifying transaction one at a time. See "Changes" in engines/README.md.
 // pg_notify fails only when Postgres's notification queue is full, which takes listeners that
 // stop reading while gigabytes of notifications pile up.
-function announcement(client: PoolClient, id: string, etag: number): string {
-  return `SELECT pg_notify('${CHANNEL}', ${client.escapeLiteral(`${id} ${etag}`)})`;
+function announcement(client: PoolClient, id: string, etag: number, endedSession: string | null): string {
+  const change = `SELECT pg_notify('${CHANNEL}', ${client.escapeLiteral(`${id} ${etag}`)})`;
+  return endedSession === null ? change : `${change}; SELECT pg_notify('${ENDED_CHANNEL}', ${client.escapeLiteral(endedSession)})`;
 }
 
 const names = new Map<string, string>();

@@ -63,5 +63,15 @@
   "j906.back": {"en": "Back"},
   "j907.ask": {"en": "What do you say, {name}?"},
   "j907.reply": {"en": "Reply"},
-  "j907.send": {"en": "Send"}
+  "j907.send": {"en": "Send"},
+  "j910.start": {"en": "Who are you?"},
+  "j910.who": {"en": "User"},
+  "j910.level": {"en": "Level"},
+  "j910.sign-in": {"en": "Sign in"},
+  "j910.signed-in": {"en": "You are signed in"},
+  "j910.strong": {"en": "You are signed in for certain"},
+  "j910.refused": {"en": "You could not be signed in"},
+  "j910.back": {"en": "Back"},
+  "j911.start": {"en": "Ready to ask"},
+  "j911.ask": {"en": "Ask"}
 }

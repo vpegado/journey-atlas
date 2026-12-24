@@ -79,7 +79,7 @@ defmodule JourneyAtlas.Instance do
   @impl true
   def handle_event({:call, from}, {:fire, event, body, opts}, _state, instance) do
     case Engine.apply_event(instance, event, body, opts) do
-      {:ok, updated} -> reply(updated, from, {:ok, updated}, true)
+      {:ok, updated, session} -> reply(updated, from, {:ok, updated, session}, true)
       {:precondition_failed, current} -> reply(current, from, {:precondition_failed, current})
       {:error, problem} -> reply(instance, from, {:error, problem})
     end

@@ -1,0 +1,70 @@
+{
+  "id": "J-911",
+  "name": "Calling to sign in fixture",
+  "version": 1,
+  "tier": "supporting",
+  "locales": [
+    "en"
+  ],
+  "context": {},
+  "machine": {
+    "initial": "start",
+    "states": {
+      "start": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j911.start"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j911.ask"
+                },
+                "action": "ask"
+              }
+            }
+          }
+        },
+        "on": {
+          "ask": "asking"
+        }
+      },
+      "asking": {
+        "call": {
+          "journey": "J-910",
+          "on": {
+            "success": "decide",
+            "abandoned": "start"
+          },
+          "onError": "start"
+        }
+      },
+      "decide": {
+        "always": [
+          {
+            "target": "trusted",
+            "guard": "signedInStrongly"
+          },
+          {
+            "target": "untrusted"
+          }
+        ]
+      },
+      "trusted": {
+        "type": "final",
+        "outcome": "success"
+      },
+      "untrusted": {
+        "type": "final",
+        "outcome": "failure"
+      }
+    },
+    "guards": {
+      "signedInStrongly": {}
+    }
+  }
+}

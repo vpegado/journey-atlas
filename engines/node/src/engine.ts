@@ -3,8 +3,9 @@ import { transition } from 'xstate';
 import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
 import type { AppComponents, Schemas } from './schemas.ts';
-import type { Save, StoredEntry, StoredSession, Store } from './store.ts';
-import type { AccessRequest, AccessRule, AnalyticsEvent, Call, Caller, FallbackEvent, HistoryEntry, Instance, InstanceRef, Journey, Json, JsonObject, Registry, Service, Then, Transition, ViewNode } from './types.ts';
+import { SessionTaken } from './store.ts';
+import type { Save, SessionChange, StoredEntry, StoredSession, Store } from './store.ts';
+import type { AccessRequest, AccessRule, ActingSession, AnalyticsEvent, Call, Caller, FallbackEvent, HistoryEntry, Instance, InstanceRef, Journey, Json, JsonObject, Provider, Registry, Session, SignIn, Then, Transition, ViewNode } from './types.ts';
 import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
 
 
@@ -13,6 +14,8 @@ export interface DrawOptions {
   locale: string;
   channel: string;
   components?: AppComponents | null;
+  /** The session that reads the step, which guards see. */
+  session?: Session | null;
 }
 
 export class Problem extends Error {
@@ -64,8 +67,8 @@ export interface FireOptions {
   ifMatch?: string;
   channel: string;
   client?: string | null;
-  /** The session that acts. */
-  actor?: string | null;
+  /** The session that acts, as `openSession` and `authorize` give it. */
+  session?: Session | null;
 }
 
 const SYSTEM: Who = { channel: 'system', client: null, actor: 'system' };
@@ -79,6 +82,58 @@ interface Saved {
   journey: Journey;
   instance: Instance;
   entry: HistoryEntry;
+}
+
+/** An instance after an event, and the session that acted as the event left it: null once it has ended. */
+export interface Stepped {
+  instance: Instance;
+  session: Session | null;
+}
+
+/** What a side effect did to the session, kept until the step is saved. */
+class Acting implements ActingSession {
+  readonly id: string;
+  user: string | null;
+  signedInAt: number | null;
+  level: string | null;
+  private signedIn = false;
+  private ended = false;
+  private readonly clock: () => number;
+
+  constructor(session: Session, clock: () => number) {
+    this.id = session.id;
+    this.user = session.user;
+    this.signedInAt = session.signedInAt;
+    this.level = session.level;
+    this.clock = clock;
+  }
+
+  signIn({ user, level = null }: SignIn): void {
+    checkSignIn(user, level);
+    if (this.ended) throw new Error('the session has ended');
+    if (this.user !== null && this.user !== user) throw new Error('the session has another user');
+    Object.assign(this, { user, level, signedInAt: this.clock(), signedIn: true });
+  }
+
+  signOut(): void {
+    this.ended = true;
+  }
+
+  /** What to save, or null when nothing changed. */
+  change(): SessionChange | null {
+    if (!this.signedIn && !this.ended) return null;
+    const signIn = this.signedIn ? { at: this.signedInAt!, level: this.level } : null;
+    return { id: this.id, user: this.user, signIn, end: this.ended, at: new Date(this.clock()).toISOString() };
+  }
+
+  after(): Session | null {
+    return this.ended ? null : { id: this.id, user: this.user, signedInAt: this.signedInAt, level: this.level };
+  }
+}
+
+function checkSignIn(user: unknown, level: unknown): void {
+  if (typeof user !== 'string' || !user) throw new TypeError('signing in needs a user id');
+  if (level !== null && typeof level !== 'string') throw new TypeError("a sign-in's level is text or null");
 }
 
 /** A step the app cannot draw: the components it lacks, as `Name@major`. */
@@ -344,6 +399,7 @@ export class Engine {
   // its own timer may have moved it. Runs under the caller's lock only, never the called one's.
   private async returnTo(caller: InstanceRef, called: Instance): Promise<Instance | null> {
     const ended = (await this.store.history(called.id)).at(-1)!;
+    const session = await this.sessionOf(ended.actor);
     const saved = await this.withLock(caller.id, () =>
       this.store.locked(caller.id, async (instance, save) => {
         if (!instance || instance.final || instance.call?.id !== called.id) return null;
@@ -351,7 +407,7 @@ export class Engine {
         const call = journey.states[instance.state]!.call!;
         const taken = called.outcome !== null && Object.hasOwn(call.on, called.outcome) ? call.on[called.outcome]! : { target: call.onError, context: {} };
         const context = copyPaths(taken.context, called.context, structuredClone(instance.context));
-        const arrived = await this.arrive(journey, this.decide(journey, taken.target, context), context);
+        const arrived = await this.arrive(journey, this.decide(journey, taken.target, context, session), context);
         return this.commit(journey, instance, `return:${called.outcome}`, arrived.state, arrived.context, ended, save);
       }));
     if (!saved) return null;
@@ -418,37 +474,63 @@ export class Engine {
 
   /**
    * Stores a caller's session, if it is new, so instances can be started in it. Refuses one that
-   * has ended or belongs to another user with 401. Returns the session's id.
+   * has ended or belongs to another user with 401.
    */
-  async openSession(caller: Caller): Promise<string> {
+  async openSession(caller: Caller): Promise<Session> {
     const { session } = await this.store.access(caller.session, null);
-    await this.recognise(caller, session, true);
-    return caller.session;
+    return this.recognise(caller, session, true);
+  }
+
+  /**
+   * Signs a session in from the host's own code, as after a sign-in outside any journey. The host
+   * answers for having verified it. Refuses a session that has ended or has another user with 401.
+   */
+  async signIn(session: string, { user, level = null }: SignIn): Promise<void> {
+    checkSignIn(user, level);
+    const now = this.clock();
+    try {
+      await this.store.changeSession({ id: session, user, signIn: { at: now, level }, end: false, at: new Date(now).toISOString() });
+    } catch (e) {
+      throw e instanceof SessionTaken ? noSession() : e;
+    }
+  }
+
+  /** Ends a session from the host's own code: its requests are refused, and its open change streams end. */
+  async signOut(session: string): Promise<void> {
+    await this.store.changeSession({ id: session, user: null, signIn: null, end: true, at: new Date(this.clock()).toISOString() });
+  }
+
+  // The session a history entry says acted, if it still can.
+  private async sessionOf(actor: string | null): Promise<Session | null> {
+    if (actor === null || actor === SYSTEM.actor) return null;
+    const { session } = await this.store.access(actor, null);
+    return session && !session.ended ? { id: actor, user: session.user, signedInAt: session.signedInAt, level: session.level } : null;
   }
 
   /**
    * Checks that a caller may read an instance or fire an event on it. Throws 401 when their session
    * has ended or belongs to another user, and otherwise the same 404 for an instance they may not
    * see as for one that does not exist. `get`, `fire` and `history` do not check: the HTTP handler
-   * calls this first, and a host that calls them itself answers for who it acts for.
+   * calls this first, and a host that calls them itself answers for who it acts for. Returns the session.
    */
-  async authorize(caller: Caller, journeyId: string, id: string, action: AccessRequest['action']): Promise<void> {
+  async authorize(caller: Caller, journeyId: string, id: string, action: AccessRequest['action']): Promise<Session> {
     const { session, instance } = await this.store.access(caller.session, id);
     const known = await this.recognise(caller, session, false);
     if (!instance || instance.journey !== journeyId) throw noInstance(journeyId, id);
-    if ((await this.rule({ action, caller: known, instance: { ...instance, id } })) !== true) throw noInstance(journeyId, id);
+    if ((await this.rule({ action, caller: { session: known.id, user: known.user }, instance: { ...instance, id } })) !== true) throw noInstance(journeyId, id);
+    return known;
   }
 
   // The caller with the user their session has, which is kept once set. A session is stored when it
   // first starts an instance, so one that has only looked leaves nothing behind.
-  private async recognise(caller: Caller, stored: StoredSession | null, store: boolean): Promise<AccessRequest['caller']> {
+  private async recognise(caller: Caller, stored: StoredSession | null, store: boolean): Promise<Session> {
     const user = caller.user ?? null;
     let session = stored;
     if (session ? !session.ended && session.user === null && user !== null : store) {
       session = await this.store.saveSession(caller.session, user, new Date(this.clock()).toISOString());
     }
     if (session?.ended || (session && user !== null && session.user !== user)) throw noSession();
-    return { session: caller.session, user: user ?? session?.user ?? null };
+    return { id: caller.session, user: user ?? session?.user ?? null, signedInAt: session?.signedInAt ?? null, level: session?.level ?? null };
   }
 
   /** Every instance with its starting channel, for the health dashboard. */
@@ -466,6 +548,11 @@ export class Engine {
   }
 
   async fire(journeyId: string, id: string, event: string, body: Json, opts: FireOptions): Promise<Instance> {
+    return (await this.step(journeyId, id, event, body, opts)).instance;
+  }
+
+  /** As fire, with the session that acted as the event left it, which the step after it is drawn for. */
+  async step(journeyId: string, id: string, event: string, body: Json, opts: FireOptions): Promise<Stepped> {
     this.journey(journeyId);
     // The lock here queues this process's events on the instance. Against other processes', an
     // event that runs no side effect and loads no data is read and saved without a transaction,
@@ -491,13 +578,13 @@ export class Engine {
     if (saved.instance.call || (saved.instance.final && saved.instance.caller)) {
       await this.settleCalls(saved.instance);
       // A called journey that ended at once has already moved this instance on.
-      if (saved.instance.call) return this.get(journeyId, id);
+      if (saved.instance.call) return { instance: await this.get(journeyId, id), session: saved.session };
     }
-    return saved.instance;
+    return { instance: saved.instance, session: saved.session };
   }
 
   /** With optimistic, the instance was read without a lock: anything that must run once throws NeedsLock instead. */
-  private async attempt(instance: Instance, event: string, body: Json, opts: FireOptions, save: Save, optimistic = false): Promise<Saved> {
+  private async attempt(instance: Instance, event: string, body: Json, opts: FireOptions, save: Save, optimistic = false): Promise<Saved & Stepped> {
     const journey = await this.load(instance);
     if (instance.final) throw new Problem(409, 'journey-finished', 'Journey finished', `The instance ended in "${instance.state}"`);
     if (opts.ifMatch && !etagMatches(opts.ifMatch, instance.etag)) throw new PreconditionFailed(instance);
@@ -527,32 +614,45 @@ export class Engine {
     if (errors.length) throw new Problem(422, 'invalid-input', 'Invalid input', 'Some fields are not valid', { errors });
 
     const snapshot = journey.machine.resolveState({ value: instance.state, context: candidate });
-    if (!snapshot.can({ type: event })) {
+    const session = opts.session ?? null;
+    if (!snapshot.can({ type: event, session })) {
       throw new Problem(422, 'guard-failed', 'Guard failed', `"${tr.guard}" does not hold, so "${event}" cannot happen`, { guard: tr.guard });
     }
 
     let context = candidate;
-    let firedEvent = event;
+    let target = tr.target;
+    let acting: Acting | null = null;
     if (tr.invoke) {
       if (optimistic) throw new NeedsLock();
       try {
-        const result = await this.call(this.registry.services[tr.invoke]!, structuredClone(candidate));
+        const service = this.registry.services[tr.invoke]!;
+        const actor = session && new Acting(session, this.clock);
+        const result = await this.call((ctx, signal) => service(ctx, signal, actor), structuredClone(candidate));
+        acting = actor;
         if (result !== undefined) context = deepMerge(candidate, result) as JsonObject;
       } catch (e) {
         if (!tr.onError) throw new Problem(502, 'invoke-failed', 'Side effect failed', `${tr.invoke}: ${(e as Error).message}`);
-        firedEvent = `${event}:error`;
+        target = tr.onError;
       }
     }
-    const [next] = transition(journey.machine, snapshot, { type: firedEvent });
-    const arrived = await this.arrive(journey, this.decide(journey, next.value as string, context), context, optimistic);
+    // Read now, so a side effect that goes on after it has answered changes nothing.
+    const change = acting?.change() ?? null;
+    const after = acting ? acting.after() : session;
+    const arrived = await this.arrive(journey, this.decide(journey, target, context, after), context, optimistic);
     const rests = journey.states[arrived.state]!;
     if (optimistic && (rests.then || rests.call)) throw new NeedsLock();
-    return this.commit(journey, instance, event, arrived.state, arrived.context, { channel: opts.channel, client: opts.client ?? null, actor: opts.actor ?? null }, save);
+    const who: Who = { channel: opts.channel, client: opts.client ?? null, actor: session?.id ?? null };
+    try {
+      const saved = await this.commit(journey, instance, event, arrived.state, arrived.context, who, (i, h) => save(i, h, change));
+      return { ...saved, session: after };
+    } catch (e) {
+      throw e instanceof SessionTaken ? noSession() : e;
+    }
   }
 
   // Runs a side effect or a provider, which fails if it has not answered within invokeTimeoutMs.
   // Its signal aborts then, so a function that passes it on stops waiting too.
-  private call(fn: Service, context: JsonObject): Promise<JsonObject | undefined> {
+  private call(fn: Provider, context: JsonObject): Promise<JsonObject | undefined> {
     const ms = this.invokeTimeoutMs;
     const signal = AbortSignal.timeout(ms);
     const timedOut = new Promise<never>((_, reject) =>
@@ -582,10 +682,10 @@ export class Engine {
   }
 
   // From a decision state, follows "always" to the state the instance rests in. Validation rules out loops.
-  private decide(journey: Journey, target: string, context: JsonObject, preview = false): string {
+  private decide(journey: Journey, target: string, context: JsonObject, session: Session | null, preview = false): string {
     let name = target;
     for (let state = journey.states[name]!; state.always; state = journey.states[name]!) {
-      const holds = (t: Transition) => (preview ? this.guardHolds(t, context) : t.guard === null || this.registry.guards[t.guard]!(context));
+      const holds = (t: Transition) => (preview ? this.guardHolds(t, context) : t.guard === null || this.registry.guards[t.guard]!(context, session));
       const taken = state.always.find(holds);
       name = taken!.target;
     }
@@ -640,7 +740,7 @@ export class Engine {
           if (!timer) return null;
           const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
           const [next] = transition(journey.machine, snapshot, { type: timer.event });
-          const arrived = await this.arrive(journey, this.decide(journey, next.value as string, instance.context), instance.context);
+          const arrived = await this.arrive(journey, this.decide(journey, next.value as string, instance.context, null), instance.context);
           return this.commit(journey, instance, timer.event, arrived.state, arrived.context, SYSTEM, save);
         })).catch((e: unknown) => {
           this.reportError(e, `the timer of instance ${id} did not fire`);
@@ -673,7 +773,7 @@ export class Engine {
     });
   }
 
-  representation(instance: Instance, { locale, channel, components }: DrawOptions): Representation {
+  representation(instance: Instance, { locale, channel, components, session = null }: DrawOptions): Representation {
     const journey = this.definitionFor(instance);
     const state = journey.states[instance.state]!;
     const base = `${this.basePath}/journeys/${journey.id}/instances/${instance.id}`;
@@ -683,7 +783,7 @@ export class Engine {
       const hasInputs = state.inputs.length > 0;
       const events = [...Object.entries(state.on), ...Object.entries(journey.anyEvents).filter(([e]) => !(e in state.on))];
       for (const [event, tr] of events) {
-        if ((tr.guard && hasInputs) || snapshot.can({ type: event })) {
+        if ((tr.guard && hasInputs) || snapshot.can({ type: event, session })) {
           actions[event] = { method: 'POST', href: `${base}/events/${encodeURIComponent(event)}` };
         }
       }
@@ -748,7 +848,7 @@ export class Engine {
       ...this.drawStep(state.view, { locale, channel, components }, ctx, copy),
       context: ctx,
       actions,
-      ...(state.always ? { always: state.always.map(passes), next: this.decide(journey, state.name, ctx, true) } : {}),
+      ...(state.always ? { always: state.always.map(passes), next: this.decide(journey, state.name, ctx, null, true) } : {}),
       links: { journey: { href: journeyHref }, definition: { href: `${journeyHref}/definition` } },
     };
   }
@@ -807,7 +907,7 @@ export class Engine {
   private guardHolds(tr: Transition, context: JsonObject): boolean {
     if (tr.guard === null) return true;
     try {
-      return this.registry.guards[tr.guard]!(context) === true;
+      return this.registry.guards[tr.guard]!(context, null) === true;
     } catch {
       return false;
     }

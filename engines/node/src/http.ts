@@ -8,7 +8,7 @@ import type { Engine } from './engine.ts';
 import { coverageOf, healthHtml, healthReport } from './health.ts';
 import { definitionOf } from './journeys.ts';
 import { parseAppComponents } from './schemas.ts';
-import type { AccessRequest, Caller, Instance, Json } from './types.ts';
+import type { AccessRequest, Caller, Instance, Json, Session } from './types.ts';
 
 export const MEDIA_TYPE = 'application/vnd.journey-atlas+json; version=1';
 const ACCEPTED = ['application/vnd.journey-atlas+json', 'application/json', 'application/*', '*/*'];
@@ -107,17 +107,16 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
   };
   // Checked before an instance is read or its body answered, since reading a step can pause its
   // timer and a 412 holds the whole step.
-  const allow = async (req: IncomingMessage, id: string, iid: string, action: AccessRequest['action']): Promise<Caller | null> => {
+  const allow = async (req: IncomingMessage, id: string, iid: string, action: AccessRequest['action']): Promise<Session | null> => {
     const caller = await callerOf(req);
-    if (caller) await engine.authorize(caller, id, iid, action);
-    return caller;
+    return caller && engine.authorize(caller, id, iid, action);
   };
   // With sessions on, what one person sees must not be kept for the next.
   const personal: Record<string, string> = identify ? { 'Cache-Control': 'no-store' } : {};
-  const instanceResponse = async (req: IncomingMessage, res: ServerResponse, instance: Instance, status: number, extra: Record<string, string> = {}) => {
+  const instanceResponse = async (req: IncomingMessage, res: ServerResponse, instance: Instance, session: Session | null, status: number, extra: Record<string, string> = {}) => {
     const journey = engine.definitionFor(instance);
     const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
-    const representation = engine.representation(instance, { locale, channel: channelOf(req), components: componentsOf(req) });
+    const representation = engine.representation(instance, { locale, channel: channelOf(req), components: componentsOf(req), session });
     await engine.settleFallback(instance, representation.fallback, { channel: channelOf(req), client: clientOf(req) });
     send(res, status, representation, {
       ETag: etagOf(instance),
@@ -205,13 +204,13 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     const journey = engine.journey(id);
     const context = clientContext(journey, await readJson(req));
     const session = caller && (await engine.openSession(caller));
-    const instance = await engine.start(id, context, channelOf(req), clientOf(req), { session });
-    await instanceResponse(req, res, instance, 201, { Location: `${basePath}/journeys/${id}/instances/${instance.id}` });
+    const instance = await engine.start(id, context, channelOf(req), clientOf(req), { session: session?.id ?? null });
+    await instanceResponse(req, res, instance, session, 201, { Location: `${basePath}/journeys/${id}/instances/${instance.id}` });
   };
 
   const getInstance: Handler = async (req, res, [id = '', iid = '']) => {
-    await allow(req, id, iid, 'read');
-    await instanceResponse(req, res, await engine.get(id, iid), 200);
+    const session = await allow(req, id, iid, 'read');
+    await instanceResponse(req, res, await engine.get(id, iid), session, 200);
   };
 
   const getHistory: Handler = async (req, res, [id = '', iid = '']) => {
@@ -220,14 +219,14 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
   };
 
   const fireEvent: Handler = async (req, res, [id = '', iid = '', event = '']) => {
-    const caller = await allow(req, id, iid, 'fire');
+    const session = await allow(req, id, iid, 'fire');
     const body = (await readJson(req)) ?? {};
     try {
       const ifMatch = req.headers['if-match'];
-      const instance = await engine.fire(id, iid, event, body, { ...(ifMatch ? { ifMatch } : {}), channel: channelOf(req), client: clientOf(req), actor: caller?.session ?? null });
-      await instanceResponse(req, res, instance, 200);
+      const stepped = await engine.step(id, iid, event, body, { ...(ifMatch ? { ifMatch } : {}), channel: channelOf(req), client: clientOf(req), session });
+      await instanceResponse(req, res, stepped.instance, stepped.session, 200);
     } catch (e) {
-      if (e instanceof PreconditionFailed) await instanceResponse(req, res, e.instance, 412);
+      if (e instanceof PreconditionFailed) await instanceResponse(req, res, e.instance, session, 412);
       else throw e;
     }
   };
@@ -239,15 +238,22 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     if (!acceptsEventStream(req.headers.accept)) {
       throw new Problem(406, 'not-acceptable', 'Not acceptable', 'This resource is served as text/event-stream');
     }
-    const caller = await allow(req, id, iid, 'read');
+    const caller = await callerOf(req);
+    if (caller) await engine.authorize(caller, id, iid, 'read');
     let last = 0;
     let open = false;
     let early = 0;
+    let ended = false;
     const send = (etag: number) => {
       if (!open) return void (early = Math.max(early, etag));
       if (etag <= last) return;
       last = etag;
       res.write(`event: change\ndata: ${JSON.stringify({ etag: `"v${etag}"` })}\n\n`);
+    };
+    // The session ended, or the engine is stopping: also while the stream is still opening.
+    const end = () => {
+      ended = true;
+      if (open) res.end();
     };
     // Cleaned up when the client goes, even while the stream is still opening.
     let gone = false;
@@ -257,7 +263,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
       cleanup();
     });
     // Subscribed before the read, so a change saved in between is not missed.
-    const unsubscribe = await changes.subscribe(iid, { change: send, end: () => res.end() });
+    const unsubscribe = await changes.subscribe(iid, { session: caller?.session ?? null, change: send, end });
     cleanup = unsubscribe;
     if (gone) return unsubscribe();
     let instance: Instance;
@@ -271,6 +277,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     open = true;
     send(Math.max(instance.etag, early));
+    if (ended) return void res.end();
     const keepAlive = setInterval(() => {
       res.write(': keep-alive\n\n');
       // Asked again each time, so a session that has ended does not keep its streams.

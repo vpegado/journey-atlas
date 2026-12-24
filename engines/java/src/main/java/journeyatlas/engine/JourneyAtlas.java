@@ -3,6 +3,7 @@ package journeyatlas.engine;
 import jakarta.servlet.http.HttpServletRequest;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -87,9 +88,32 @@ public final class JourneyAtlas implements AutoCloseable {
      * @param owner whose the instance is, so they can reach it with sessions on; null for no one
      */
     public Started start(String journeyId, Map<String, Object> context, String channel, Caller owner) throws SQLException {
-        String session = owner == null ? null : engine.openSession(owner);
+        String session = owner == null ? null : engine.openSession(owner).id();
         Instance instance = engine.start(journeyId, context, new Engine.Who(channel, null, session), null, session);
         return new Started(instance.journey(), instance.id(), basePath() + "/journeys/" + instance.journey() + "/instances/" + instance.id());
+    }
+
+    /**
+     * Signs a session in from the host's own code, as after a sign-in outside any journey. The host
+     * answers for having verified it.
+     *
+     * @param user the person, by the id identify uses for them
+     * @param level how strongly they signed in, in the host's own words, for guards; may be null
+     * @throws IllegalStateException when the session has ended or has another user
+     */
+    public void signIn(String session, String user, String level) throws SQLException {
+        ActingSession.checkUser(user);
+        Session signedIn = new Session(session, user, Instant.ofEpochMilli(System.currentTimeMillis()), level);
+        try {
+            engine.store.changeSession(new Store.SessionChange(signedIn, true, false));
+        } catch (Store.SessionTaken e) {
+            throw new IllegalStateException("the session has ended or has another user", e);
+        }
+    }
+
+    /** Ends a session from the host's own code: its requests are refused, and its open change streams end. */
+    public void signOut(String session) throws SQLException {
+        engine.store.changeSession(new Store.SessionChange(new Session(session, null, null, null), false, true));
     }
 
     Engine engine() {
@@ -162,6 +186,11 @@ public final class JourneyAtlas implements AutoCloseable {
             return this;
         }
 
+        /** Adds a guard that also reads the session that acts or reads. */
+        public Builder guard(String name, SessionGuard guard) {
+            return guard(name, (Guard) guard);
+        }
+
         public Builder guards(Map<String, ? extends Guard> all) {
             guards.putAll(all);
             return this;
@@ -171,6 +200,11 @@ public final class JourneyAtlas implements AutoCloseable {
         public Builder service(String name, Service service) {
             services.put(name, service);
             return this;
+        }
+
+        /** Adds a side effect that also gets the session that acts, such as one that signs it in. */
+        public Builder service(String name, SessionService service) {
+            return service(name, (Service) service);
         }
 
         public Builder services(Map<String, ? extends Service> all) {

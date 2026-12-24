@@ -32,10 +32,16 @@ final class Store implements AutoCloseable {
     record Entry(String event, String from, String to, String channel, String client, String actor, String at) {}
 
     /** A session as stored. */
-    record Session(String user, boolean ended) {}
+    record StoredSession(String user, boolean ended, Instant signedInAt, String level) {}
+
+    /** A sign-in, a sign-out or both, to save: the session as it then is. */
+    record SessionChange(Session session, boolean signIn, boolean end) {}
+
+    /** A sign-in that was not saved, as the session has ended or has another user by now. */
+    static final class SessionTaken extends RuntimeException {}
 
     /** A stored session, and an instance with whose it is; null for each there is none of. */
-    record Seen(Session session, Access.Target instance) {}
+    record Seen(StoredSession session, Access.Target instance) {}
 
     private static final String[] SCHEMA = {
         """
@@ -71,7 +77,9 @@ final class Store implements AutoCloseable {
         "ALTER TABLE history ADD COLUMN IF NOT EXISTS actor text",
         """
         CREATE TABLE IF NOT EXISTS sessions (
-          id text PRIMARY KEY, user_id text, created_at text NOT NULL, ended_at text)"""
+          id text PRIMARY KEY, user_id text, created_at text NOT NULL, ended_at text)""",
+        "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS signed_in_at bigint",
+        "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sign_in_level text"
     };
 
     /** A connection with its compiled statements, by SQL text, so each is prepared once. Used by one thread at a time. */
@@ -255,15 +263,15 @@ final class Store implements AutoCloseable {
     Seen access(String session, String instance) throws SQLException {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
-                    SELECT c.id, c.user_id, c.ended_at, i.journey, i.session_id, o.user_id
+                    SELECT c.id, c.user_id, c.ended_at, c.signed_in_at, c.sign_in_level, i.journey, i.session_id, o.user_id
                     FROM (SELECT 1) AS one LEFT JOIN sessions c ON c.id = ? LEFT JOIN instances i ON i.id = ? LEFT JOIN sessions o ON o.id = i.session_id""");
             ps.setString(1, session);
             ps.setString(2, instance);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
-                Session stored = rs.getString(1) == null ? null : new Session(rs.getString(2), rs.getString(3) != null);
-                String journey = rs.getString(4);
-                return new Seen(stored, journey == null ? null : new Access.Target(journey, instance, rs.getString(5), rs.getString(6)));
+                StoredSession stored = rs.getString(1) == null ? null : session(rs, 2);
+                String journey = rs.getString(6);
+                return new Seen(stored, journey == null ? null : new Access.Target(journey, instance, rs.getString(7), rs.getString(8)));
             }
         });
     }
@@ -272,20 +280,78 @@ final class Store implements AutoCloseable {
      * Stores a session, or gives a stored one without a user this one, and returns it as it then is. A
      * session keeps its first user, and takes none once it has ended.
      */
-    Session saveSession(String id, String user, String at) throws SQLException {
+    StoredSession saveSession(String id, String user, String at) throws SQLException {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
                     INSERT INTO sessions (id, user_id, created_at) VALUES (?, ?, ?)
                     ON CONFLICT (id) DO UPDATE SET user_id = CASE WHEN sessions.ended_at IS NULL THEN COALESCE(sessions.user_id, excluded.user_id) ELSE sessions.user_id END
-                    RETURNING user_id, ended_at""");
+                    RETURNING user_id, ended_at, signed_in_at, sign_in_level""");
             ps.setString(1, id);
             ps.setString(2, user);
             ps.setString(3, at);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
-                return new Session(rs.getString(1), rs.getString(2) != null);
+                return session(rs, 1);
             }
         });
+    }
+
+    /** The session in four columns from {@code at}: user_id, ended_at, signed_in_at and sign_in_level. */
+    private static StoredSession session(ResultSet rs, int at) throws SQLException {
+        long signedIn = rs.getLong(at + 2);
+        Instant signedInAt = rs.wasNull() ? null : Instant.ofEpochMilli(signedIn);
+        return new StoredSession(rs.getString(at), rs.getString(at + 1) != null, signedInAt, rs.getString(at + 3));
+    }
+
+    /** Signs a session in or out outside any transition. Throws SessionTaken when a sign-in finds it ended or with another user. */
+    void changeSession(SessionChange change) throws SQLException {
+        with(c -> {
+            apply(c, change);
+            return null;
+        });
+        if (change.end()) announceEnded(change.session().id());
+    }
+
+    private static void apply(Conn c, SessionChange change) throws SQLException {
+        Session s = change.session();
+        String now = Instant.now().toString();
+        if (change.signIn()) {
+            PreparedStatement ps = c.prepare("""
+                    INSERT INTO sessions (id, user_id, created_at, signed_in_at, sign_in_level) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, signed_in_at = excluded.signed_in_at, sign_in_level = excluded.sign_in_level
+                    WHERE sessions.ended_at IS NULL AND (sessions.user_id IS NULL OR sessions.user_id = excluded.user_id)""");
+            ps.setString(1, s.id());
+            ps.setString(2, s.user());
+            ps.setString(3, now);
+            ps.setLong(4, s.signedInAt().toEpochMilli());
+            ps.setString(5, s.level());
+            if (ps.executeUpdate() != 1) throw new SessionTaken();
+        }
+        if (change.end()) {
+            PreparedStatement ps = c.prepare("""
+                    INSERT INTO sessions (id, user_id, created_at, ended_at) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (id) DO UPDATE SET ended_at = COALESCE(sessions.ended_at, excluded.ended_at)""");
+            ps.setString(1, s.id());
+            ps.setString(2, s.user());
+            ps.setString(3, now);
+            ps.setString(4, now);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Tells change streams in every engine process that a session has ended. One that is not told ends at its next keep-alive. */
+    private void announceEnded(String session) {
+        try {
+            with(c -> {
+                PreparedStatement ps = c.prepare("SELECT pg_notify(?, ?)");
+                ps.setString(1, Changes.ENDED_CHANNEL);
+                ps.setString(2, session);
+                ps.executeQuery().close();
+                return null;
+            });
+        } catch (SQLException e) {
+            System.err.println("could not announce that a session ended: " + e.getMessage());
+        }
     }
 
     /** Reads only the columns an instance needs, which makes each read cheaper to decode. */
@@ -364,43 +430,65 @@ final class Store implements AutoCloseable {
         });
     }
 
-    /** Saves a transition if the instance is still at expectedEtag; returns false on a conflict. */
-    boolean update(Instance i, int expectedEtag, Entry e) throws SQLException {
-        return with(c -> {
-            PreparedStatement ps = c.prepare("""
-                    WITH u AS (
-                      UPDATE instances SET state = ?, context = ?, etag = ?, final = ?, outcome = ?,
-                        timer_event = ?, timer_due = ?, timer_left = NULL,
-                        fallback_ms = fallback_ms + COALESCE(?::bigint - fallback_since, 0), fallback_since = NULL, updated_at = ?,
-                        next_journey = ?, next_id = ?, call_journey = ?, call_id = ?
-                      WHERE id = ? AND etag = ? RETURNING id)
-                    INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client, actor)
-                    SELECT id, ?, ?, ?, ?, ?, ?, ?, ? FROM u""");
-            ps.setString(1, i.state());
-            ps.setString(2, Json.write(i.context()));
-            ps.setInt(3, i.etag());
-            ps.setBoolean(4, i.fin());
-            ps.setString(5, i.outcome());
-            ps.setString(6, i.timerEvent());
-            setLong(ps, 7, i.timerDue());
-            ps.setLong(8, Instant.parse(e.at()).toEpochMilli());
-            ps.setString(9, e.at());
-            setRef(ps, 10, i.next());
-            setRef(ps, 12, i.call());
-            ps.setString(14, i.id());
-            ps.setInt(15, expectedEtag);
-            ps.setInt(16, i.etag());
-            ps.setString(17, e.event());
-            ps.setString(18, e.from());
-            ps.setString(19, e.to());
-            ps.setString(20, e.channel());
-            ps.setString(21, e.at());
-            ps.setString(22, e.client());
-            ps.setString(23, e.actor());
-            if (ps.executeUpdate() != 1) return false;
-            announcer.announce(i.id(), i.etag());
-            return true;
+    /**
+     * Saves a transition if the instance is still at expectedEtag; returns false on a conflict. With a
+     * change to the session that acts, both are saved in one transaction, or neither: SessionTaken is
+     * thrown when the session has ended or has another user by now.
+     */
+    boolean update(Instance i, int expectedEtag, Entry e, SessionChange change) throws SQLException {
+        boolean saved = with(c -> {
+            if (change == null) return update(c, i, expectedEtag, e);
+            c.db.setAutoCommit(false);
+            try {
+                boolean updated = update(c, i, expectedEtag, e);
+                if (updated) apply(c, change);
+                c.db.commit();
+                return updated;
+            } catch (SQLException | RuntimeException failed) {
+                c.db.rollback();
+                throw failed;
+            } finally {
+                c.db.setAutoCommit(true);
+            }
         });
+        if (!saved) return false;
+        announcer.announce(i.id(), i.etag());
+        if (change != null && change.end()) announceEnded(change.session().id());
+        return true;
+    }
+
+    private static boolean update(Conn c, Instance i, int expectedEtag, Entry e) throws SQLException {
+        PreparedStatement ps = c.prepare("""
+                WITH u AS (
+                  UPDATE instances SET state = ?, context = ?, etag = ?, final = ?, outcome = ?,
+                    timer_event = ?, timer_due = ?, timer_left = NULL,
+                    fallback_ms = fallback_ms + COALESCE(?::bigint - fallback_since, 0), fallback_since = NULL, updated_at = ?,
+                    next_journey = ?, next_id = ?, call_journey = ?, call_id = ?
+                  WHERE id = ? AND etag = ? RETURNING id)
+                INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client, actor)
+                SELECT id, ?, ?, ?, ?, ?, ?, ?, ? FROM u""");
+        ps.setString(1, i.state());
+        ps.setString(2, Json.write(i.context()));
+        ps.setInt(3, i.etag());
+        ps.setBoolean(4, i.fin());
+        ps.setString(5, i.outcome());
+        ps.setString(6, i.timerEvent());
+        setLong(ps, 7, i.timerDue());
+        ps.setLong(8, Instant.parse(e.at()).toEpochMilli());
+        ps.setString(9, e.at());
+        setRef(ps, 10, i.next());
+        setRef(ps, 12, i.call());
+        ps.setString(14, i.id());
+        ps.setInt(15, expectedEtag);
+        ps.setInt(16, i.etag());
+        ps.setString(17, e.event());
+        ps.setString(18, e.from());
+        ps.setString(19, e.to());
+        ps.setString(20, e.channel());
+        ps.setString(21, e.at());
+        ps.setString(22, e.client());
+        ps.setString(23, e.actor());
+        return ps.executeUpdate() == 1;
     }
 
     List<Map<String, Object>> history(String id) throws SQLException {

@@ -3,27 +3,33 @@ defmodule JourneyAtlas.Changes do
   Change streams: `GET /journeys/{id}/instances/{iid}/changes`. A stream's process subscribes to
   its instance in this registry, and the listener passes on each notification on the Postgres
   channel `instance_changes`, which every engine process sends after it saves a transition, as
-  `{:instance_changed, id, etag}`. See "Changes" in engines/README.md.
+  `{:instance_changed, id, etag}`. It passes on `session_ended`, sent when a session ends, as
+  `:session_ended` to the streams of that session. See "Changes" in engines/README.md.
 
   The listener listens only while a stream is open, as Postgres delivers every notification to
   every listening connection.
   """
 
   @channel "instance_changes"
+  @ended_channel "session_ended"
 
   def channel, do: @channel
+  def ended_channel, do: @ended_channel
 
   @doc """
-  Subscribes the calling process to changes of an instance. Returns once the listener listens, so
+  Subscribes the calling process to changes of an instance, and to the end of the session that
+  follows it, which is nil with sessions off. Returns once the listener listens, so
   a version read afterwards is never older than what the process is told later.
   """
-  def subscribe(id) do
+  def subscribe(id, session \\ nil) do
     Registry.register(__MODULE__, id, nil)
+    if session, do: Registry.register(__MODULE__, {:session, session}, nil)
     GenServer.call(__MODULE__.Listener, {:watch, self()})
   end
 
-  def unsubscribe(id) do
+  def unsubscribe(id, session \\ nil) do
     Registry.unregister(__MODULE__, id)
+    if session, do: Registry.unregister(__MODULE__, {:session, session})
     GenServer.cast(__MODULE__.Listener, {:unwatch, self()})
   end
 
@@ -71,7 +77,7 @@ defmodule JourneyAtlas.Changes do
     @impl true
     def init(url) do
       {:ok, conn} = Postgrex.Notifications.start_link(JourneyAtlas.Store.connect_opts(url) ++ [auto_reconnect: true])
-      {:ok, %{conn: conn, ref: nil, watched: %{}}}
+      {:ok, %{conn: conn, refs: nil, watched: %{}}}
     end
 
     @impl true
@@ -87,8 +93,16 @@ defmodule JourneyAtlas.Changes do
       {:noreply, unlisten(%{state | watched: watched})}
     end
 
-    # The payload is "<instance id> <etag>".
     @impl true
+    def handle_info({:notification, _pid, _ref, "session_ended", session}, state) do
+      Registry.dispatch(Changes, {:session, session}, fn entries ->
+        for {pid, _} <- entries, do: send(pid, :session_ended)
+      end)
+
+      {:noreply, state}
+    end
+
+    # The payload is "<instance id> <etag>".
     def handle_info({:notification, _pid, _ref, _channel, payload}, state) do
       with [id, text] <- String.split(payload, " ", parts: 2),
            {etag, ""} <- Integer.parse(text) do
@@ -105,16 +119,21 @@ defmodule JourneyAtlas.Changes do
 
     # {:eventually, ref} while the connection is down: it listens once it is back, and streams
     # catch up on what they missed at their next keep-alive.
-    defp listen(%{ref: nil} = state) do
-      {_, ref} = Postgrex.Notifications.listen(state.conn, Changes.channel())
-      %{state | ref: ref}
+    defp listen(%{refs: nil} = state) do
+      refs =
+        for channel <- [Changes.channel(), Changes.ended_channel()] do
+          {_, ref} = Postgrex.Notifications.listen(state.conn, channel)
+          ref
+        end
+
+      %{state | refs: refs}
     end
 
     defp listen(state), do: state
 
-    defp unlisten(%{ref: ref, watched: watched} = state) when ref != nil and map_size(watched) == 0 do
-      Postgrex.Notifications.unlisten(state.conn, ref)
-      %{state | ref: nil}
+    defp unlisten(%{refs: refs, watched: watched} = state) when refs != nil and map_size(watched) == 0 do
+      for ref <- refs, do: Postgrex.Notifications.unlisten(state.conn, ref)
+      %{state | refs: nil}
     end
 
     defp unlisten(state), do: state

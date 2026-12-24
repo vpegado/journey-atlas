@@ -25,7 +25,7 @@
       }
     },
     "state": "send-failed",
-    "version": 2,
+    "version": 3,
     "view": {
       "component": "Notice@1",
       "props": {

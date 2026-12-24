@@ -5,6 +5,7 @@
   "tier": "supporting",
   "locales": ["en"],
   "context": { "mode": {}, "loaded": {} },
+  "startContext": ["mode"],
   "machine": {
     "initial": "start",
     "states": {

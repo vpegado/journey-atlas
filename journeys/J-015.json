@@ -3,7 +3,7 @@
   "id": "J-015",
   "name": "Identified with BankID",
   "path": "identify-with-bankid",
-  "version": 3,
+  "version": 4,
   "tier": "core",
   "lifecycle": "onboard",
   "persona": "freelancer",
@@ -22,6 +22,7 @@
     "bankid": { "$ref": "schemas/context/bankid.json" },
     "identity": { "$ref": "schemas/context/identity.json" }
   },
+  "startContext": ["bankid.scenario"],
   "examples": {
     "scan-qr": {
       "bankid": {
@@ -75,6 +76,12 @@
       "date": "2026-12-18",
       "author": "design-system",
       "reason": "Found at the address /identify-with-bankid"
+    },
+    {
+      "version": 4,
+      "date": "2026-12-24",
+      "author": "design-system",
+      "reason": "Names what a client may set when it starts the journey"
     }
   ],
   "machine": {

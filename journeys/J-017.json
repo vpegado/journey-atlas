@@ -3,7 +3,7 @@
   "id": "J-017",
   "name": "Source of funds explained",
   "path": "explain-source-of-funds",
-  "version": 2,
+  "version": 3,
   "tier": "core",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -27,6 +27,7 @@
     "explanation": { "$ref": "schemas/context/explanation.json" },
     "amlCase": { "$ref": "schemas/context/aml-case.json" }
   },
+  "startContext": ["transfer", "amlCase.scenario"],
   "examples": {
     "filled-in": {
       "transfer": {
@@ -258,6 +259,12 @@
       "date": "2026-12-18",
       "author": "pm-financial-crime",
       "reason": "Found at the address /explain-source-of-funds"
+    },
+    {
+      "version": 3,
+      "date": "2026-12-24",
+      "author": "pm-financial-crime",
+      "reason": "Names what a client may set when it starts the journey"
     }
   ]
 }

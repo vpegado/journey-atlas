@@ -3,7 +3,7 @@
   "id": "J-016",
   "name": "Business account opened",
   "path": "open-business-account",
-  "version": 2,
+  "version": 3,
   "tier": "core",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -23,6 +23,7 @@
     "customer": { "$ref": "schemas/context/customer.json" },
     "screening": { "$ref": "schemas/context/screening.json" }
   },
+  "startContext": ["screening.scenario"],
   "examples": {
     "filled-in": {
       "identity": {
@@ -384,6 +385,12 @@
       "date": "2026-12-18",
       "author": "pm-onboarding",
       "reason": "Found at the address /open-business-account"
+    },
+    {
+      "version": 3,
+      "date": "2026-12-24",
+      "author": "pm-onboarding",
+      "reason": "Names what a client may set when it starts the journey"
     }
   ]
 }

@@ -34,7 +34,7 @@
     },
     "outcome": "success",
     "state": "identified",
-    "version": 3,
+    "version": 4,
     "view": {
       "component": "Confirmation@1",
       "props": {

@@ -15,7 +15,7 @@ import { Store } from './store.ts';
 import type { AnalyticsEvent, Guard, Journey, Json, Provider, Registry, Service } from './types.ts';
 import { isPlainObject } from './util.ts';
 
-export { Engine, PreconditionFailed, Problem, etagOf } from './engine.ts';
+export { clientContext, Engine, PreconditionFailed, Problem, etagOf } from './engine.ts';
 export type { DrawOptions, Fallback, Representation } from './engine.ts';
 export type { AppComponents, Downgrade } from './schemas.ts';
 export { parseAppComponents } from './schemas.ts';

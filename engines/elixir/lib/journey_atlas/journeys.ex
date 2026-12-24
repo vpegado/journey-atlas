@@ -25,6 +25,7 @@ defmodule JourneyAtlas.Journeys do
       !is_integer(raw["version"]) && "#{id}: version must be an integer",
       !(is_list(raw["locales"]) and raw["locales"] != []) && "#{id}: locales must list at least one locale",
       path_error(raw["path"], id)
+      | start_context_errors(raw, id)
     ]
     |> Enum.filter(& &1)
   end
@@ -48,6 +49,25 @@ defmodule JourneyAtlas.Journeys do
         false
     end
   end
+
+  # The context paths a client may set when it starts an instance, each split into its keys: none
+  # when the journey lists none.
+  defp start_context(nil), do: []
+  defp start_context(paths), do: Enum.map(paths, &String.split(&1, "."))
+
+  defp start_context_errors(%{"startContext" => paths} = raw, id) do
+    if is_list(paths) and Enum.all?(paths, &(is_binary(&1) and "" not in String.split(&1, "."))) do
+      declared = if is_map(raw["context"]), do: raw["context"], else: %{}
+
+      for path <- paths,
+          not Map.has_key?(declared, hd(String.split(path, "."))),
+          do: "#{id}: startContext: \"#{path}\" is not in this journey's context"
+    else
+      ["#{id}: startContext must be a list of context paths"]
+    end
+  end
+
+  defp start_context_errors(_raw, _id), do: []
 
   # A journey's stages, when present: each names states the journey has, and no state is in two.
   # Returns the stage of each state in one, and the errors.
@@ -282,6 +302,7 @@ defmodule JourneyAtlas.Journeys do
          channels: raw["channels"] || [],
          locales: raw["locales"],
          context_keys: Map.keys(raw["context"] || %{}),
+         start_context: start_context(raw["startContext"]),
          path: raw["path"] || raw["id"],
          stage_of: stage_of,
          stages: stages,

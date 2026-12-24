@@ -10,6 +10,7 @@
     "count": { "type": "number" },
     "who": { "type": "string" }
   },
+  "startContext": ["count", "who"],
   "machine": {
     "initial": "waiting",
     "anyState": { "timeout": { "after": "PT2S", "target": "expired" } },

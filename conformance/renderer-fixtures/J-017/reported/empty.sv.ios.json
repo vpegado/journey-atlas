@@ -21,7 +21,7 @@
     },
     "outcome": "reported",
     "state": "reported",
-    "version": 2,
+    "version": 3,
     "view": {
       "component": "Confirmation@1",
       "props": {

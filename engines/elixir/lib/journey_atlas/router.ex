@@ -159,9 +159,9 @@ defmodule JourneyAtlas.Router do
 
   post "/journeys/:id/instances" do
     respond(conn, fn ->
-      Engine.journey!(id)
+      journey = Engine.journey!(id)
       {body, conn} = read_json(conn)
-      instance = Engine.start(id, body, channel(conn), client(conn))
+      instance = Engine.start(id, Engine.client_context!(journey, body), channel(conn), client(conn))
 
       conn
       |> put_resp_header("location", "#{base()}/journeys/#{id}/instances/#{instance.id}")

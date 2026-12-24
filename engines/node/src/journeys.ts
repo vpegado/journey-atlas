@@ -246,6 +246,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
   const events = new Set([...Object.values(states).flatMap((s) => Object.keys(s.on)), ...Object.keys(anyEvents)]);
   const { stageOf, stages } = checkStages(raw.stages, stateNames, events, err);
   const health = checkHealth(raw.health, err);
+  const startContext = checkStartContext(raw.startContext, contextKeys, err);
   checkExamples(raw.examples, 'examples', contextKeys, err);
   // A state's own examples sit beside the journey's, so their names must not repeat the journey's.
   const journeyExamples = isPlainObject(raw.examples) ? Object.keys(raw.examples) : [];
@@ -268,6 +269,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     channels: Array.isArray(raw.channels) ? raw.channels : [],
     locales,
     contextKeys: Object.keys(asObject(raw.context)),
+    startContext,
     path: typeof raw.path === 'string' ? raw.path : id,
     stageOf,
     stages,
@@ -364,6 +366,20 @@ function checkStages(
     stages.push({ id: stage.id, states: stage.states.filter((s): s is string => typeof s === 'string'), enter });
   });
   return { stageOf, stages };
+}
+
+// The context paths a client may set when it starts an instance: none when the journey lists none.
+function checkStartContext(raw: Json | undefined, contextKeys: string[], err: (msg: string) => void): string[][] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || !raw.every((p) => typeof p === 'string' && p.split('.').every((key) => key !== ''))) {
+    err('startContext must be a list of context paths');
+    return [];
+  }
+  const paths = (raw as string[]).map((p) => p.split('.'));
+  for (const path of paths) {
+    if (!contextKeys.includes(path[0]!)) err(`startContext: "${path.join('.')}" is not in this journey's context`);
+  }
+  return paths;
 }
 
 // A journey's or a state's examples, at `at`: named contexts for previews, each using only keys the journey declares.

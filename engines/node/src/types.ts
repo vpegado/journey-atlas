@@ -93,6 +93,8 @@ export interface Journey {
   channels: Json[];
   locales: string[];
   contextKeys: string[];
+  /** The context paths a client may set when it starts an instance, each split into its keys. */
+  startContext: string[][];
   /** Where the journey is found in addresses: its `path`, or its id when it has none. */
   path: string;
   /** The stage each state is in; a state in no stage is left out. */

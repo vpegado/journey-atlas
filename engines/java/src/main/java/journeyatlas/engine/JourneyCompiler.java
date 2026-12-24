@@ -245,6 +245,7 @@ final class JourneyCompiler {
         states.values().forEach(s -> events.addAll(s.on().keySet()));
         Map<String, String> stageOf = checkStages(raw.get("stages"), stateNames, events, err);
         Map<String, Health.Threshold> health = Health.check(raw.get("health"), err::add);
+        List<List<String>> startContext = checkStartContext(raw, err);
         checkExamples(raw, err);
 
         if (!errors.isEmpty()) return new Result(null, errors);
@@ -256,6 +257,7 @@ final class JourneyCompiler {
                 raw.get("channels") instanceof List<?> c ? Json.list(c) : List.of(),
                 Json.list(raw.get("locales")).stream().map(String::valueOf).toList(),
                 List.copyOf(Json.objOrEmpty(raw.get("context")).keySet()),
+                startContext,
                 raw.get("path") instanceof String path ? path : id,
                 stageOf,
                 (String) initial,
@@ -396,6 +398,24 @@ final class JourneyCompiler {
                 if (journeyExamples.contains(example)) err.add(at + "." + example + ": the journey has an example of that name");
             }
         }
+    }
+
+    /** The context paths a client may set when it starts an instance: none when the journey lists none. */
+    private static List<List<String>> checkStartContext(Map<String, Object> raw, Errors err) {
+        if (!raw.containsKey("startContext")) return List.of();
+        if (!(raw.get("startContext") instanceof List<?> list)
+                || !list.stream().allMatch(p -> p instanceof String s && !List.of(s.split("\\.", -1)).contains(""))) {
+            err.add("startContext must be a list of context paths");
+            return List.of();
+        }
+        Set<String> declared = Json.objOrEmpty(raw.get("context")).keySet();
+        List<List<String>> paths = new ArrayList<>();
+        for (Object p : list) {
+            List<String> path = List.of(((String) p).split("\\."));
+            if (!declared.contains(path.get(0))) err.add("startContext: \"" + p + "\" is not in this journey's context");
+            paths.add(path);
+        }
+        return List.copyOf(paths);
     }
 
     private static void checkExamplesAt(Object value, String at, Set<String> declared, Errors err) {

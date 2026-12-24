@@ -19,6 +19,7 @@
       "type": "string"
     }
   },
+  "startContext": ["count"],
   "machine": {
     "initial": "waiting",
     "anyState": {

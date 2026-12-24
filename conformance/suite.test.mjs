@@ -151,6 +151,25 @@ test('initial context must be declared by the journey', async () => {
   expectProblem(await start('J-900', '{not json'), 400, 'bad-request');
 });
 
+test('a client may set only the initial context the journey lists in startContext', async () => {
+  const refused = async (journey, context, paths) => {
+    const res = await start(journey, context);
+    expectProblem(res, 422, 'invalid-context');
+    assert.equal(res.body.detail, `A client may not set: ${paths}`);
+  };
+  // Who someone is comes from identifying them, never from a client.
+  await refused('J-018', { identity: { name: 'Test Testsson' } }, 'identity');
+  await refused('J-906', { name: 'Kim', answer: { text: 'yes' } }, 'answer');
+  // A path allows what is at it and inside it, and nothing beside or above it.
+  await refused('J-018', { mail: { scenario: 'error', signedIn: 'yes' } }, 'mail.signedIn');
+  await refused('J-018', { mail: 'error' }, 'mail');
+  await refused('J-018', { 'mail': { 'scenario.more': 'error' } }, 'mail.scenario.more');
+  expectState(await start('J-018', { mail: { scenario: { any: 'value' } } }), 201, 'inbox');
+  // A journey that lists nothing takes nothing.
+  await refused('J-014', { client: { name: 'Acme AB' } }, 'client');
+  expectState(await start('J-014', {}), 201, 'add-client');
+});
+
 test('copy is negotiated from Accept-Language', async () => {
   const sv = await start('J-014', undefined, { 'Accept-Language': 'sv-SE, sv;q=0.9, en;q=0.5' });
   assert.equal(sv.headers.get('content-language'), 'sv');
@@ -706,7 +725,9 @@ const compose = async (rep, headers) => {
 };
 
 test('mail: a new message is sent from whoever is identified, and filed in Sent', async () => {
-  const s = await start('J-018', { identity: { name: 'Test Testsson' } }, { 'Accept-Language': 'sv' });
+  let bankid = await toWaiting('other-device', undefined, { 'Accept-Language': 'sv' });
+  for (let i = 0; i < 3; i++) bankid = await fire(bankid.body, 'collect');
+  const s = await follow(bankid.body, 'next', { 'Accept-Language': 'sv' });
   const writing = await compose(s, { 'Accept-Language': 'sv' });
   assert.equal(writing.body.journey, 'J-019');
   assert.equal(writing.body.context.mail.list, undefined);

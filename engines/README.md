@@ -59,6 +59,7 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - A state's `title` is not a copy key with optional `args`, as a text prop is. See [Paths and stages](#paths-and-stages).
 - A copy key is missing from the catalog, or, for `golden` and `core` journeys, is missing in any of the journey's locales.
 - `examples`, of the journey or of a state, when present, is not an object of named contexts, or an example is not an object or has a top-level key the journey's `context` does not declare.
+- `startContext`, when present, is not a list of context paths, or names a path whose first key the journey's `context` does not declare. See [Starting context](#starting-context).
 - A state's example has the same name as one of the journey's.
 - An `anyState` timer's `after` is not an ISO 8601 duration made of weeks, days, hours, minutes and seconds, or its `pausesOnFallback` is not `true` or `false`.
 - A `health` block, when present, names a dimension other than the five below, a metric that is not in the catalogue or that measures another dimension, has thresholds that are not numbers or are in the wrong order for the metric's direction, or leaves out a dimension.
@@ -68,6 +69,21 @@ At startup an engine loads every journey and validates it. Any error stops the e
 A major version may say how its props become the version before, in `downgrade`: `to`, the major before; `rename`, from its prop names to the old ones; `drop`, props the old version does not have; and `values`, enum values mapped to ones the old version takes. Or `{ "none": "<why>" }` when it cannot be done. The engine refuses at startup a downgrade whose `to` is not the major before, that names a prop the version does not have or an enum value the prop does not take, or that drops an action, a `bind` or a required text prop, since those change what the person sees or does. See [Fitting the view to the app](#fitting-the-view-to-the-app).
 
 Every journey version an engine loads is also stored in the database. An instance runs on the version it started on for its whole life, even after the file moves to a newer version.
+
+### Starting context
+
+A journey lists the context paths a client may set when it starts an instance in `startContext`:
+
+```json
+"context": { "identity": { … }, "mail": { … } },
+"startContext": ["mail.scenario"]
+```
+
+A path allows the value at it and everything inside it. `POST /journeys/{id}/instances` with anything else is `422 invalid-context`, whose `detail` names the paths refused, and a journey without `startContext` takes no initial context from a client. List only what is harmless when someone makes it up: a value a guard, a side effect or a person relies on, such as `identity`, must come from a source the host trusts.
+
+It limits only that request. Values from a journey that goes on to this one with `then` or calls it, from a side effect or a provider, and those the host's own code starts an instance with are not checked against it. An event's values are limited by the fields of the current step instead.
+
+J-017 lists `transfer`, so that the example can be started without a system behind it. In production the bank's monitoring would start it through the host, and the journey would not list it.
 
 ### Examples
 
@@ -205,7 +221,7 @@ A preview shows a fallback the same way, with its actions, since it has no insta
 | --- | --- |
 | `GET /journeys` | `{ "journeys": [ { "id", "name", "path", "version", "links" } ] }` |
 | `GET /journeys/{id}` | Journey summary: `id`, `name`, `path`, `version`, `tier`, `channels`, `locales`, `initial`, `states`, `stages`, `links`. `stages` lists the journey's stages in order, each `{ "id", "states" }`, with `enter` as `{ "event", "values" }` when it has one, and is `[]` without stages |
-| `POST /journeys/{id}/instances` | Starts an instance. Optional body: initial context, whose top-level keys must be declared in the journey's `context`. `201`, `Location`, representation |
+| `POST /journeys/{id}/instances` | Starts an instance. Optional body: initial context, holding only what the journey's [`startContext`](#starting-context) lists. `201`, `Location`, representation |
 | `GET /journeys/{id}/instances/{iid}` | Representation |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Applies an event, as above |
 | `GET /journeys/{id}/instances/{iid}/changes` | The instance's versions as they change, as server-sent events. See below |

@@ -213,8 +213,8 @@ class JourneyController {
     void startInstance(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws Exception {
         String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
-        engine.journey(id);
-        Instance instance = engine.start(id, readJson(req), channel(req), client(req));
+        Journey journey = engine.journey(id);
+        Instance instance = engine.start(id, Engine.clientContext(journey, readJson(req)), channel(req), client(req));
         res.setHeader("Location", base + "/journeys/" + id + "/instances/" + instance.id());
         sendInstance(req, res, 201, instance);
     }

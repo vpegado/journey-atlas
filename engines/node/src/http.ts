@@ -3,7 +3,7 @@ import { acceptsEventStream, KEEP_ALIVE_MS } from './changes.ts';
 import type { Authoring } from './authoring.ts';
 import type { Changes } from './changes.ts';
 import { negotiateLocale } from './copy.ts';
-import { etagOf, PreconditionFailed, Problem } from './engine.ts';
+import { clientContext, etagOf, PreconditionFailed, Problem } from './engine.ts';
 import type { Engine } from './engine.ts';
 import { coverageOf, healthHtml, healthReport } from './health.ts';
 import { definitionOf } from './journeys.ts';
@@ -169,9 +169,9 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
   };
 
   const startInstance: Handler = async (req, res, [id = '']) => {
-    engine.journey(id);
-    const body = await readJson(req);
-    const instance = await engine.start(id, body, channelOf(req), clientOf(req));
+    const journey = engine.journey(id);
+    const context = clientContext(journey, await readJson(req));
+    const instance = await engine.start(id, context, channelOf(req), clientOf(req));
     await instanceResponse(req, res, instance, 201, { Location: `${basePath}/journeys/${id}/instances/${instance.id}` });
   };
 

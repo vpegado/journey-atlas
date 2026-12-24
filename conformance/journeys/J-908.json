@@ -13,6 +13,7 @@
     "inclusion": { "metric": "max_completion_gap_between_groups", "green": 0.05, "amber": 0.1 }
   },
   "context": { "name": {}, "answer": {} },
+  "startContext": ["name"],
   "machine": {
     "initial": "start",
     "anyState": { "timeout": { "after": "PT1S", "target": "expired" } },

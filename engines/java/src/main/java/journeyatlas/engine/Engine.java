@@ -518,6 +518,30 @@ final class Engine {
     }
 
     /**
+     * The initial context a client sent, checked: only what the journey's {@code startContext} lists.
+     * Values from the journeys that go on to this one or call it go straight to {@code start}.
+     */
+    static Map<String, Object> clientContext(Journey journey, Object body) {
+        Map<String, Object> context = checkContext(journey, body, "initial context");
+        List<String> refused = new ArrayList<>();
+        notAllowed(context, journey.startContext(), "", refused);
+        if (!refused.isEmpty()) {
+            throw new Problem(422, "invalid-context", "Invalid initial context", "A client may not set: " + String.join(", ", refused));
+        }
+        return context;
+    }
+
+    /** Adds the paths in a context that are neither in {@code allowed} nor inside a path that is. */
+    private static void notAllowed(Map<String, Object> context, List<List<String>> allowed, String at, List<String> refused) {
+        context.forEach((key, value) -> {
+            List<List<String>> inside = allowed.stream().filter(p -> p.get(0).equals(key)).map(p -> p.subList(1, p.size())).toList();
+            if (inside.stream().anyMatch(List::isEmpty)) return;
+            if (!inside.isEmpty() && value instanceof Map) notAllowed(Json.obj(value), inside, at + key + ".", refused);
+            else refused.add(at + key);
+        });
+    }
+
+    /**
      * The journey file as loaded, for the definition endpoint: every transition, in {@code on},
      * {@code always} and {@code anyState}, in object form. See "Inspector" in engines/README.md.
      */

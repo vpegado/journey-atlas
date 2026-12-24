@@ -335,6 +335,7 @@ export class Engine {
     return { timerEvent: next.event, timerDue: now + next.after, timerLeft: null, fallbackSince: null };
   }
 
+  /** Starts an instance on a context the caller answers for: one from a client goes through clientContext first. */
   async start(journeyId: string, initialContext: Json | undefined, channel: string, client: string | null = null, caller: InstanceRef | null = null): Promise<Instance> {
     const journey = this.journey(journeyId);
     const context = checkContext(journey, initialContext, 'initial context');
@@ -755,6 +756,29 @@ function checkContext(journey: Journey, context: Json | undefined, what: string)
     throw new Problem(422, 'invalid-context', `Invalid ${what}`, `Not declared in the journey's context: ${undeclared.join(', ')}`);
   }
   return ctx;
+}
+
+/**
+ * The initial context a client sent, checked: only what the journey's `startContext` lists. Values
+ * from the host, and from the journeys that go on to this one or call it, go straight to start.
+ */
+export function clientContext(journey: Journey, body: Json | undefined): JsonObject {
+  const context = checkContext(journey, body, 'initial context');
+  const refused = notAllowed(context, journey.startContext);
+  if (refused.length) {
+    throw new Problem(422, 'invalid-context', 'Invalid initial context', `A client may not set: ${refused.join(', ')}`);
+  }
+  return context;
+}
+
+// The paths in a context that are neither in `allowed` nor inside a path that is.
+function notAllowed(context: JsonObject, allowed: string[][], at = ''): string[] {
+  return Object.entries(context).flatMap(([key, value]) => {
+    const inside = allowed.filter((path) => path[0] === key).map((path) => path.slice(1));
+    if (inside.some((path) => path.length === 0)) return [];
+    if (inside.length && isPlainObject(value)) return notAllowed(value, inside, `${at}${key}.`);
+    return [`${at}${key}`];
+  });
 }
 
 export function etagOf(instance: Instance): string {

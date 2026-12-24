@@ -3,7 +3,7 @@
   "id": "J-018",
   "name": "Mail read and filed",
   "path": "mail",
-  "version": 7,
+  "version": 8,
   "tier": "supporting",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -22,6 +22,7 @@
     "identity": { "$ref": "schemas/context/identity.json" },
     "mail": { "$ref": "schemas/context/mail.json" }
   },
+  "startContext": ["mail.scenario"],
   "examples": {
     "inbox": {
       "mail": {
@@ -822,6 +823,12 @@
       "date": "2026-12-22",
       "author": "pm-workspace",
       "reason": "Writing a message is a journey of its own, J-019, which the mailbox calls"
+    },
+    {
+      "version": 8,
+      "date": "2026-12-24",
+      "author": "pm-workspace",
+      "reason": "Names what a client may set when it starts the journey"
     }
   ]
 }

@@ -157,6 +157,10 @@ defmodule JourneyAtlas.Engine do
 
   ## Instances
 
+  @doc """
+  Starts an instance on a context the caller answers for: one from a client goes through
+  `client_context!/2` first.
+  """
   def start(journey_id, context, channel, client \\ nil, caller \\ nil) do
     journey = journey!(journey_id)
     context = check_context!(journey, context, "initial context")
@@ -595,6 +599,35 @@ defmodule JourneyAtlas.Engine do
         raise Problem.new(422, "invalid-context", "Invalid #{what}",
                 "Not declared in the journey's context: #{Enum.join(undeclared, ", ")}")
     end
+  end
+
+  @doc """
+  The initial context a client sent, checked: only what the journey's `startContext` lists. Values
+  from the host, and from the journeys that go on to this one or call it, go straight to `start/5`.
+  """
+  def client_context!(journey, body) do
+    context = check_context!(journey, body, "initial context")
+
+    case not_allowed(context, journey.start_context, "") do
+      [] ->
+        context
+
+      refused ->
+        raise Problem.new(422, "invalid-context", "Invalid initial context", "A client may not set: #{Enum.join(refused, ", ")}")
+    end
+  end
+
+  # The paths in a context that are neither in `allowed` nor inside a path that is.
+  defp not_allowed(context, allowed, at) do
+    Enum.flat_map(context, fn {key, value} ->
+      inside = for [^key | rest] <- allowed, do: rest
+
+      cond do
+        [] in inside -> []
+        inside != [] and is_map(value) -> not_allowed(value, inside, "#{at}#{key}.")
+        true -> ["#{at}#{key}"]
+      end
+    end)
   end
 
   ## Representation

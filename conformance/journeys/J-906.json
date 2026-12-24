@@ -6,6 +6,7 @@
   "channels": ["web"],
   "locales": ["en"],
   "context": { "name": {}, "mode": {}, "answer": {}, "loaded": {} },
+  "startContext": ["name", "mode"],
   "machine": {
     "initial": "start",
     "anyState": {

@@ -40,7 +40,7 @@
       }
     },
     "state": "review",
-    "version": 2,
+    "version": 3,
     "view": {
       "children": [
         {

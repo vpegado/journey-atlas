@@ -12,6 +12,8 @@ record Journey(
         List<Object> channels,
         List<String> locales,
         List<String> contextKeys,
+        /** The context paths a client may set when it starts an instance, each split into its keys. */
+        List<List<String>> startContext,
         /** Where the journey is found in addresses: its {@code path}, or its id when it has none. */
         String path,
         /** The stage each state is in; a state in no stage is left out. */

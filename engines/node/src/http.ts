@@ -3,12 +3,12 @@ import { acceptsEventStream, KEEP_ALIVE_MS } from './changes.ts';
 import type { Authoring } from './authoring.ts';
 import type { Changes } from './changes.ts';
 import { negotiateLocale } from './copy.ts';
-import { clientContext, etagOf, PreconditionFailed, Problem } from './engine.ts';
+import { clientContext, etagOf, noSession, PreconditionFailed, Problem } from './engine.ts';
 import type { Engine } from './engine.ts';
 import { coverageOf, healthHtml, healthReport } from './health.ts';
 import { definitionOf } from './journeys.ts';
 import { parseAppComponents } from './schemas.ts';
-import type { Instance, Json } from './types.ts';
+import type { AccessRequest, Caller, Instance, Json } from './types.ts';
 
 export const MEDIA_TYPE = 'application/vnd.journey-atlas+json; version=1';
 const ACCEPTED = ['application/vnd.journey-atlas+json', 'application/json', 'application/*', '*/*'];
@@ -50,7 +50,12 @@ function send(res: ServerResponse, status: number, body: unknown, headers: Recor
 
 function sendProblem(res: ServerResponse, problem: Problem): void {
   const payload = JSON.stringify(problem);
-  res.writeHead(problem.status, { 'Content-Type': 'application/problem+json', 'Content-Length': Buffer.byteLength(payload) });
+  res.writeHead(problem.status, {
+    'Content-Type': 'application/problem+json',
+    'Content-Length': Buffer.byteLength(payload),
+    // A 401 must name a scheme; how a session is proven is the host's own.
+    ...(problem.status === 401 ? { 'WWW-Authenticate': 'Journey-Session' } : {}),
+  });
   res.end(payload);
 }
 
@@ -62,8 +67,15 @@ const VARY = 'Accept-Language, Journey-Components';
 
 const CHANGES = /^\/journeys\/([^/]+)\/instances\/([^/]+)\/changes$/;
 
+/** Finds who a request comes from, by its token or a gateway's signed header; null without a valid session. */
+export type Identify = (req: IncomingMessage) => Caller | null | Promise<Caller | null>;
+
 export interface HandlerOptions {
   defaultLocale: string;
+  /** Turns sessions on; see "Sessions and access" in engines/README.md. Without it, anyone may use any instance. */
+  identify?: Identify;
+  /** With sessions on, whether a request may read /health. Default: none may. */
+  healthAccess?: (req: IncomingMessage) => boolean | Promise<boolean>;
   /** Analytics events from test runs, for the health dashboard's coverage. Read on each request to /health. */
   coverage?: () => Iterable<unknown> | Promise<Iterable<unknown>>;
   /** Change streams; without them, the changes resource answers 404. */
@@ -81,8 +93,27 @@ export interface HandlerOptions {
  */
 export type JourneyHandler = (req: IncomingMessage, res: ServerResponse, next?: (error?: unknown) => void) => Promise<void>;
 
-export function createHandler(engine: Engine, { defaultLocale, coverage = () => [], changes, inspector = false, authoring }: HandlerOptions): JourneyHandler {
+export function createHandler(engine: Engine, { defaultLocale, coverage = () => [], changes, inspector = false, authoring, identify, healthAccess }: HandlerOptions): JourneyHandler {
   const basePath = engine.basePath;
+  // Who a request comes from; null when sessions are off. No session is 401, before anything else is told.
+  const callerOf = async (req: IncomingMessage): Promise<Caller | null> => {
+    if (!identify) return null;
+    const caller = await identify(req);
+    if (!caller) throw noSession();
+    if (typeof caller.session !== 'string' || !caller.session || caller.session === 'system' || caller.user === '') {
+      throw new Error('identify must return a session id, which cannot be "system", and a user id or none');
+    }
+    return caller;
+  };
+  // Checked before an instance is read or its body answered, since reading a step can pause its
+  // timer and a 412 holds the whole step.
+  const allow = async (req: IncomingMessage, id: string, iid: string, action: AccessRequest['action']): Promise<Caller | null> => {
+    const caller = await callerOf(req);
+    if (caller) await engine.authorize(caller, id, iid, action);
+    return caller;
+  };
+  // With sessions on, what one person sees must not be kept for the next.
+  const personal: Record<string, string> = identify ? { 'Cache-Control': 'no-store' } : {};
   const instanceResponse = async (req: IncomingMessage, res: ServerResponse, instance: Instance, status: number, extra: Record<string, string> = {}) => {
     const journey = engine.definitionFor(instance);
     const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
@@ -92,6 +123,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
       ETag: etagOf(instance),
       'Content-Language': locale,
       Vary: VARY,
+      ...personal,
       ...extra,
     });
   };
@@ -169,21 +201,30 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
   };
 
   const startInstance: Handler = async (req, res, [id = '']) => {
+    const caller = await callerOf(req);
     const journey = engine.journey(id);
     const context = clientContext(journey, await readJson(req));
-    const instance = await engine.start(id, context, channelOf(req), clientOf(req));
+    const session = caller && (await engine.openSession(caller));
+    const instance = await engine.start(id, context, channelOf(req), clientOf(req), { session });
     await instanceResponse(req, res, instance, 201, { Location: `${basePath}/journeys/${id}/instances/${instance.id}` });
   };
 
-  const getInstance: Handler = async (req, res, [id = '', iid = '']) => instanceResponse(req, res, await engine.get(id, iid), 200);
+  const getInstance: Handler = async (req, res, [id = '', iid = '']) => {
+    await allow(req, id, iid, 'read');
+    await instanceResponse(req, res, await engine.get(id, iid), 200);
+  };
 
-  const getHistory: Handler = async (_req, res, [id = '', iid = '']) => send(res, 200, { entries: await engine.history(id, iid) });
+  const getHistory: Handler = async (req, res, [id = '', iid = '']) => {
+    await allow(req, id, iid, 'read');
+    send(res, 200, { entries: await engine.history(id, iid) }, personal);
+  };
 
   const fireEvent: Handler = async (req, res, [id = '', iid = '', event = '']) => {
+    const caller = await allow(req, id, iid, 'fire');
     const body = (await readJson(req)) ?? {};
     try {
       const ifMatch = req.headers['if-match'];
-      const instance = await engine.fire(id, iid, event, body, { ...(ifMatch ? { ifMatch } : {}), channel: channelOf(req), client: clientOf(req) });
+      const instance = await engine.fire(id, iid, event, body, { ...(ifMatch ? { ifMatch } : {}), channel: channelOf(req), client: clientOf(req), actor: caller?.session ?? null });
       await instanceResponse(req, res, instance, 200);
     } catch (e) {
       if (e instanceof PreconditionFailed) await instanceResponse(req, res, e.instance, 412);
@@ -198,6 +239,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     if (!acceptsEventStream(req.headers.accept)) {
       throw new Problem(406, 'not-acceptable', 'Not acceptable', 'This resource is served as text/event-stream');
     }
+    const caller = await allow(req, id, iid, 'read');
     let last = 0;
     let open = false;
     let early = 0;
@@ -231,7 +273,9 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     send(Math.max(instance.etag, early));
     const keepAlive = setInterval(() => {
       res.write(': keep-alive\n\n');
-      engine.get(id, iid).then((i) => send(i.etag), () => undefined);
+      // Asked again each time, so a session that has ended does not keep its streams.
+      const allowed = caller ? engine.authorize(caller, id, iid, 'read') : Promise.resolve();
+      allowed.then(() => engine.get(id, iid)).then((i) => send(i.etag), (e) => void (caller && e instanceof Problem && res.end()));
     }, KEEP_ALIVE_MS);
     cleanup = () => {
       clearInterval(keepAlive);
@@ -242,6 +286,7 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
   // The health dashboard: HTML for browsers, JSON when asked for. See "Health dashboard" in engines/README.md.
   const health = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     if (req.method !== 'GET') throw new Problem(405, 'method-not-allowed', 'Method not allowed', `${req.method} is not allowed here`);
+    if (identify && (await healthAccess?.(req)) !== true) throw new Problem(403, 'forbidden', 'Forbidden', 'The health dashboard is not open to this request');
     const days = Number(url.searchParams.get('days') ?? '28');
     const min = Number(url.searchParams.get('min') ?? '20');
     if (!(days > 0) || !Number.isInteger(min) || min < 1) {

@@ -229,6 +229,71 @@ defmodule JourneyAtlas.LibraryTest do
     assert %{"event" => "return:success", "channel" => "ios", "client" => "app/1"} = List.last(Engine.history("T-4", started.id))
   end
 
+  # These tests trust plain headers, which a real host must not.
+  def identify(conn) do
+    case Plug.Conn.get_req_header(conn, "x-session") do
+      [session] -> %{session: session, user: conn |> Plug.Conn.get_req_header("x-user") |> List.first()}
+      [] -> nil
+    end
+  end
+
+  def read_only(%{action: :fire, instance: instance}), do: send(:access_test, instance) && false
+  def read_only(%{action: :read}), do: true
+  def staff(conn), do: Plug.Conn.get_req_header(conn, "x-user") == ["staff"]
+
+  defp as(conn, session, user),
+    do:
+      conn
+      |> Plug.Conn.put_req_header("x-session", session)
+      |> then(&if(user, do: Plug.Conn.put_req_header(&1, "x-user", user), else: &1))
+      |> JourneyAtlas.Plug.call(JourneyAtlas.Plug.init([]))
+
+  @tag engine: true, engine_opts: [identify: &__MODULE__.identify/1]
+  test "an ended session is refused and loses its open streams, and its user keeps the instance" do
+    started = conn(:post, "/journeys/T-1/instances") |> as("s1", "kim") |> json()
+    path = started["links"]["self"]["href"]
+    stream = Task.async(fn -> conn(:get, path <> "/changes") |> as("s1", "kim") end)
+    Process.sleep(200)
+    Postgrex.query!(JourneyAtlas.Store, "UPDATE sessions SET ended_at = 'now' WHERE id = 's1'", [])
+    assert as(conn(:get, path), "s1", "kim").status == 401
+    assert as(conn(:post, "/journeys/T-1/instances"), "s1", nil).status == 401
+    assert as(conn(:get, path), "s2", "kim").status == 200
+    # The stream ends by itself at its next keep-alive, within 15 s, also when the instance keeps changing.
+    for n <- 1..3 do
+      Process.sleep(4_000)
+      JourneyAtlas.Changes.announce(started["instance"], n + 1)
+    end
+
+    assert Task.await(stream, 17_000).status == 200
+  end
+
+  @tag engine: true, engine_opts: [identify: &__MODULE__.identify/1, access: &__MODULE__.read_only/1, health_access: &__MODULE__.staff/1]
+  test "a host can replace the access rule, and open the health dashboard" do
+    Process.register(self(), :access_test)
+    started = conn(:post, "/journeys/T-1/instances") |> as("s1", "kim") |> json()
+    path = started["links"]["self"]["href"]
+    assert as(conn(:get, path), "s2", "staff").status == 200
+    assert as(conn(:post, path <> "/events/save"), "s2", "staff").status == 404
+    id = started["instance"]
+    assert_received %{journey: "T-1", id: ^id, session: "s1", user: "kim"}
+    assert as(conn(:get, "/health"), "s2", "staff").status == 200
+    assert as(conn(:get, "/health"), "s1", nil).status == 403
+  end
+
+  @tag engine: true, engine_opts: [identify: &__MODULE__.identify/1]
+  test "an instance the host starts for a user is theirs, and one from before sessions is no one's" do
+    session = Engine.open_session!(%{session: "from-the-host", user: "kim"})
+    theirs = Engine.start("T-1", nil, "web", nil, session: session)
+    assert as(conn(:get, "/journeys/T-1/instances/#{theirs.id}"), "s1", "kim").status == 200
+    nobodys = Engine.start("T-1", nil, "web")
+    assert as(conn(:get, "/journeys/T-1/instances/#{nobodys.id}"), "s1", "kim").status == 404
+  end
+
+  test "access rules need identify", %{state: state} do
+    for option <- [:access, :health_access],
+        do: assert_raise(ArgumentError, ~r/need :identify/, fn -> JourneyAtlas.start_link(definitions(state) ++ [{option, fn _ -> true end}]) end)
+  end
+
   @tag engine: true, engine_opts: [base_path: "/atlas/"]
   test "the plug serves under a base path and leaves other paths to the host" do
     plug = fn conn -> JourneyAtlas.Plug.call(conn, JourneyAtlas.Plug.init([])) end

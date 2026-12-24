@@ -159,9 +159,12 @@ defmodule JourneyAtlas.Router do
 
   post "/journeys/:id/instances" do
     respond(conn, fn ->
+      caller = caller!(conn)
       journey = Engine.journey!(id)
       {body, conn} = read_json(conn)
-      instance = Engine.start(id, Engine.client_context!(journey, body), channel(conn), client(conn))
+      context = Engine.client_context!(journey, body)
+      session = caller && Engine.open_session!(caller)
+      instance = Engine.start(id, context, channel(conn), client(conn), session: session)
 
       conn
       |> put_resp_header("location", "#{base()}/journeys/#{id}/instances/#{instance.id}")
@@ -170,11 +173,17 @@ defmodule JourneyAtlas.Router do
   end
 
   get "/journeys/:id/instances/:iid" do
-    respond(conn, fn -> send_instance(conn, 200, Engine.get!(id, iid)) end)
+    respond(conn, fn ->
+      allow!(conn, id, iid, :read)
+      send_instance(conn, 200, Engine.get!(id, iid))
+    end)
   end
 
   get "/health" do
     respond(conn, fn ->
+      if Engine.runtime().identify && Engine.runtime().health_access.(conn) != true,
+        do: raise(Problem.new(403, "forbidden", "Forbidden", "The health dashboard is not open to this request"))
+
       conn = fetch_query_params(conn)
       days = parse_days(conn.query_params["days"] || "28")
       min = parse_min(conn.query_params["min"] || "20")
@@ -207,20 +216,24 @@ defmodule JourneyAtlas.Router do
 
   get "/journeys/:id/instances/:iid/changes" do
     case respond(conn, fn -> open_changes(conn, id, iid) end) do
-      {conn, etag} -> stream_changes(conn, id, iid, 0, etag)
+      {conn, etag, caller} -> stream_changes(conn, id, iid, caller, next_keep_alive(), 0, etag)
       conn -> conn
     end
   end
 
   get "/journeys/:id/instances/:iid/history" do
-    respond(conn, fn -> send_json(conn, 200, %{"entries" => Engine.history(id, iid)}) end)
+    respond(conn, fn ->
+      allow!(conn, id, iid, :read)
+      conn |> personal() |> send_json(200, %{"entries" => Engine.history(id, iid)})
+    end)
   end
 
   post "/journeys/:id/instances/:iid/events/:event" do
     respond(conn, fn ->
+      caller = allow!(conn, id, iid, :fire)
       {body, conn} = read_json(conn)
       if_match = conn |> get_req_header("if-match") |> List.first()
-      opts = %{if_match: if_match, channel: channel(conn), client: client(conn)}
+      opts = %{if_match: if_match, channel: channel(conn), client: client(conn), actor: caller && caller.session}
 
       case Engine.fire(id, iid, event, body || %{}, opts) do
         {:ok, instance} -> send_instance(conn, 200, instance)
@@ -271,6 +284,35 @@ defmodule JourneyAtlas.Router do
   end
 
   defp base, do: Engine.runtime().base_path
+
+  # Who a request comes from; nil when sessions are off. No session is 401, before anything else is told.
+  defp caller!(conn) do
+    if identify = Engine.runtime().identify do
+      case identify.(conn) do
+        nil ->
+          raise Engine.no_session()
+
+        %{session: session} = caller when is_binary(session) and session not in ["", "system"] ->
+          user = Map.get(caller, :user)
+          unless user == nil or (is_binary(user) and user != ""), do: raise(ArgumentError, "identify must return a user id or nil")
+          %{session: session, user: user}
+
+        _ ->
+          raise ArgumentError, "identify must return nil or a map with a session id, which cannot be \"system\""
+      end
+    end
+  end
+
+  # Checked before an instance is read or its body answered, since reading a step can pause its
+  # timer and a 412 holds the whole step.
+  defp allow!(conn, id, iid, action) do
+    caller = caller!(conn)
+    if caller, do: Engine.authorize!(caller, id, iid, action)
+    caller
+  end
+
+  # With sessions on, what one person sees must not be kept for the next.
+  defp personal(conn), do: if(Engine.runtime().identify, do: put_resp_header(conn, "cache-control", "no-store"), else: conn)
 
   # The inspector's endpoints exist only when the host turns them on.
   defp inspector!(conn) do
@@ -328,6 +370,7 @@ defmodule JourneyAtlas.Router do
     unless accepts?(conn, @event_stream),
       do: raise(Problem.new(406, "not-acceptable", "Not acceptable", "This resource is served as text/event-stream"))
 
+    caller = allow!(conn, id, iid, :read)
     Changes.subscribe(iid)
 
     instance =
@@ -345,33 +388,41 @@ defmodule JourneyAtlas.Router do
       |> put_resp_header("cache-control", "no-store")
       |> send_chunked(200)
 
-    {conn, instance.etag}
+    {conn, instance.etag, caller}
   end
 
   # Ends when a write fails, which means the client has gone.
-  defp stream_changes(conn, id, iid, last, etag) when etag > last do
+  defp stream_changes(conn, id, iid, caller, due, last, etag) when etag > last do
     case chunk(conn, "event: change\ndata: #{JSON.encode!(%{"etag" => "\"v#{etag}\""})}\n\n") do
-      {:ok, conn} -> stream_changes(conn, id, iid, etag, etag)
+      {:ok, conn} -> stream_changes(conn, id, iid, caller, due, etag, etag)
       {:error, _} -> done_streaming(conn, iid)
     end
   end
 
-  defp stream_changes(conn, id, iid, last, _etag) do
+  defp stream_changes(conn, id, iid, caller, due, last, _etag) do
     receive do
       {:instance_changed, ^iid, etag} ->
-        stream_changes(conn, id, iid, last, etag)
+        stream_changes(conn, id, iid, caller, due, last, etag)
     after
-      @keep_alive_ms ->
-        case chunk(conn, ": keep-alive\n\n") do
-          {:ok, conn} -> stream_changes(conn, id, iid, last, current_etag(id, iid, last))
-          {:error, _} -> done_streaming(conn, iid)
+      # Due whether or not the instance changes, since access is checked again then.
+      max(0, due - System.monotonic_time(:millisecond)) ->
+        with {:ok, conn} <- chunk(conn, ": keep-alive\n\n"),
+             etag when is_integer(etag) <- current_etag(id, iid, caller, last) do
+          stream_changes(conn, id, iid, caller, next_keep_alive(), last, etag)
+        else
+          _ -> done_streaming(conn, iid)
         end
     end
   end
 
-  defp current_etag(id, iid, last) do
+  defp next_keep_alive, do: System.monotonic_time(:millisecond) + @keep_alive_ms
+
+  # Asks for access again, so a session that has ended does not keep its streams.
+  defp current_etag(id, iid, caller, last) do
+    if caller, do: Engine.authorize!(caller, id, iid, :read)
     Engine.get!(id, iid).etag
   rescue
+    Problem -> if caller, do: :refused, else: last
     _ -> last
   end
 
@@ -482,6 +533,7 @@ defmodule JourneyAtlas.Router do
     |> put_resp_header("etag", Engine.etag(instance))
     |> put_resp_header("content-language", locale)
     |> put_resp_header("vary", @vary)
+    |> personal()
     |> send_json(status, represent(instance, locale, channel(conn), client(conn), components(conn)))
   end
 
@@ -492,6 +544,9 @@ defmodule JourneyAtlas.Router do
   end
 
   defp send_problem(conn, problem) do
+    # A 401 must name a scheme; how a session is proven is the host's own.
+    conn = if problem.status == 401, do: put_resp_header(conn, "www-authenticate", "Journey-Session"), else: conn
+
     conn
     |> put_resp_header("content-type", "application/problem+json")
     |> send_resp(problem.status, JSON.encode!(Problem.to_map(problem)))

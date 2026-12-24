@@ -57,6 +57,9 @@ A journey that does not validate makes `build()` throw a `JourneyValidationExcep
 | --- | --- | --- |
 | `basePath` | `""` | The path the API is served under |
 | `defaultLocale` | `"en"` | Used when no requested language is supported |
+| `identify` | none | `request -> new Caller(session, user)`, or null: turns sessions on, so people reach only their own instances. See [Sessions and access](../README.md#sessions-and-access) |
+| `access` | `Access::own` | With sessions on, a predicate of an `Access`: who may read and act on an instance |
+| `healthAccess` | none | With sessions on, a predicate of the request: who may read `/health` |
 | `analytics` | none kept | Receives one event per transition. `JourneyFiles.ndjsonSink(file)` appends them to a file, or to stdout for `"-"` |
 | `coverage` | none | Returns analytics events from test runs, for the health dashboard. `() -> JourneyFiles.readNdjson(files)` reads them from files |
 | `inspector` | `false` | Whether to serve the inspector's and the journey editor's endpoints, which show how journeys work inside; see [Inspector](../README.md#inspector) |
@@ -66,6 +69,8 @@ A journey that does not validate makes `build()` throw a `JourneyValidationExcep
 | `sweepTimers` | `true` | Whether this process fires due timers |
 | `timerPoll` | 1 s | How often due timers are looked for |
 | `install` | `true` | Whether to store every journey version before serving |
+
+`JourneyAtlas.start(journeyId, context, channel, owner)` starts an instance from the host's own code, for the `Caller` it gives or for no one, and returns its id and URL.
 
 ## Developing it
 

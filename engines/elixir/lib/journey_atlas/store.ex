@@ -28,6 +28,7 @@ defmodule JourneyAtlas.Store do
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS call_id text",
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_journey text",
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_id text",
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS session_id text",
     "CREATE INDEX IF NOT EXISTS instances_call_id ON instances (call_id) WHERE call_id IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL",
     """
@@ -36,7 +37,12 @@ defmodule JourneyAtlas.Store do
       from_state text, to_state text NOT NULL, channel text NOT NULL, at text NOT NULL,
       PRIMARY KEY (instance, seq))
     """,
-    "ALTER TABLE history ADD COLUMN IF NOT EXISTS client text"
+    "ALTER TABLE history ADD COLUMN IF NOT EXISTS client text",
+    "ALTER TABLE history ADD COLUMN IF NOT EXISTS actor text",
+    """
+    CREATE TABLE IF NOT EXISTS sessions (
+      id text PRIMARY KEY, user_id text, created_at text NOT NULL, ended_at text)
+    """
   ]
 
   @doc """
@@ -44,7 +50,10 @@ defmodule JourneyAtlas.Store do
   starts with `/` names the folder of a Unix socket file, which then replaces the URL's host.
   """
   def child_spec(url) do
-    opts = [name: __MODULE__, pool_size: System.schedulers_online()] ++ connect_opts(url)
+    # Lookups by id always use the index. Postgres keeps a statement's plan, and one made while a
+    # table is small reads all of it, on every request, until the table is next analyzed.
+    after_connect = {Postgrex, :query!, ["SET enable_seqscan = off", []]}
+    opts = [name: __MODULE__, pool_size: System.schedulers_online(), after_connect: after_connect] ++ connect_opts(url)
     %{id: __MODULE__, start: {Postgrex, :start_link, [opts]}}
   end
 
@@ -102,12 +111,13 @@ defmodule JourneyAtlas.Store do
     query(
       """
       WITH i AS (
-        INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at, caller_journey, caller_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15, $17, $18))
-      INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at) VALUES ($1, $6, $11, $12, $13, $14, $16, $15)
+        INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at, caller_journey, caller_id, session_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15, $17, $18, $19))
+      INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor) VALUES ($1, $6, $11, $12, $13, $14, $16, $15, $20)
       """,
       [i.id, i.journey, i.version, i.state, JSON.encode!(i.context), i.etag, i.final, i.outcome, i.timer_event,
-       i.timer_due, e.event, e.from, e.to, e.channel, e.at, e.client, get_in(i, [:caller, :journey]), get_in(i, [:caller, :id])]
+       i.timer_due, e.event, e.from, e.to, e.channel, e.at, e.client, get_in(i, [:caller, :journey]), get_in(i, [:caller, :id]),
+       Map.get(i, :session), e.actor]
     )
 
     :ok
@@ -117,16 +127,17 @@ defmodule JourneyAtlas.Store do
   def get(id) do
     rows =
       query(
-        "SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id, call_journey, call_id, caller_journey, caller_id FROM instances WHERE id = $1",
+        "SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id, call_journey, call_id, caller_journey, caller_id, session_id FROM instances WHERE id = $1",
         [id]
       )
 
     case rows do
       [[journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id,
-        call_journey, call_id, caller_journey, caller_id]] ->
+        call_journey, call_id, caller_journey, caller_id, session]] ->
         %{id: id, journey: journey, version: version, state: state, context: JSON.decode!(context), etag: etag,
           final: final, outcome: outcome, timer_event: timer_event, timer_due: timer_due, timer_left: timer_left,
-          fallback_since: fallback_since, next: ref(next_journey, next_id), call: ref(call_journey, call_id), caller: ref(caller_journey, caller_id)}
+          fallback_since: fallback_since, next: ref(next_journey, next_id), call: ref(call_journey, call_id), caller: ref(caller_journey, caller_id),
+          session: session}
 
       [] ->
         nil
@@ -135,6 +146,41 @@ defmodule JourneyAtlas.Store do
 
   defp ref(nil, _id), do: nil
   defp ref(journey, id), do: %{journey: journey, id: id}
+
+  @doc """
+  The stored session with this id, and the instance with this id and whose it is, in one round trip:
+  `{session, instance}`, each nil when there is none.
+  """
+  def access(session, instance) do
+    [[caller, caller_user, ended_at, journey, session_id, owner]] =
+      query(
+        """
+        SELECT c.id, c.user_id, c.ended_at, i.journey, i.session_id, o.user_id
+        FROM (SELECT 1) AS one LEFT JOIN sessions c ON c.id = $1 LEFT JOIN instances i ON i.id = $2 LEFT JOIN sessions o ON o.id = i.session_id
+        """,
+        [session, instance]
+      )
+
+    {caller && %{user: caller_user, ended: ended_at != nil}, journey && %{journey: journey, session: session_id, user: owner}}
+  end
+
+  @doc """
+  Stores a session, or gives a stored one without a user this one, and returns it as it then is. A
+  session keeps its first user, and takes none once it has ended.
+  """
+  def save_session(id, user, at) do
+    [[user, ended_at]] =
+      query(
+        """
+        INSERT INTO sessions (id, user_id, created_at) VALUES ($1, $2, $3)
+        ON CONFLICT (id) DO UPDATE SET user_id = CASE WHEN sessions.ended_at IS NULL THEN COALESCE(sessions.user_id, excluded.user_id) ELSE sessions.user_id END
+        RETURNING user_id, ended_at
+        """,
+        [id, user, at]
+      )
+
+    %{user: user, ended: ended_at != nil}
+  end
 
   @doc "Saves a transition if the instance is still at expected_etag; returns false on a conflict."
   def update(i, expected, e) do
@@ -147,12 +193,12 @@ defmodule JourneyAtlas.Store do
             fallback_ms = fallback_ms + COALESCE($16::bigint - fallback_since, 0), fallback_since = NULL, updated_at = $14,
             next_journey = $17, next_id = $18, call_journey = $19, call_id = $20
           WHERE id = $1 AND etag = $2 RETURNING id)
-        INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at)
-        SELECT id, $5, $10, $11, $12, $13, $15, $14 FROM u
+        INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor)
+        SELECT id, $5, $10, $11, $12, $13, $15, $14, $21 FROM u
         """,
         [i.id, expected, i.state, JSON.encode!(i.context), i.etag, i.final, i.outcome, i.timer_event, i.timer_due,
          e.event, e.from, e.to, e.channel, e.at, e.client, e.at_ms, get_in(i, [:next, :journey]), get_in(i, [:next, :id]),
-         get_in(i, [:call, :journey]), get_in(i, [:call, :id])]
+         get_in(i, [:call, :journey]), get_in(i, [:call, :id]), e.actor]
       )
 
     n == 1
@@ -213,10 +259,10 @@ defmodule JourneyAtlas.Store do
   end
 
   def history(id) do
-    rows = query("SELECT seq, event, from_state, to_state, channel, client, at FROM history WHERE instance = $1 ORDER BY seq", [id])
+    rows = query("SELECT seq, event, from_state, to_state, channel, client, actor, at FROM history WHERE instance = $1 ORDER BY seq", [id])
 
-    for [seq, event, from, to, channel, client, at] <- rows,
-        do: %{"seq" => seq, "event" => event, "from" => from, "to" => to, "channel" => channel, "client" => client, "at" => at}
+    for [seq, event, from, to, channel, client, actor, at] <- rows,
+        do: %{"seq" => seq, "event" => event, "from" => from, "to" => to, "channel" => channel, "client" => client, "actor" => actor, "at" => at}
   end
 
   @doc "Every instance with the channel that started it, for the health dashboard."

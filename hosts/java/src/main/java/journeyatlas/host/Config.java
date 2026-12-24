@@ -22,6 +22,8 @@ record Config(
         String defaultLocale,
         List<Path> coverageFiles,
         boolean inspector,
+        /** What a gateway signs Journey-Session with, or null; sessions are off without it. */
+        String sessionSecret,
         /** The oldest supported apps, which validation checks the journeys against. */
         Path supportedApps) {
 
@@ -43,6 +45,7 @@ record Config(
                 env.getOrDefault("DEFAULT_LOCALE", "en"),
                 list(root, env.getOrDefault("COVERAGE_FILES", "conformance/coverage.ndjson")),
                 "true".equals(env.get("INSPECTOR")),
+                env.getOrDefault("SESSION_SECRET", "").isEmpty() ? null : env.get("SESSION_SECRET"),
                 root.resolve(env.getOrDefault("SUPPORTED_APPS", "design-system/supported.json")));
     }
 

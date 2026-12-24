@@ -63,6 +63,10 @@ defmodule JourneyAtlas.Engine do
       base_path: opts |> Keyword.get(:base_path, "") |> String.trim_trailing("/"),
       inspector: Keyword.get(opts, :inspector, false),
       coverage: Keyword.get(opts, :coverage, fn -> [] end),
+      # See "Sessions and access" in engines/README.md.
+      identify: Keyword.get(opts, :identify),
+      access: Keyword.get(opts, :access) || (&own_instances/1),
+      health_access: Keyword.get(opts, :health_access) || fn _conn -> false end,
       # For the journey editor; see "Authoring" in engines/README.md.
       components: Keyword.get(defs, :components, []),
       catalogs: Keyword.get(defs, :copy, []),
@@ -160,8 +164,13 @@ defmodule JourneyAtlas.Engine do
   @doc """
   Starts an instance on a context the caller answers for: one from a client goes through
   `client_context!/2` first.
+
+  Options: `:session`, the session it belongs to, which `open_session!/1` has stored; and `:actor`,
+  who its start is recorded as, by default that session.
   """
-  def start(journey_id, context, channel, client \\ nil, caller \\ nil) do
+  def start(journey_id, context, channel, client \\ nil, opts \\ []) do
+    session = Keyword.get(opts, :session)
+    actor = Keyword.get(opts, :actor, session)
     journey = journey!(journey_id)
     context = check_context!(journey, context, "initial context")
 
@@ -186,12 +195,13 @@ defmodule JourneyAtlas.Engine do
           etag: 1,
           final: initial.final,
           outcome: initial.outcome,
-          caller: caller
+          caller: Keyword.get(opts, :caller),
+          session: session
         },
         timer_for(journey, state_name, now)
       )
 
-    entry = %{event: "start", from: nil, to: instance.state, channel: channel, client: client, at: at, at_ms: now}
+    entry = %{event: "start", from: nil, to: instance.state, channel: channel, client: client, actor: actor, at: at, at_ms: now}
     :ok = Store.insert(instance, entry)
     emit(journey, instance, entry)
     # A journey that has just started is active; one that is already finished needs no process.
@@ -203,8 +213,64 @@ defmodule JourneyAtlas.Engine do
   def get!(journey_id, id) do
     case Instance.lookup(id) || Store.get(id) do
       %{journey: ^journey_id} = instance -> instance
-      _ -> raise Problem.new(404, "not-found", "Instance not found", "No instance \"#{id}\" of #{journey_id}")
+      _ -> raise no_instance(journey_id, id)
     end
+  end
+
+  # The answer for an instance that does not exist, and for one the caller may not see, so neither
+  # tells the other apart.
+  defp no_instance(journey_id, id),
+    do: Problem.new(404, "not-found", "Instance not found", "No instance \"#{id}\" of #{journey_id}")
+
+  @doc "The answer to a request whose session is missing, has ended or is someone else's."
+  def no_session, do: Problem.new(401, "no-session", "No session", "The request has no valid session")
+
+  ## Sessions and access
+
+  @doc "The default access rule: an instance is for its own session, and for its user in any session."
+  def own_instances(%{caller: caller, instance: instance}),
+    do: instance.session == caller.session or (caller.user != nil and instance.user == caller.user)
+
+  @doc """
+  Stores a caller's session, if it is new, so instances can be started in it. Refuses one that has
+  ended or belongs to another user with 401. The caller is `%{session: id, user: id | nil}`. Returns
+  the session's id.
+  """
+  def open_session!(caller) do
+    {session, _} = Store.access(caller.session, nil)
+    recognise!(caller, session, true)
+    caller.session
+  end
+
+  @doc """
+  Checks that a caller may `:read` an instance or `:fire` an event on it. Raises 401 when their
+  session has ended or belongs to another user, and otherwise the same 404 for an instance they may
+  not see as for one that does not exist. Read from the database on every request, since another
+  process may have ended the session. `get!/2`, `fire/5` and `history/2` do not check: the plug
+  calls this first, and a host that calls them itself answers for who it acts for.
+  """
+  def authorize!(caller, journey_id, id, action) do
+    {session, instance} = Store.access(caller.session, id)
+    known = recognise!(caller, session, false)
+
+    with %{journey: ^journey_id} <- instance,
+         true <- runtime().access.(%{action: action, caller: known, instance: Map.put(instance, :id, id)}) do
+      :ok
+    else
+      _ -> raise no_instance(journey_id, id)
+    end
+  end
+
+  # The caller with the user their session has, which is kept once set. A session is stored when it
+  # first starts an instance, so one that has only looked leaves nothing behind.
+  defp recognise!(caller, stored, store) do
+    user = Map.get(caller, :user)
+    save = if stored, do: not stored.ended and stored.user == nil and user != nil, else: store
+    session = if save, do: Store.save_session(caller.session, user, iso(now())), else: stored
+
+    if session != nil and (session.ended or (user != nil and session.user != user)), do: raise(no_session())
+
+    %{session: caller.session, user: user || (session && session.user)}
   end
 
   def history(journey_id, id) do
@@ -288,7 +354,7 @@ defmodule JourneyAtlas.Engine do
       ended = List.last(Store.history(called.id))
 
       with {:ok, target, context} <- arrive(journey, decide(journey, taken.target, context), context) do
-        commit(journey, instance, "return:#{called.outcome}", target, context, ended["channel"], ended["client"])
+        commit(journey, instance, "return:#{called.outcome}", target, context, %{channel: ended["channel"], client: ended["client"], actor: ended["actor"]})
       end
     end
   end
@@ -319,7 +385,7 @@ defmodule JourneyAtlas.Engine do
              :ok <- check_guard(tr, event, candidate),
              {:ok, target, context} <- run_invoke(tr, candidate),
              {:ok, target, context} <- arrive(journey, decide(journey, target, context), context) do
-          commit(journey, instance, event, target, context, opts.channel, Map.get(opts, :client))
+          commit(journey, instance, event, target, context, %{channel: opts.channel, client: Map.get(opts, :client), actor: Map.get(opts, :actor)})
         end
     end
   end
@@ -474,7 +540,7 @@ defmodule JourneyAtlas.Engine do
       # A timer whose providers fail stays due, and is tried again at the next sweep.
       with {:ok, target, context} <-
              arrive(journey, decide(journey, timer.target, instance.context), instance.context),
-           {:ok, updated} <- commit(journey, instance, timer.event, target, context, "system", nil) do
+           {:ok, updated} <- commit(journey, instance, timer.event, target, context, %{channel: "system", client: nil, actor: "system"}) do
         {:ok, updated}
       else
         {:error, %Problem{} = p} ->
@@ -500,18 +566,19 @@ defmodule JourneyAtlas.Engine do
     end
   end
 
-  defp commit(journey, instance, event, target, context, channel, client) do
+  # who: the channel, client and actor the transition is recorded with.
+  defp commit(journey, instance, event, target, context, who) do
     now = now()
     at = iso(now)
     target_state = journey.states[target]
-    call = target_state.call && start_call(journey, instance, target_state.call, context, channel, client)
+    call = target_state.call && start_call(journey, instance, target_state.call, context, who)
     target = if target_state.call && call == nil, do: target_state.call.on_error, else: target
     target_state = journey.states[target]
 
     # An instance that was called goes back to its caller instead of on.
     next =
       if target_state.then && Map.get(instance, :caller) == nil,
-        do: start_next(journey, target_state.then, context, channel, client),
+        do: start_next(journey, target_state.then, context, Map.get(instance, :session), who),
         else: Map.get(instance, :next)
 
     updated =
@@ -526,7 +593,7 @@ defmodule JourneyAtlas.Engine do
       })
       |> Map.merge(timer_for(journey, target, now))
 
-    entry = %{event: event, from: instance.state, to: target, channel: channel, client: client, at: at, at_ms: now}
+    entry = %{event: event, from: instance.state, to: target, channel: who.channel, client: who.client, actor: who.actor, at: at, at_ms: now}
 
     if Store.update(updated, instance.etag, entry) do
       emit(journey, updated, entry)
@@ -539,8 +606,8 @@ defmodule JourneyAtlas.Engine do
   # Starts the journey a final state goes on to, with its initial context taken from this one's,
   # before the transition that ends here is saved. When it cannot start, the instance still ends,
   # without a next one, and the reason is logged.
-  defp start_next(journey, then, context, channel, client) do
-    next = start(then.journey, copy_paths(then.context, context, %{}), channel, client)
+  defp start_next(journey, then, context, session, who) do
+    next = start(then.journey, copy_paths(then.context, context, %{}), who.channel, who.client, session: session, actor: who.actor)
     %{journey: next.journey, id: next.id}
   rescue
     e ->
@@ -551,8 +618,14 @@ defmodule JourneyAtlas.Engine do
 
   # Starts the journey a call state calls, before the caller's transition is saved, as start_next
   # does; nil when it cannot start.
-  defp start_call(journey, caller, call, context, channel, client) do
-    called = start(call.journey, copy_paths(call.context, context, %{}), channel, client, %{journey: caller.journey, id: caller.id})
+  defp start_call(journey, caller, call, context, who) do
+    called =
+      start(call.journey, copy_paths(call.context, context, %{}), who.channel, who.client,
+        caller: %{journey: caller.journey, id: caller.id},
+        session: Map.get(caller, :session),
+        actor: who.actor
+      )
+
     %{journey: called.journey, id: called.id}
   rescue
     e ->

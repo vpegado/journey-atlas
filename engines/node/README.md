@@ -75,6 +75,9 @@ A journey that names a guard, side effect, provider or component the host has no
 | --- | --- | --- |
 | `basePath` | `""` | The path the API is served under |
 | `defaultLocale` | `"en"` | Used when no requested language is supported |
+| `identify` | none | `(request) => { session, user } \| null`, or a promise of it: turns sessions on, so people reach only their own instances. See [Sessions and access](../README.md#sessions-and-access) |
+| `access` | own instances | With sessions on, `({ action, caller, instance }) => boolean`: who may read and act on an instance |
+| `healthAccess` | none | With sessions on, `(request) => boolean`: who may read `/health` |
 | `analytics` | none kept | Receives one event per transition. `ndjsonSink(file)` appends them to a file, or to stdout for `"-"` |
 | `coverage` | none | Returns analytics events from test runs, for the health dashboard. `() => readNdjson(files)` reads them from files |
 | `inspector` | `false` | Whether to serve the inspector's and the journey editor's endpoints, which show how journeys work inside; see [Inspector](../README.md#inspector) |
@@ -87,7 +90,7 @@ A journey that names a guard, side effect, provider or component the host has no
 | `poolSize` | `10` | Most database connections |
 | `logger` | `console` | `{ warn(message), error(message, error) }` |
 
-`atlas.engine` starts instances, applies events and reads them without HTTP: `start`, `fire`, `get`, `history` and `representation`.
+`atlas.engine` starts instances, applies events and reads them without HTTP: `start`, `fire`, `get`, `history` and `representation`. These do not check access; `openSession` and `authorize` do what the handler does with a caller.
 
 ## Processes
 

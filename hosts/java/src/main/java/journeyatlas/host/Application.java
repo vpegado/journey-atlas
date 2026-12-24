@@ -38,6 +38,9 @@ public class Application {
                     .copySources(JourneyFiles.readSources(CONFIG.copyFiles(), Config.root()))
                     .supportedApps(java.nio.file.Files.exists(CONFIG.supportedApps()) ? ReleaseOrder.readSupported(CONFIG.supportedApps()) : null);
         }
+        if (CONFIG.sessionSecret() != null) {
+            builder.identify(req -> Sessions.read(req.getHeader("Journey-Session"), CONFIG.sessionSecret(), System.currentTimeMillis() / 1000));
+        }
         return builder
                 .databaseUrl(CONFIG.databaseUrl())
                 .analytics(JourneyFiles.ndjsonSink(CONFIG.analyticsLog()))

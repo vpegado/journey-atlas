@@ -104,14 +104,21 @@ final class Changes implements AutoCloseable {
         int etag() throws Exception;
     }
 
+    /** Asks again whether the client may still follow the instance, throwing a Problem when not. */
+    interface Allowed {
+        void check() throws Exception;
+    }
+
     /** One open stream. Sends are serialized, and a version is sent only if it is newer. */
     private final class Stream {
         final String id;
         final SseEmitter emitter = new SseEmitter(0L); // 0: no time limit
+        private final Allowed allowed;
         private int last;
 
-        Stream(String id) {
+        Stream(String id, Allowed allowed) {
             this.id = id;
+            this.allowed = allowed;
         }
 
         synchronized void change(int etag) {
@@ -121,6 +128,18 @@ final class Changes implements AutoCloseable {
                 emitter.send(SseEmitter.event().name("change").data(Json.write(Map.of("etag", "\"v" + etag + "\"")), MediaType.TEXT_PLAIN));
             } catch (IOException | IllegalStateException e) {
                 remove(this);
+            }
+        }
+
+        // Asked again each time, so a session that has ended does not keep its streams.
+        void recheck() {
+            try {
+                allowed.check();
+            } catch (Problem e) {
+                remove(this);
+                emitter.complete();
+            } catch (Exception e) {
+                // the next keep-alive asks again
             }
         }
 
@@ -151,8 +170,8 @@ final class Changes implements AutoCloseable {
      * Opens a stream on an instance, starting with its current version. It subscribes before it
      * reads, so a change saved in between is not missed.
      */
-    SseEmitter open(String id, Current current) throws Exception {
-        Stream s = new Stream(id);
+    SseEmitter open(String id, Current current, Allowed allowed) throws Exception {
+        Stream s = new Stream(id, allowed);
         streams.computeIfAbsent(id, k -> ConcurrentHashMap.newKeySet()).add(s);
         synchronized (wanted) {
             wanted.notifyAll();
@@ -234,7 +253,10 @@ final class Changes implements AutoCloseable {
 
     // Also reads each instance's version again, for a change whose notification was lost.
     private void keepAlive() {
-        for (Set<Stream> set : streams.values()) for (Stream s : set) s.keepAlive();
+        for (Set<Stream> set : streams.values()) for (Stream s : set) {
+            s.recheck();
+            s.keepAlive();
+        }
         refresh();
     }
 

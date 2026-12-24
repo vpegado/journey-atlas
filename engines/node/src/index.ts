@@ -1,6 +1,7 @@
 // The engine as a library. A host project gives it its journeys, its design system's component
 // schemas and copy, and its own guards, side effects and context data providers, and mounts the
 // handler in its own HTTP server. See README.md.
+import type { IncomingMessage } from 'node:http';
 import { Authoring } from './authoring.ts';
 import type { SourceFile } from './authoring.ts';
 import { Changes } from './changes.ts';
@@ -8,19 +9,19 @@ import { Copy, loadCatalog } from './copy.ts';
 import type { CopyCatalog } from './copy.ts';
 import { Engine } from './engine.ts';
 import { createHandler } from './http.ts';
-import type { JourneyHandler } from './http.ts';
+import type { Identify, JourneyHandler } from './http.ts';
 import { callErrors, compileJourney, pathErrors, thenErrors } from './journeys.ts';
 import { parseAppComponents, Schemas } from './schemas.ts';
 import { Store } from './store.ts';
-import type { AnalyticsEvent, Guard, Journey, Json, Provider, Registry, Service } from './types.ts';
+import type { AccessRule, AnalyticsEvent, Guard, Journey, Json, Provider, Registry, Service } from './types.ts';
 import { isPlainObject } from './util.ts';
 
-export { clientContext, Engine, PreconditionFailed, Problem, etagOf } from './engine.ts';
-export type { DrawOptions, Fallback, Representation } from './engine.ts';
+export { clientContext, Engine, ownInstances, PreconditionFailed, Problem, etagOf } from './engine.ts';
+export type { DrawOptions, Fallback, FireOptions, Representation } from './engine.ts';
 export type { AppComponents, Downgrade } from './schemas.ts';
 export { parseAppComponents } from './schemas.ts';
 export { createHandler, MEDIA_TYPE } from './http.ts';
-export type { HandlerOptions, JourneyHandler } from './http.ts';
+export type { HandlerOptions, Identify, JourneyHandler } from './http.ts';
 export { Store } from './store.ts';
 export { Changes } from './changes.ts';
 export { negotiateLocale } from './copy.ts';
@@ -113,6 +114,16 @@ export interface EngineOptions extends Definitions {
   defaultLocale?: string;
   /** The path the host serves the journey API under, such as "/atlas". Default "". */
   basePath?: string;
+  /**
+   * Turns sessions on: finds who a request comes from, or null without a valid session. See
+   * "Sessions and access" in engines/README.md. Default: none, and anyone who can reach the API
+   * may use any instance.
+   */
+  identify?: Identify;
+  /** With sessions on, who may read and act on an instance. Default: its own session, and its user in any session. */
+  access?: AccessRule;
+  /** With sessions on, whether a request may read the health dashboard. Default: none may. */
+  healthAccess?: (req: IncomingMessage) => boolean | Promise<boolean>;
   /** Receives one event per transition. Default: none kept. */
   analytics?: (event: AnalyticsEvent) => void;
   /** Analytics events from test runs, for the health dashboard's coverage. */
@@ -197,6 +208,7 @@ export function unreachable(compiled: Compiled, channel: string, components: str
 
 export async function createEngine(options: EngineOptions): Promise<AtlasEngine> {
   const logger = options.logger ?? console;
+  if (!options.identify && (options.access || options.healthAccess)) throw new Error('access and healthAccess need identify, which turns sessions on');
   const { journeys, schemas, copy, registry, errors } = compile(options, options);
   if (errors.length) throw new JourneyValidationError(errors);
 
@@ -226,6 +238,7 @@ export async function createEngine(options: EngineOptions): Promise<AtlasEngine>
     invokeTimeoutMs: options.invokeTimeoutMs ?? 10_000,
     ...(options.fallbackPauseMaxMs !== undefined ? { fallbackPauseMaxMs: options.fallbackPauseMaxMs } : {}),
     basePath: options.basePath ?? '',
+    ...(options.access ? { access: options.access } : {}),
     onError: (error, what) => logger.error(what, error),
   });
 
@@ -262,6 +275,8 @@ export async function createEngine(options: EngineOptions): Promise<AtlasEngine>
     changes,
     inspector: options.inspector ?? false,
     authoring,
+    ...(options.identify ? { identify: options.identify } : {}),
+    ...(options.healthAccess ? { healthAccess: options.healthAccess } : {}),
     ...(options.coverage ? { coverage: options.coverage } : {}),
   });
 

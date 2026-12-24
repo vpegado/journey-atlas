@@ -132,6 +132,8 @@ export interface Instance {
   call: InstanceRef | null;
   /** The instance that called this one; null for none. */
   caller: InstanceRef | null;
+  /** The session it was started in, or that of the instance that led to it; null when it has none. */
+  session: string | null;
 }
 
 export interface InstanceRef {
@@ -146,11 +148,33 @@ export interface HistoryEntry {
   channel: string;
   /** The app and its version from Journey-Client, such as atlas-sample-ios/1.4.0; null without it. */
   client: string | null;
+  /** The session that acted, `system` for a timer, or null when the engine was not told. */
+  actor: string | null;
   at: string;
 }
 
+/** Who a request comes from, as the host's `identify` found it. */
+export interface Caller {
+  /** The session's id: any text but `system`. Never the token that proves it, since history shows it. */
+  session: string;
+  /** The person signed in, by an id of the host's choosing; none while the session is anonymous. */
+  user?: string | null;
+}
+
+/** What an access rule decides on. */
+export interface AccessRequest {
+  /** `read` for the step, its history and its changes; `fire` for an event. */
+  action: 'read' | 'fire';
+  caller: { session: string; user: string | null };
+  /** The instance, with the session it belongs to and that session's user; null for none. */
+  instance: { journey: string; id: string; session: string | null; user: string | null };
+}
+
+/** Whether a caller may do what they ask. Anything but `true` refuses. */
+export type AccessRule = (request: AccessRequest) => boolean | Promise<boolean>;
+
 /** A transition, including the start of an instance and a fired timer. */
-export interface TransitionEvent extends HistoryEntry {
+export interface TransitionEvent extends Omit<HistoryEntry, 'actor'> {
   name: string;
   journey: string;
   journeyVersion: number;

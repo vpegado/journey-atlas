@@ -29,6 +29,7 @@ ALTER TABLE instances ADD COLUMN IF NOT EXISTS call_journey text;
 ALTER TABLE instances ADD COLUMN IF NOT EXISTS call_id text;
 ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_journey text;
 ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_id text;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS session_id text;
 CREATE INDEX IF NOT EXISTS instances_call_id ON instances (call_id) WHERE call_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL;
 CREATE TABLE IF NOT EXISTS history (
@@ -36,6 +37,9 @@ CREATE TABLE IF NOT EXISTS history (
   from_state text, to_state text NOT NULL, channel text NOT NULL, at text NOT NULL,
   PRIMARY KEY (instance, seq));
 ALTER TABLE history ADD COLUMN IF NOT EXISTS client text;
+ALTER TABLE history ADD COLUMN IF NOT EXISTS actor text;
+CREATE TABLE IF NOT EXISTS sessions (
+  id text PRIMARY KEY, user_id text, created_at text NOT NULL, ended_at text);
 `;
 
 // The instance and its history entry are saved by one statement, so together and in one round
@@ -45,9 +49,9 @@ ALTER TABLE history ADD COLUMN IF NOT EXISTS client text;
 // reads them. A transition ends a fallback: the time since fallback_since is added to fallback_ms.
 const INSERT = `
 WITH i AS (
-  INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at, caller_journey, caller_id)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15, $17, $18))
-INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at) VALUES ($1, $6, $11, $12, $13, $14, $16, $15)`;
+  INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at, caller_journey, caller_id, session_id)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15, $17, $18, $19))
+INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor) VALUES ($1, $6, $11, $12, $13, $14, $16, $15, $20)`;
 
 const UPDATE = `
 WITH u AS (
@@ -55,13 +59,23 @@ WITH u AS (
     fallback_ms = fallback_ms + COALESCE($16::bigint - fallback_since, 0), fallback_since = NULL, updated_at = $14,
     next_journey = $17, next_id = $18, call_journey = $19, call_id = $20
   WHERE id = $1 AND etag = $2 RETURNING id)
-INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at)
-SELECT id, $5, $10, $11, $12, $13, $15, $14 FROM u`;
+INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor)
+SELECT id, $5, $10, $11, $12, $13, $15, $14, $21 FROM u`;
 
 // Announces several saves in one statement; see announcement below.
 const NOTIFY = `SELECT pg_notify('${CHANNEL}', p) FROM unnest($1::text[]) AS p`;
 // Only the columns an instance needs, which makes each read cheaper to decode.
-const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id, call_journey, call_id, caller_journey, caller_id FROM instances WHERE id = $1';
+const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id, call_journey, call_id, caller_journey, caller_id, session_id FROM instances WHERE id = $1';
+
+// A session, and an instance with the user of the session it belongs to, in one round trip.
+const ACCESS = `
+SELECT c.id AS caller, c.user_id AS caller_user, c.ended_at, i.journey, i.session_id, o.user_id AS owner
+FROM (SELECT 1) AS one LEFT JOIN sessions c ON c.id = $1 LEFT JOIN instances i ON i.id = $2 LEFT JOIN sessions o ON o.id = i.session_id`;
+// A session keeps its first user, and takes none once it has ended.
+const SAVE_SESSION = `
+INSERT INTO sessions (id, user_id, created_at) VALUES ($1, $2, $3)
+ON CONFLICT (id) DO UPDATE SET user_id = CASE WHEN sessions.ended_at IS NULL THEN COALESCE(sessions.user_id, excluded.user_id) ELSE sessions.user_id END
+RETURNING user_id, ended_at`;
 
 interface InstanceRow {
   journey: string;
@@ -81,6 +95,13 @@ interface InstanceRow {
   call_id: string | null;
   caller_journey: string | null;
   caller_id: string | null;
+  session_id: string | null;
+}
+
+/** A session as stored. */
+export interface StoredSession {
+  user: string | null;
+  ended: boolean;
 }
 
 export interface StoredEntry extends HistoryEntry {
@@ -96,7 +117,13 @@ export class Store {
   private readonly pool: pg.Pool;
 
   constructor(url: string, max = 10) {
-    this.pool = new pg.Pool({ connectionString: url, max });
+    this.pool = new pg.Pool({
+      connectionString: url,
+      max,
+      // Lookups by id always use the index. Postgres keeps a statement's plan, and one made while a
+      // table is small reads all of it, on every request, until the table is next analyzed.
+      onConnect: async (client) => void (await client.query('SET enable_seqscan = off')),
+    });
     // An idle connection that breaks, as when Postgres restarts, is dropped and replaced on demand.
     this.pool.on('error', (e) => console.error('postgres connection lost:', e.message));
   }
@@ -128,7 +155,24 @@ export class Store {
 
   async insert(i: Instance, h: HistoryEntry): Promise<void> {
     await this.query(this.pool, INSERT, [i.id, i.journey, i.version, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome,
-      i.timerEvent, i.timerDue, h.event, h.from, h.to, h.channel, h.at, h.client, i.caller?.journey ?? null, i.caller?.id ?? null]);
+      i.timerEvent, i.timerDue, h.event, h.from, h.to, h.channel, h.at, h.client, i.caller?.journey ?? null, i.caller?.id ?? null, i.session, h.actor]);
+  }
+
+  /** The stored session with this id, and the instance with this id and whose it is; null for each there is none of. */
+  async access(session: string, instance: string | null): Promise<{ session: StoredSession | null; instance: { journey: string; session: string | null; user: string | null } | null }> {
+    const rows = await this.query<{ caller: string | null; caller_user: string | null; ended_at: string | null; journey: string | null; session_id: string | null; owner: string | null }>(
+      this.pool, ACCESS, [session, instance]);
+    const r = rows[0]!;
+    return {
+      session: r.caller === null ? null : { user: r.caller_user, ended: r.ended_at !== null },
+      instance: r.journey === null ? null : { journey: r.journey, session: r.session_id, user: r.owner },
+    };
+  }
+
+  /** Stores a session, or gives a stored one without a user this one, and returns it as it then is. */
+  async saveSession(id: string, user: string | null, at: string): Promise<StoredSession> {
+    const rows = await this.query<{ user_id: string | null; ended_at: string | null }>(this.pool, SAVE_SESSION, [id, user, at]);
+    return { user: rows[0]!.user_id, ended: rows[0]!.ended_at !== null };
   }
 
   async get(id: string): Promise<Instance | null> {
@@ -146,7 +190,7 @@ export class Store {
       text: UPDATE,
       values: [i.id, expected, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome, i.timerEvent, i.timerDue,
         h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at), i.next?.journey ?? null, i.next?.id ?? null,
-        i.call?.journey ?? null, i.call?.id ?? null],
+        i.call?.journey ?? null, i.call?.id ?? null, h.actor],
     });
     if (res.rowCount !== 1) return false;
     this.announce(`${i.id} ${i.etag}`);
@@ -193,7 +237,7 @@ export class Store {
           text: UPDATE,
           values: [i.id, instance?.etag, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome, i.timerEvent, i.timerDue,
             h.event, h.from, h.to, h.channel, h.at, h.client, Date.parse(h.at), i.next?.journey ?? null, i.next?.id ?? null,
-        i.call?.journey ?? null, i.call?.id ?? null],
+        i.call?.journey ?? null, i.call?.id ?? null, h.actor],
         });
         if (res.rowCount !== 1) throw new Error(`instance ${id} changed while locked`);
         saved = i.etag;
@@ -235,9 +279,9 @@ export class Store {
   }
 
   async history(id: string): Promise<StoredEntry[]> {
-    const rows = await this.query<{ seq: number; event: string; from_state: string | null; to_state: string; channel: string; client: string | null; at: string }>(
-      this.pool, 'SELECT seq, event, from_state, to_state, channel, client, at FROM history WHERE instance = $1 ORDER BY seq', [id]);
-    return rows.map((r) => ({ seq: r.seq, event: r.event, from: r.from_state, to: r.to_state, channel: r.channel, client: r.client, at: r.at }));
+    const rows = await this.query<{ seq: number; event: string; from_state: string | null; to_state: string; channel: string; client: string | null; actor: string | null; at: string }>(
+      this.pool, 'SELECT seq, event, from_state, to_state, channel, client, actor, at FROM history WHERE instance = $1 ORDER BY seq', [id]);
+    return rows.map((r) => ({ seq: r.seq, event: r.event, from: r.from_state, to: r.to_state, channel: r.channel, client: r.client, actor: r.actor, at: r.at }));
   }
 
   async dueTimers(now: number): Promise<string[]> {
@@ -317,5 +361,6 @@ function fromRow(id: string, r: InstanceRow): Instance {
     next: r.next_journey && r.next_id ? { journey: r.next_journey, id: r.next_id } : null,
     call: r.call_journey && r.call_id ? { journey: r.call_journey, id: r.call_id } : null,
     caller: r.caller_journey && r.caller_id ? { journey: r.caller_journey, id: r.caller_id } : null,
+    session: r.session_id,
   };
 }

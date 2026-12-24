@@ -25,8 +25,17 @@ import java.util.concurrent.BlockingQueue;
  * one per CPU.
  */
 final class Store implements AutoCloseable {
-    /** A history entry; client is the app and its version from Journey-Client, or null. */
-    record Entry(String event, String from, String to, String channel, String client, String at) {}
+    /**
+     * A history entry; client is the app and its version from Journey-Client, or null, and actor the
+     * session that acted, "system" for a timer, or null when the engine was not told.
+     */
+    record Entry(String event, String from, String to, String channel, String client, String actor, String at) {}
+
+    /** A session as stored. */
+    record Session(String user, boolean ended) {}
+
+    /** A stored session, and an instance with whose it is; null for each there is none of. */
+    record Seen(Session session, Access.Target instance) {}
 
     private static final String[] SCHEMA = {
         """
@@ -50,6 +59,7 @@ final class Store implements AutoCloseable {
         "ALTER TABLE instances ADD COLUMN IF NOT EXISTS call_id text",
         "ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_journey text",
         "ALTER TABLE instances ADD COLUMN IF NOT EXISTS caller_id text",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS session_id text",
         "CREATE INDEX IF NOT EXISTS instances_call_id ON instances (call_id) WHERE call_id IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS instances_timer_due ON instances (timer_due) WHERE timer_due IS NOT NULL",
         """
@@ -57,7 +67,11 @@ final class Store implements AutoCloseable {
           instance text NOT NULL, seq integer NOT NULL, event text NOT NULL,
           from_state text, to_state text NOT NULL, channel text NOT NULL, at text NOT NULL,
           PRIMARY KEY (instance, seq))""",
-        "ALTER TABLE history ADD COLUMN IF NOT EXISTS client text"
+        "ALTER TABLE history ADD COLUMN IF NOT EXISTS client text",
+        "ALTER TABLE history ADD COLUMN IF NOT EXISTS actor text",
+        """
+        CREATE TABLE IF NOT EXISTS sessions (
+          id text PRIMARY KEY, user_id text, created_at text NOT NULL, ended_at text)"""
     };
 
     /** A connection with its compiled statements, by SQL text, so each is prepared once. Used by one thread at a time. */
@@ -67,6 +81,11 @@ final class Store implements AutoCloseable {
 
         Conn(String url, Properties props) throws SQLException {
             db = DriverManager.getConnection(url, props);
+            // Lookups by id always use the index. Postgres keeps a statement's plan, and one made while
+            // a table is small reads all of it, on every request, until the table is next analyzed.
+            try (Statement st = db.createStatement()) {
+                st.execute("SET enable_seqscan = off");
+            }
         }
 
         PreparedStatement prepare(String sql) throws SQLException {
@@ -210,9 +229,9 @@ final class Store implements AutoCloseable {
             PreparedStatement ps = c.prepare("""
                     WITH i AS (
                       INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at,
-                        caller_journey, caller_id)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
-                    INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""");
+                        caller_journey, caller_id, session_id)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
+                    INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client, actor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""");
             ps.setString(1, i.id());
             ps.setString(2, i.journey());
             ps.setInt(3, i.version());
@@ -226,8 +245,46 @@ final class Store implements AutoCloseable {
             ps.setString(11, e.at());
             ps.setString(12, e.at());
             setRef(ps, 13, i.caller());
-            setEntry(ps, 15, i.id(), i.etag(), e);
+            ps.setString(15, i.session());
+            setEntry(ps, 16, i.id(), i.etag(), e);
             return ps.executeUpdate();
+        });
+    }
+
+    /** The stored session with this id, and the instance with this id and whose it is, in one round trip. */
+    Seen access(String session, String instance) throws SQLException {
+        return with(c -> {
+            PreparedStatement ps = c.prepare("""
+                    SELECT c.id, c.user_id, c.ended_at, i.journey, i.session_id, o.user_id
+                    FROM (SELECT 1) AS one LEFT JOIN sessions c ON c.id = ? LEFT JOIN instances i ON i.id = ? LEFT JOIN sessions o ON o.id = i.session_id""");
+            ps.setString(1, session);
+            ps.setString(2, instance);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                Session stored = rs.getString(1) == null ? null : new Session(rs.getString(2), rs.getString(3) != null);
+                String journey = rs.getString(4);
+                return new Seen(stored, journey == null ? null : new Access.Target(journey, instance, rs.getString(5), rs.getString(6)));
+            }
+        });
+    }
+
+    /**
+     * Stores a session, or gives a stored one without a user this one, and returns it as it then is. A
+     * session keeps its first user, and takes none once it has ended.
+     */
+    Session saveSession(String id, String user, String at) throws SQLException {
+        return with(c -> {
+            PreparedStatement ps = c.prepare("""
+                    INSERT INTO sessions (id, user_id, created_at) VALUES (?, ?, ?)
+                    ON CONFLICT (id) DO UPDATE SET user_id = CASE WHEN sessions.ended_at IS NULL THEN COALESCE(sessions.user_id, excluded.user_id) ELSE sessions.user_id END
+                    RETURNING user_id, ended_at""");
+            ps.setString(1, id);
+            ps.setString(2, user);
+            ps.setString(3, at);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return new Session(rs.getString(1), rs.getString(2) != null);
+            }
         });
     }
 
@@ -236,7 +293,7 @@ final class Store implements AutoCloseable {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
                     SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since,
-                      next_journey, next_id, call_journey, call_id, caller_journey, caller_id
+                      next_journey, next_id, call_journey, call_id, caller_journey, caller_id, session_id
                     FROM instances WHERE id = ?""");
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
@@ -262,7 +319,8 @@ final class Store implements AutoCloseable {
                         fallbackSince,
                         ref(rs, "next"),
                         ref(rs, "call"),
-                        ref(rs, "caller"));
+                        ref(rs, "caller"),
+                        rs.getString("session_id"));
             }
         });
     }
@@ -316,8 +374,8 @@ final class Store implements AutoCloseable {
                         fallback_ms = fallback_ms + COALESCE(?::bigint - fallback_since, 0), fallback_since = NULL, updated_at = ?,
                         next_journey = ?, next_id = ?, call_journey = ?, call_id = ?
                       WHERE id = ? AND etag = ? RETURNING id)
-                    INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client)
-                    SELECT id, ?, ?, ?, ?, ?, ?, ? FROM u""");
+                    INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client, actor)
+                    SELECT id, ?, ?, ?, ?, ?, ?, ?, ? FROM u""");
             ps.setString(1, i.state());
             ps.setString(2, Json.write(i.context()));
             ps.setInt(3, i.etag());
@@ -338,6 +396,7 @@ final class Store implements AutoCloseable {
             ps.setString(20, e.channel());
             ps.setString(21, e.at());
             ps.setString(22, e.client());
+            ps.setString(23, e.actor());
             if (ps.executeUpdate() != 1) return false;
             announcer.announce(i.id(), i.etag());
             return true;
@@ -348,7 +407,7 @@ final class Store implements AutoCloseable {
         return with(c -> {
             List<Map<String, Object>> entries = new ArrayList<>();
             PreparedStatement ps = c.prepare(
-                    "SELECT seq, event, from_state, to_state, channel, client, at FROM history WHERE instance = ? ORDER BY seq");
+                    "SELECT seq, event, from_state, to_state, channel, client, actor, at FROM history WHERE instance = ? ORDER BY seq");
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -359,7 +418,8 @@ final class Store implements AutoCloseable {
                     e.put("to", rs.getString(4));
                     e.put("channel", rs.getString(5));
                     e.put("client", rs.getString(6));
-                    e.put("at", rs.getString(7));
+                    e.put("actor", rs.getString(7));
+                    e.put("at", rs.getString(8));
                     entries.add(e);
                 }
             }
@@ -431,6 +491,7 @@ final class Store implements AutoCloseable {
         ps.setString(first + 5, e.channel());
         ps.setString(first + 6, e.at());
         ps.setString(first + 7, e.client());
+        ps.setString(first + 8, e.actor());
     }
 
     private static void setLong(PreparedStatement ps, int index, Long value) throws SQLException {

@@ -1,5 +1,6 @@
 package journeyatlas.engine;
 
+import jakarta.servlet.http.HttpServletRequest;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -10,6 +11,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,6 +75,23 @@ public final class JourneyAtlas implements AutoCloseable {
         return engine.options.basePath();
     }
 
+    /** An instance the host started: its journey, its id and its URL in the API. */
+    public record Started(String journey, String id, String href) {}
+
+    /**
+     * Starts an instance from the host's own code, such as when a bank's monitoring asks a customer
+     * about a payment. The host answers for the context, which is not checked against the journey's
+     * startContext.
+     *
+     * @param channel recorded on the start, as Journey-Channel is
+     * @param owner whose the instance is, so they can reach it with sessions on; null for no one
+     */
+    public Started start(String journeyId, Map<String, Object> context, String channel, Caller owner) throws SQLException {
+        String session = owner == null ? null : engine.openSession(owner);
+        Instance instance = engine.start(journeyId, context, new Engine.Who(channel, null, session), null, session);
+        return new Started(instance.journey(), instance.id(), basePath() + "/journeys/" + instance.journey() + "/instances/" + instance.id());
+    }
+
     Engine engine() {
         return engine;
     }
@@ -113,6 +133,9 @@ public final class JourneyAtlas implements AutoCloseable {
         private List<SourceFile> journeySources = List.of();
         private List<SourceFile> copySources = List.of();
         private Object supportedApps = null;
+        private Function<HttpServletRequest, Caller> identify = null;
+        private Predicate<Access> access = null;
+        private Predicate<HttpServletRequest> healthAccess = null;
 
         private Builder() {}
 
@@ -181,6 +204,28 @@ public final class JourneyAtlas implements AutoCloseable {
         /** Used when no requested language is supported. Default "en". */
         public Builder defaultLocale(String locale) {
             defaultLocale = locale;
+            return this;
+        }
+
+        /**
+         * Turns sessions on: finds who a request comes from, or null without a valid session. See
+         * "Sessions and access" in engines/README.md. Default: none, and anyone who can reach the API
+         * may use any instance.
+         */
+        public Builder identify(Function<HttpServletRequest, Caller> find) {
+            identify = find;
+            return this;
+        }
+
+        /** With sessions on, who may read and act on an instance. Default {@link Access#own}. */
+        public Builder access(Predicate<Access> rule) {
+            access = rule;
+            return this;
+        }
+
+        /** With sessions on, whether a request may read the health dashboard. Default: none may. */
+        public Builder healthAccess(Predicate<HttpServletRequest> rule) {
+            healthAccess = rule;
             return this;
         }
 
@@ -325,6 +370,9 @@ public final class JourneyAtlas implements AutoCloseable {
             Compiled c = compile();
             if (!c.errors().isEmpty()) throw new JourneyValidationException(c.errors());
             if (databaseUrl == null) throw new IllegalStateException("databaseUrl is required");
+            if (identify == null && (access != null || healthAccess != null)) {
+                throw new IllegalStateException("access and healthAccess need identify, which turns sessions on");
+            }
             Store store = new Store(databaseUrl);
             if (install) {
                 for (Journey j : c.journeys().values()) {
@@ -334,7 +382,8 @@ public final class JourneyAtlas implements AutoCloseable {
                 }
             }
             Engine engine = new Engine(c.journeys(), store, c.schemas(), c.copy(), c.registry(),
-                    new Engine.Options(invokeTimeout.toMillis(), basePath, defaultLocale, analytics, coverage, inspector, fallbackPauseMax.toMillis()));
+                    new Engine.Options(invokeTimeout.toMillis(), basePath, defaultLocale, analytics, coverage, inspector, fallbackPauseMax.toMillis(),
+                            identify, access == null ? Access::own : access, healthAccess == null ? req -> false : healthAccess));
             Changes changes = new Changes(store);
             ScheduledExecutorService sweeper = null;
             if (sweepTimers) {

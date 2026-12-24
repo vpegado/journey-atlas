@@ -63,6 +63,9 @@ A journey that does not validate stops `JourneyAtlas` from starting, with `{:err
 | --- | --- | --- |
 | `:base_path` | `""` | The path the API is served under |
 | `:default_locale` | `"en"` | Used when no requested language is supported |
+| `:identify` | `nil` | `fn conn -> %{session: id, user: id \| nil} \| nil end`: turns sessions on, so people reach only their own instances. See [Sessions and access](../README.md#sessions-and-access) |
+| `:access` | own instances | With sessions on, `fn %{action: _, caller: _, instance: _} -> boolean end`: who may read and act on an instance |
+| `:health_access` | none | With sessions on, `fn conn -> boolean end`: who may read `/health` |
 | `:analytics` | `nil` | Where one event per transition goes: `nil`, `:stdout`, `{:file, path}` or a function that takes the event |
 | `:coverage` | none | A function returning analytics events from test runs, for the health dashboard. `fn -> JourneyAtlas.Files.read_ndjson(files) end` reads them from files |
 | `:inspector` | `false` | Whether to serve the inspector's and the journey editor's endpoints, which show how journeys work inside; see [Inspector](../README.md#inspector) |
@@ -73,7 +76,7 @@ A journey that does not validate stops `JourneyAtlas` from starting, with `{:err
 | `:timer_poll_ms` | `1000` | How often due timers are looked for |
 | `:install` | `true` | Whether to create the tables and store every journey version before serving |
 
-`JourneyAtlas.Engine` starts instances, applies events and reads them without HTTP: `start/3`, `fire/5`, `get!/2`, `history/2` and `representation/3`.
+`JourneyAtlas.Engine` starts instances, applies events and reads them without HTTP: `start/5`, `fire/5`, `get!/2`, `history/2` and `representation/3`. These do not check access; `open_session!/1` and `authorize!/4` do what the plug does with a caller.
 
 ## Developing it
 

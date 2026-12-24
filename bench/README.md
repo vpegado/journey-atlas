@@ -7,6 +7,7 @@ node bench/bench.mjs                                   # all engines, 10 s per r
 node bench/bench.mjs --engines node,java --duration 30 --concurrency 1,8,64
 node bench/bench.mjs --workloads journey               # read, get, journey
 node bench/bench.mjs --clients 4                        # client threads; default one per CPU on the client's half
+node bench/bench.mjs --sessions                         # with sessions on, so each request's access is checked
 node bench/bench.mjs --no-pin                           # let the engine and the client share all cores
 ```
 

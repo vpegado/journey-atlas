@@ -3,8 +3,8 @@ import { transition } from 'xstate';
 import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
 import type { AppComponents, Schemas } from './schemas.ts';
-import type { Save, StoredEntry, Store } from './store.ts';
-import type { AnalyticsEvent, Call, FallbackEvent, HistoryEntry, Instance, InstanceRef, Journey, Json, JsonObject, Registry, Service, Then, Transition, ViewNode } from './types.ts';
+import type { Save, StoredEntry, StoredSession, Store } from './store.ts';
+import type { AccessRequest, AccessRule, AnalyticsEvent, Call, Caller, FallbackEvent, HistoryEntry, Instance, InstanceRef, Journey, Json, JsonObject, Registry, Service, Then, Transition, ViewNode } from './types.ts';
 import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
 
 
@@ -51,6 +51,28 @@ export class PreconditionFailed extends Error {
     this.instance = instance;
   }
 }
+
+/** Who and what a transition is recorded with. */
+interface Who {
+  channel: string;
+  client: string | null;
+  actor: string | null;
+}
+
+/** An event's `If-Match`, and what its transition is recorded with. */
+export interface FireOptions {
+  ifMatch?: string;
+  channel: string;
+  client?: string | null;
+  /** The session that acts. */
+  actor?: string | null;
+}
+
+const SYSTEM: Who = { channel: 'system', client: null, actor: 'system' };
+
+/** The default access rule: an instance is for its own session, and for its user in any session. */
+export const ownInstances: AccessRule = ({ caller, instance }) =>
+  instance.session === caller.session || (caller.user !== null && instance.user === caller.user);
 
 // A saved transition, whose analytics event is written once its transaction commits.
 interface Saved {
@@ -122,6 +144,8 @@ export interface EngineDeps {
   fallbackPauseMaxMs?: number;
   /** The path the journey API is served under, such as "/atlas"; links in representations start with it. */
   basePath?: string;
+  /** Who may read and act on an instance. Default: its own session, and its user in any session. */
+  access?: AccessRule;
   /** Where errors the engine handles on its own, such as a timer that could not fire, are reported. */
   onError?: (error: unknown, what: string) => void;
 }
@@ -161,6 +185,7 @@ export class Engine {
   private readonly invokeTimeoutMs: number;
   private readonly fallbackPauseMaxMs: number;
   readonly basePath: string;
+  private readonly rule: AccessRule;
   private readonly onError: (error: unknown, what: string) => void;
   private readonly pinned = new Map<string, Journey>(); // "id@version" -> journey, for instances on older versions
   private readonly locks = new Map<string, Promise<unknown>>(); // instance id -> tail of its queue
@@ -176,6 +201,7 @@ export class Engine {
     invokeTimeoutMs = 10_000,
     fallbackPauseMaxMs = 30 * 24 * 3600 * 1000,
     basePath = '',
+    access = ownInstances,
     onError = (error, what) => console.error(`journey-atlas: ${what}`, error),
   }: EngineDeps) {
     this.journeys = journeys;
@@ -188,6 +214,7 @@ export class Engine {
     this.invokeTimeoutMs = invokeTimeoutMs;
     this.fallbackPauseMaxMs = fallbackPauseMaxMs;
     this.basePath = basePath.replace(/\/+$/, '');
+    this.rule = access;
     this.onError = onError;
   }
 
@@ -268,9 +295,9 @@ export class Engine {
    * before the transition that ends here is saved; it runs under the instance's row lock, so once.
    * When it cannot start, the instance still ends, without a next one, and the host hears why.
    */
-  private async startNext(journey: Journey, then: Then, context: JsonObject, channel: string, client: string | null): Promise<Instance['next']> {
+  private async startNext(journey: Journey, then: Then, context: JsonObject, session: string | null, who: Who): Promise<Instance['next']> {
     try {
-      const next = await this.start(then.journey, copyPaths(then.context, context, {}), channel, client);
+      const next = await this.start(then.journey, copyPaths(then.context, context, {}), who.channel, who.client, { session, actor: who.actor });
       return { journey: next.journey, id: next.id };
     } catch (e) {
       this.onError(e, `${journey.id} could not go on to ${then.journey}`);
@@ -279,9 +306,13 @@ export class Engine {
   }
 
   /** Starts the journey a call state calls, before the caller's transition is saved, as startNext does; null when it cannot start. */
-  private async startCall(journey: Journey, caller: Instance, call: Call, context: JsonObject, channel: string, client: string | null): Promise<InstanceRef | null> {
+  private async startCall(journey: Journey, caller: Instance, call: Call, context: JsonObject, who: Who): Promise<InstanceRef | null> {
     try {
-      const called = await this.start(call.journey, copyPaths(call.context, context, {}), channel, client, { journey: caller.journey, id: caller.id });
+      const called = await this.start(call.journey, copyPaths(call.context, context, {}), who.channel, who.client, {
+        caller: { journey: caller.journey, id: caller.id },
+        session: caller.session,
+        actor: who.actor,
+      });
       return { journey: called.journey, id: called.id };
     } catch (e) {
       this.onError(e, `${journey.id} could not call ${call.journey}`);
@@ -321,7 +352,7 @@ export class Engine {
         const taken = called.outcome !== null && Object.hasOwn(call.on, called.outcome) ? call.on[called.outcome]! : { target: call.onError, context: {} };
         const context = copyPaths(taken.context, called.context, structuredClone(instance.context));
         const arrived = await this.arrive(journey, this.decide(journey, taken.target, context), context);
-        return this.commit(journey, instance, `return:${called.outcome}`, arrived.state, arrived.context, ended.channel, ended.client, save);
+        return this.commit(journey, instance, `return:${called.outcome}`, arrived.state, arrived.context, ended, save);
       }));
     if (!saved) return null;
     this.emit(saved.journey, saved.instance, saved.entry);
@@ -335,8 +366,18 @@ export class Engine {
     return { timerEvent: next.event, timerDue: now + next.after, timerLeft: null, fallbackSince: null };
   }
 
-  /** Starts an instance on a context the caller answers for: one from a client goes through clientContext first. */
-  async start(journeyId: string, initialContext: Json | undefined, channel: string, client: string | null = null, caller: InstanceRef | null = null): Promise<Instance> {
+  /**
+   * Starts an instance on a context the caller answers for: one from a client goes through
+   * clientContext first. `session` is the one it belongs to, which openSession has stored, and
+   * `actor` who its start is recorded as, by default that session.
+   */
+  async start(
+    journeyId: string,
+    initialContext: Json | undefined,
+    channel: string,
+    client: string | null = null,
+    { caller = null, session = null, actor = session }: { caller?: InstanceRef | null; session?: string | null; actor?: string | null } = {},
+  ): Promise<Instance> {
     const journey = this.journey(journeyId);
     const context = checkContext(journey, initialContext, 'initial context');
     const arrived = await this.arrive(journey, journey.initial, context);
@@ -356,8 +397,9 @@ export class Engine {
       next: null,
       call: null,
       caller,
+      session,
     };
-    const entry: HistoryEntry = { event: 'start', from: null, to: instance.state, channel, client, at };
+    const entry: HistoryEntry = { event: 'start', from: null, to: instance.state, channel, client, actor, at };
     await this.store.insert(instance, entry);
     this.emit(journey, instance, entry);
     return instance;
@@ -370,8 +412,43 @@ export class Engine {
   }
 
   private found(journeyId: string, id: string, instance: Instance | null): Instance {
-    if (!instance || instance.journey !== journeyId) throw new Problem(404, 'not-found', 'Instance not found', `No instance "${id}" of ${journeyId}`);
+    if (!instance || instance.journey !== journeyId) throw noInstance(journeyId, id);
     return instance;
+  }
+
+  /**
+   * Stores a caller's session, if it is new, so instances can be started in it. Refuses one that
+   * has ended or belongs to another user with 401. Returns the session's id.
+   */
+  async openSession(caller: Caller): Promise<string> {
+    const { session } = await this.store.access(caller.session, null);
+    await this.recognise(caller, session, true);
+    return caller.session;
+  }
+
+  /**
+   * Checks that a caller may read an instance or fire an event on it. Throws 401 when their session
+   * has ended or belongs to another user, and otherwise the same 404 for an instance they may not
+   * see as for one that does not exist. `get`, `fire` and `history` do not check: the HTTP handler
+   * calls this first, and a host that calls them itself answers for who it acts for.
+   */
+  async authorize(caller: Caller, journeyId: string, id: string, action: AccessRequest['action']): Promise<void> {
+    const { session, instance } = await this.store.access(caller.session, id);
+    const known = await this.recognise(caller, session, false);
+    if (!instance || instance.journey !== journeyId) throw noInstance(journeyId, id);
+    if ((await this.rule({ action, caller: known, instance: { ...instance, id } })) !== true) throw noInstance(journeyId, id);
+  }
+
+  // The caller with the user their session has, which is kept once set. A session is stored when it
+  // first starts an instance, so one that has only looked leaves nothing behind.
+  private async recognise(caller: Caller, stored: StoredSession | null, store: boolean): Promise<AccessRequest['caller']> {
+    const user = caller.user ?? null;
+    let session = stored;
+    if (session ? !session.ended && session.user === null && user !== null : store) {
+      session = await this.store.saveSession(caller.session, user, new Date(this.clock()).toISOString());
+    }
+    if (session?.ended || (session && user !== null && session.user !== user)) throw noSession();
+    return { session: caller.session, user: user ?? session?.user ?? null };
   }
 
   /** Every instance with its starting channel, for the health dashboard. */
@@ -388,7 +465,7 @@ export class Engine {
     return this.store.history(id);
   }
 
-  async fire(journeyId: string, id: string, event: string, body: Json, opts: { ifMatch?: string; channel: string; client?: string | null }): Promise<Instance> {
+  async fire(journeyId: string, id: string, event: string, body: Json, opts: FireOptions): Promise<Instance> {
     this.journey(journeyId);
     // The lock here queues this process's events on the instance. Against other processes', an
     // event that runs no side effect and loads no data is read and saved without a transaction,
@@ -420,7 +497,7 @@ export class Engine {
   }
 
   /** With optimistic, the instance was read without a lock: anything that must run once throws NeedsLock instead. */
-  private async attempt(instance: Instance, event: string, body: Json, opts: { ifMatch?: string; channel: string; client?: string | null }, save: Save, optimistic = false): Promise<Saved> {
+  private async attempt(instance: Instance, event: string, body: Json, opts: FireOptions, save: Save, optimistic = false): Promise<Saved> {
     const journey = await this.load(instance);
     if (instance.final) throw new Problem(409, 'journey-finished', 'Journey finished', `The instance ended in "${instance.state}"`);
     if (opts.ifMatch && !etagMatches(opts.ifMatch, instance.etag)) throw new PreconditionFailed(instance);
@@ -470,7 +547,7 @@ export class Engine {
     const arrived = await this.arrive(journey, this.decide(journey, next.value as string, context), context, optimistic);
     const rests = journey.states[arrived.state]!;
     if (optimistic && (rests.then || rests.call)) throw new NeedsLock();
-    return this.commit(journey, instance, event, arrived.state, arrived.context, opts.channel, opts.client ?? null, save);
+    return this.commit(journey, instance, event, arrived.state, arrived.context, { channel: opts.channel, client: opts.client ?? null, actor: opts.actor ?? null }, save);
   }
 
   // Runs a side effect or a provider, which fails if it has not answered within invokeTimeoutMs.
@@ -521,8 +598,7 @@ export class Engine {
     event: string,
     target: string,
     context: JsonObject,
-    channel: string,
-    client: string | null,
+    { channel, client, actor }: Who,
     save: Save,
   ): Promise<Saved> {
     const now = this.clock();
@@ -530,7 +606,7 @@ export class Engine {
     let targetState = journey.states[target]!;
     let call: InstanceRef | null = null;
     if (targetState.call) {
-      call = await this.startCall(journey, instance, targetState.call, context, channel, client);
+      call = await this.startCall(journey, instance, targetState.call, context, { channel, client, actor });
       if (!call) targetState = journey.states[targetState.call.onError]!;
     }
     const updated: Instance = {
@@ -543,9 +619,9 @@ export class Engine {
       ...this.timerFor(journey, targetState.name, now),
       call,
       // An instance that was called goes back to its caller instead of on.
-      next: targetState.then && !instance.caller ? await this.startNext(journey, targetState.then, context, channel, client) : instance.next,
+      next: targetState.then && !instance.caller ? await this.startNext(journey, targetState.then, context, instance.session, { channel, client, actor }) : instance.next,
     };
-    const entry: HistoryEntry = { event, from: instance.state, to: targetState.name, channel, client, at };
+    const entry: HistoryEntry = { event, from: instance.state, to: targetState.name, channel, client, actor, at };
     await save(updated, entry);
     return { journey, instance: updated, entry };
   }
@@ -565,7 +641,7 @@ export class Engine {
           const snapshot = journey.machine.resolveState({ value: instance.state, context: instance.context });
           const [next] = transition(journey.machine, snapshot, { type: timer.event });
           const arrived = await this.arrive(journey, this.decide(journey, next.value as string, instance.context), instance.context);
-          return this.commit(journey, instance, timer.event, arrived.state, arrived.context, 'system', null, save);
+          return this.commit(journey, instance, timer.event, arrived.state, arrived.context, SYSTEM, save);
         })).catch((e: unknown) => {
           this.reportError(e, `the timer of instance ${id} did not fire`);
           return null;
@@ -780,6 +856,12 @@ function notAllowed(context: JsonObject, allowed: string[][], at = ''): string[]
     return [`${at}${key}`];
   });
 }
+
+/** The answer for an instance that does not exist, and for one the caller may not see, so neither tells the other apart. */
+const noInstance = (journeyId: string, id: string) => new Problem(404, 'not-found', 'Instance not found', `No instance "${id}" of ${journeyId}`);
+
+/** The answer to a request whose session is missing, has ended or is someone else's. */
+export const noSession = () => new Problem(401, 'no-session', 'No session', 'The request has no valid session');
 
 export function etagOf(instance: Instance): string {
   return `"v${instance.etag}"`;

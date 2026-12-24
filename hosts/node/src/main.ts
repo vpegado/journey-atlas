@@ -9,6 +9,7 @@ import type { Definitions } from '@journey-atlas/engine';
 import { loadConfig, ROOT } from './config.ts';
 import type { Config } from './config.ts';
 import { guards, providers, services } from './handlers.ts';
+import { signedHeader } from './sessions.ts';
 import { readSupported, releaseOrder } from './release-order.ts';
 
 /** Everything the engine checks journeys against, from this repository's files. */
@@ -60,6 +61,7 @@ function engineOptions(config: Config, defs: Definitions) {
     fallbackPauseMaxMs: config.fallbackPauseMaxMs,
     timerPollMs: config.timerPollMs,
     inspector: config.inspector,
+    ...(config.sessionSecret ? { identify: signedHeader(config.sessionSecret) } : {}),
     // The files as read, for the journey editor, which edits them, with paths from the repository root.
     ...(config.inspector
       ? {

@@ -25,6 +25,8 @@ defmodule JourneyAtlasHost.Config do
       default_locale: System.get_env("DEFAULT_LOCALE", "en"),
       coverage_files: env_list("COVERAGE_FILES", "conformance/coverage.ndjson"),
       inspector: System.get_env("INSPECTOR") == "true",
+      # What a gateway signs Journey-Session with; sessions are off without it.
+      session_secret: if((secret = System.get_env("SESSION_SECRET", "")) != "", do: secret),
       supported_apps: from_root(System.get_env("SUPPORTED_APPS", "design-system/supported.json"))
     }
   end

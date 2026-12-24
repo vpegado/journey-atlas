@@ -864,7 +864,7 @@ test('when the called journey ends, its caller goes on by the outcome, with the 
   assert.equal(back.body.links.call, undefined);
   const history = await follow(back.body, 'history');
   const { at, ...entry } = history.body.entries.at(-1);
-  assert.deepEqual(entry, { seq: 3, event: 'return:success', from: 'asking', to: 'answered', channel: 'ios', client: 'atlas-sample-ios/1.4.0' });
+  assert.deepEqual(entry, { seq: 3, event: 'return:success', from: 'asking', to: 'answered', channel: 'ios', client: 'atlas-sample-ios/1.4.0', actor: null });
   assert.ok(!Number.isNaN(Date.parse(at)), at);
   if (process.env.ANALYTICS_FILE) {
     const events = await analyticsOf(back.body.instance);
@@ -1065,6 +1065,7 @@ test('the anyState timer abandons an idle instance', async () => {
   const history = await call('GET', rep.links.history.href);
   assert.deepEqual(history.body.entries.at(-1).event, 'timeout');
   assert.deepEqual(history.body.entries.at(-1).channel, 'system');
+  assert.equal(history.body.entries.at(-1).actor, 'system');
   expectProblem(await fire(rep, 'finish'), 409, 'journey-finished');
 });
 
@@ -1228,6 +1229,8 @@ test('Journey-Client is recorded as client on history entries, and is null witho
   await fire(s.body, 'save', CLIENT);
   const history = await call('GET', s.body.links.history.href);
   assert.deepEqual(history.body.entries.map((e) => [e.event, e.client]), [['start', 'atlas-sample-android/2.0.1'], ['save', null]]);
+  // Without sessions the engine is not told who acts.
+  assert.deepEqual(history.body.entries.map((e) => e.actor), [null, null]);
 });
 
 test('a step that becomes a fallback is one analytics event, until it is drawn again', { skip: !process.env.ANALYTICS_FILE && 'ANALYTICS_FILE not set' }, async () => {

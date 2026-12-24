@@ -1,5 +1,6 @@
 package journeyatlas.engine;
 
+import jakarta.servlet.http.HttpServletRequest;
 import java.security.SecureRandom;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -17,6 +18,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -41,7 +44,18 @@ final class Engine {
             /** Whether the definition and preview endpoints are served. */
             boolean inspector,
             /** The longest a fallback step pauses an instance's timer. */
-            long fallbackPauseMaxMs) {}
+            long fallbackPauseMaxMs,
+            /** Finds who a request comes from; null when sessions are off. */
+            Function<HttpServletRequest, Caller> identify,
+            /** Who may read and act on an instance, with sessions on. */
+            Predicate<Access> access,
+            /** Whether a request may read the health dashboard, with sessions on. */
+            Predicate<HttpServletRequest> healthAccess) {}
+
+    /** Who and what a transition is recorded with. */
+    record Who(String channel, String client, String actor) {}
+
+    private static final Who SYSTEM = new Who("system", null, "system");
 
     final Map<String, Journey> journeys;
     final Options options;
@@ -104,10 +118,11 @@ final class Engine {
     }
 
     Instance start(String journeyId, Object initialContext, String channel, String client) throws SQLException {
-        return start(journeyId, initialContext, channel, client, null);
+        return start(journeyId, initialContext, new Who(channel, client, null), null, null);
     }
 
-    private Instance start(String journeyId, Object initialContext, String channel, String client, Instance.Ref caller) throws SQLException {
+    /** As above, called by the instance {@code caller} if not null, and belonging to a session that openSession has stored, if any. */
+    Instance start(String journeyId, Object initialContext, Who who, Instance.Ref caller, String session) throws SQLException {
         Journey journey = journey(journeyId);
         Object ctx = initialContext;
         Map<String, Object> context = checkContext(journey, ctx, "initial context");
@@ -120,8 +135,8 @@ final class Engine {
         RANDOM.nextBytes(bytes);
         Instance instance = new Instance(HexFormat.of().formatHex(bytes), journey.id(), journey.version(), arrived.state(),
                 arrived.context(), 1, initial.fin(), initial.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after(), null, null, null, null, caller);
-        Store.Entry entry = new Store.Entry("start", null, instance.state(), channel, client, at);
+                timer == null ? null : now + timer.after(), null, null, null, null, caller, session);
+        Store.Entry entry = new Store.Entry("start", null, instance.state(), who.channel(), who.client(), who.actor(), at);
         store.insert(instance, entry);
         emit(journey, instance, entry);
         return instance;
@@ -130,9 +145,56 @@ final class Engine {
     Instance get(String journeyId, String id) throws SQLException {
         Instance instance = store.get(id);
         if (instance == null || !instance.journey().equals(journeyId)) {
-            throw new Problem(404, "not-found", "Instance not found", "No instance \"" + id + "\" of " + journeyId);
+            throw noInstance(journeyId, id);
         }
         return instance;
+    }
+
+    /** The answer for an instance that does not exist, and for one the caller may not see, so neither tells the other apart. */
+    private static Problem noInstance(String journeyId, String id) {
+        return new Problem(404, "not-found", "Instance not found", "No instance \"" + id + "\" of " + journeyId);
+    }
+
+    /** The answer to a request whose session is missing, has ended or is someone else's. */
+    static Problem noSession() {
+        return new Problem(401, "no-session", "No session", "The request has no valid session");
+    }
+
+    /**
+     * Stores a caller's session, if it is new, so instances can be started in it. Refuses one that has
+     * ended or belongs to another user with 401. Returns the session's id.
+     */
+    String openSession(Caller caller) throws SQLException {
+        recognise(caller, store.access(caller.session(), null).session(), true);
+        return caller.session();
+    }
+
+    /**
+     * Checks that a caller may read an instance or fire an event on it. Throws 401 when their session
+     * has ended or belongs to another user, and otherwise the same 404 for an instance they may not see
+     * as for one that does not exist. get, fire and history do not check: the controller calls this first.
+     */
+    void authorize(Caller caller, String journeyId, String id, Access.Action action) throws SQLException {
+        Store.Seen seen = store.access(caller.session(), id);
+        Caller known = recognise(caller, seen.session(), false);
+        Access.Target instance = seen.instance();
+        if (instance == null || !instance.journey().equals(journeyId) || !options.access().test(new Access(action, known, instance))) {
+            throw noInstance(journeyId, id);
+        }
+    }
+
+    /**
+     * The caller with the user their session has, which is kept once set. A session is stored when it
+     * first starts an instance, so one that has only looked leaves nothing behind.
+     */
+    private Caller recognise(Caller caller, Store.Session stored, boolean save) throws SQLException {
+        Store.Session session = stored;
+        if (stored == null ? save : !stored.ended() && stored.user() == null && caller.user() != null) {
+            session = store.saveSession(caller.session(), caller.user(), Instant.now().toString());
+        }
+        if (session == null) return caller;
+        if (session.ended() || (caller.user() != null && !caller.user().equals(session.user()))) throw noSession();
+        return new Caller(caller.session(), session.user());
     }
 
     List<Map<String, Object>> history(String journeyId, String id) throws SQLException {
@@ -146,7 +208,11 @@ final class Engine {
 
     Instance fire(String journeyId, String id, String event, Object body, String ifMatch, String channel, String client)
             throws SQLException {
-        Instance saved = apply(journeyId, id, event, body, ifMatch, channel, client);
+        return fire(journeyId, id, event, body, ifMatch, new Who(channel, client, null));
+    }
+
+    Instance fire(String journeyId, String id, String event, Object body, String ifMatch, Who who) throws SQLException {
+        Instance saved = apply(journeyId, id, event, body, ifMatch, who);
         settleCalls(saved);
         // A called journey that ended at once has already moved this instance on.
         return saved.call() == null ? saved : get(journeyId, id);
@@ -187,12 +253,11 @@ final class Engine {
             Map<String, Object> context = copyPaths(taken.context(), called.context(), Json.obj(Json.deepCopy(instance.context())));
             Arrival arrived = arrive(journey, decide(journey, taken.target(), context), context);
             return commit(journey, instance, "return:" + called.outcome(), arrived.state(), arrived.context(),
-                    (String) ended.get("channel"), (String) ended.get("client"));
+                    new Who((String) ended.get("channel"), (String) ended.get("client"), (String) ended.get("actor")));
         }
     }
 
-    private Instance apply(String journeyId, String id, String event, Object body, String ifMatch, String channel, String client)
-            throws SQLException {
+    private Instance apply(String journeyId, String id, String event, Object body, String ifMatch, Who who) throws SQLException {
         journey(journeyId);
         synchronized (lockFor(id)) {
             Instance instance = get(journeyId, id);
@@ -252,7 +317,7 @@ final class Engine {
                 }
             }
             Arrival arrived = arrive(journey, decide(journey, target, context), context);
-            return commit(journey, instance, event, arrived.state(), arrived.context(), channel, client);
+            return commit(journey, instance, event, arrived.state(), arrived.context(), who);
         }
     }
 
@@ -351,20 +416,20 @@ final class Engine {
     }
 
     private Instance commit(Journey journey, Instance instance, String event, String arrivedIn, Map<String, Object> context,
-            String channel, String client) throws SQLException {
+            Who who) throws SQLException {
         long now = System.currentTimeMillis();
         String at = Instant.ofEpochMilli(now).toString();
         Journey.Call calls = journey.states().get(arrivedIn).call();
-        Instance.Ref call = calls == null ? null : startCall(journey, instance, calls, context, channel, client);
+        Instance.Ref call = calls == null ? null : startCall(journey, instance, calls, context, who);
         String target = calls != null && call == null ? calls.onError() : arrivedIn;
         Journey.State targetState = journey.states().get(target);
         Journey.Timer timer = timerFor(journey, target);
         // An instance that was called goes back to its caller instead of on.
-        Instance.Ref next = targetState.then() != null && instance.caller() == null ? startNext(journey, targetState.then(), context, channel, client) : instance.next();
+        Instance.Ref next = targetState.then() != null && instance.caller() == null ? startNext(journey, targetState.then(), context, instance.session(), who) : instance.next();
         Instance updated = new Instance(instance.id(), instance.journey(), instance.version(), target, context,
                 instance.etag() + 1, targetState.fin(), targetState.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after(), null, null, next, call, instance.caller());
-        Store.Entry entry = new Store.Entry(event, instance.state(), target, channel, client, at);
+                timer == null ? null : now + timer.after(), null, null, next, call, instance.caller(), instance.session());
+        Store.Entry entry = new Store.Entry(event, instance.state(), target, who.channel(), who.client(), who.actor(), at);
         if (!store.update(updated, instance.etag(), entry)) throw new Problem.PreconditionFailed(store.get(instance.id()));
         emit(journey, updated, entry);
         return updated;
@@ -375,9 +440,9 @@ final class Engine {
      * before the transition that ends here is saved; it runs under the instance's lock, so once.
      * When it cannot start, the instance still ends, without a next one, and the reason is logged.
      */
-    private Instance.Ref startNext(Journey journey, Journey.Then then, Map<String, Object> context, String channel, String client) {
+    private Instance.Ref startNext(Journey journey, Journey.Then then, Map<String, Object> context, String session, Who who) {
         try {
-            Instance next = start(then.journey(), copyPaths(then.context(), context, new LinkedHashMap<>()), channel, client);
+            Instance next = start(then.journey(), copyPaths(then.context(), context, new LinkedHashMap<>()), who, null, session);
             return new Instance.Ref(next.journey(), next.id());
         } catch (RuntimeException | SQLException e) {
             log.error("{} could not go on to {}: {}", journey.id(), then.journey(), e.getMessage());
@@ -386,10 +451,10 @@ final class Engine {
     }
 
     /** Starts the journey a call state calls, before the caller's transition is saved, as startNext does; null when it cannot start. */
-    private Instance.Ref startCall(Journey journey, Instance caller, Journey.Call call, Map<String, Object> context, String channel, String client) {
+    private Instance.Ref startCall(Journey journey, Instance caller, Journey.Call call, Map<String, Object> context, Who who) {
         try {
-            Instance called = start(call.journey(), copyPaths(call.context(), context, new LinkedHashMap<>()), channel, client,
-                    new Instance.Ref(caller.journey(), caller.id()));
+            Instance called = start(call.journey(), copyPaths(call.context(), context, new LinkedHashMap<>()), who,
+                    new Instance.Ref(caller.journey(), caller.id()), caller.session());
             return new Instance.Ref(called.journey(), called.id());
         } catch (RuntimeException | SQLException e) {
             log.error("{} could not call {}: {}", journey.id(), call.journey(), e.getMessage());
@@ -425,7 +490,7 @@ final class Engine {
                         .ifPresent(t -> {
                             try {
                                 Arrival arrived = arrive(journey, decide(journey, t.target(), instance.context()), instance.context());
-                                commit(journey, instance, t.event(), arrived.state(), arrived.context(), "system", null);
+                                commit(journey, instance, t.event(), arrived.state(), arrived.context(), SYSTEM);
                             } catch (SQLException e) {
                                 throw new IllegalStateException(e);
                             } catch (Problem.PreconditionFailed e) {

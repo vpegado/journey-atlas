@@ -1,9 +1,10 @@
 // Benchmarks the three engines on the same workloads, one engine at a time, and prints a comparison.
 // Usage: node bench/bench.mjs [--engines node,elixir,java] [--workloads read,get,journey]
-//          [--duration 10] [--warmup 5] [--concurrency 1,16] [--clients 8] [--no-pin]
+//          [--duration 10] [--warmup 5] [--concurrency 1,16] [--clients 8] [--no-pin] [--sessions]
 // The load comes from worker threads, so the client is not the limit. Linux only: memory and CPU
 // come from /proc. See bench/README.md.
 import { spawn, spawnSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { availableParallelism, tmpdir } from 'node:os';
@@ -16,6 +17,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 
 let agent = new http.Agent({ keepAlive: true });
 let base;
+let session; // the signed Journey-Session header, with --sessions
 function call(method, path, body) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? undefined : JSON.stringify(body);
@@ -27,6 +29,7 @@ function call(method, path, body) {
         headers: {
           Accept: 'application/vnd.journey-atlas+json',
           'Journey-Channel': 'bench',
+          ...(session ? { 'Journey-Session': session } : {}),
           ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}),
         },
       },
@@ -87,6 +90,7 @@ const sleepUntil = (t) => new Promise((r) => setTimeout(r, Math.max(0, t - clock
 if (!isMainThread) {
   const { url, workload, state, connections, measureFrom, until } = workerData;
   base = url;
+  session = workerData.session;
   agent = new http.Agent({ keepAlive: true, maxSockets: connections });
   const latencies = [];
   let errors = 0;
@@ -136,11 +140,18 @@ async function main() {
       concurrency: { type: 'string', default: '1,16' },
       clients: { type: 'string' },
       pin: { type: 'boolean', default: true },
+      sessions: { type: 'boolean', default: false },
     },
     allowNegative: true,
   });
   const DURATION = Number(args.duration) * 1000;
   const WARMUP = Number(args.warmup) * 1000;
+  // With --sessions, every request comes from one session, whose access the engine checks.
+  const SECRET = 'bench';
+  if (args.sessions) {
+    const payload = Buffer.from(JSON.stringify({ session: 'bench', exp: Math.floor(Date.now() / 1000) + 24 * 3600 })).toString('base64url');
+    session = `${payload}.${createHmac('sha256', SECRET).update(payload).digest('hex')}`;
+  }
   const LEVELS = args.concurrency.split(',').map(Number);
   // Pinning: the engine gets half of the physical cores and the client the other half, with both
   // hardware threads of each core, so they never share a core and runs are repeatable.
@@ -207,7 +218,7 @@ async function main() {
     const until = measureFrom + DURATION;
     const workers = Array.from({ length: threads }, (_, i) => {
       const connections = Math.floor(concurrency / threads) + (i < concurrency % threads ? 1 : 0);
-      const w = new Worker(new URL(import.meta.url), { workerData: { url: base, workload, state, connections, measureFrom, until } });
+      const w = new Worker(new URL(import.meta.url), { workerData: { url: base, session, workload, state, connections, measureFrom, until } });
       return new Promise((resolve, reject) => {
         w.once('message', resolve);
         w.once('error', reject);
@@ -327,6 +338,7 @@ async function main() {
         JOURNEY_DIRS: 'journeys',
         DATABASE_URL: `postgres://atlas@localhost:${PG_PORT}/atlas_bench_${name}?host=${encodeURIComponent(pgData)}`,
         ANALYTICS_LOG: join(work, 'analytics.ndjson'),
+        ...(args.sessions ? { SESSION_SECRET: SECRET } : {}),
       },
     });
     let log = '';

@@ -96,6 +96,14 @@ defmodule JourneyAtlas do
       dashboard. Default none
     * `:inspector` - whether to serve `GET /journeys/:id/definition` and
       `POST /journeys/:id/states/:state/preview`, which show how journeys work inside. Default false
+    * `:identify` - turns sessions on: `fn conn -> %{session: id, user: id | nil} | nil end`, who a
+      request comes from, or nil without a valid session. See "Sessions and access" in
+      engines/README.md. Default none, and anyone who can reach the API may use any instance
+    * `:access` - with sessions on, who may read and act on an instance:
+      `fn %{action: :read | :fire, caller: %{session, user}, instance: %{journey, id, session, user}} -> boolean end`.
+      Default its own session, and its user in any session
+    * `:health_access` - with sessions on, `fn conn -> boolean end`, whether a request may read the
+      health dashboard. Default none may
     * `:invoke_timeout_ms` - how long a side effect or a provider may run. Default 10 000
     * `:fallback_pause_max_ms` - the longest a fallback step pauses an instance's timer. Default 30 days
     * `:sweep_timers` - whether this node fires due timers. Default true
@@ -104,6 +112,9 @@ defmodule JourneyAtlas do
   """
   def start_link(opts) do
     {defs, opts} = Keyword.split(opts, @definitions)
+
+    if !opts[:identify] and (opts[:access] || opts[:health_access]),
+      do: raise(ArgumentError, ":access and :health_access need :identify, which turns sessions on")
 
     case Engine.build(defs, opts) do
       {:ok, runtime} -> Supervisor.start_link(__MODULE__, {runtime, opts}, name: __MODULE__)

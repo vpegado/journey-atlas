@@ -23,7 +23,9 @@ record Instance(
         /** The instance this one called and waits for, while it is in a call state; otherwise null. */
         Ref call,
         /** The instance that called this one; null for none. */
-        Ref caller) {
+        Ref caller,
+        /** The session it was started in, or that of the instance that led to it; null when it has none. */
+        String session) {
 
     /** An instance of another journey. */
     record Ref(String journey, String id) {}

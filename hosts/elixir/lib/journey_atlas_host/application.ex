@@ -29,6 +29,7 @@ defmodule JourneyAtlasHost.Application do
            invoke_timeout_ms: config.invoke_timeout_ms,
            fallback_pause_max_ms: config.fallback_pause_max_ms,
            inspector: config.inspector,
+           identify: config.session_secret && JourneyAtlasHost.Sessions.signed_header(config.session_secret),
            timer_poll_ms: config.timer_poll_ms
          ] ++ editor_options(config)},
       {Bandit, plug: {JourneyAtlas.Plug, pass_through: false}, port: config.port, startup_log: false}

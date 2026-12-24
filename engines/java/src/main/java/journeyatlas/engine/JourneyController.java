@@ -65,6 +65,29 @@ class JourneyController {
         this.inspector = engine.options.inspector();
     }
 
+    /** Who a request comes from; null when sessions are off. No session is 401, before anything else is told. */
+    private Caller caller(HttpServletRequest req) {
+        if (engine.options.identify() == null) return null;
+        Caller caller = engine.options.identify().apply(req);
+        if (caller == null) throw Engine.noSession();
+        return caller;
+    }
+
+    /**
+     * Checked before an instance is read or its body answered, since reading a step can pause its
+     * timer and a 412 holds the whole step.
+     */
+    private Caller allow(HttpServletRequest req, String id, String iid, Access.Action action) throws java.sql.SQLException {
+        Caller caller = caller(req);
+        if (caller != null) engine.authorize(caller, id, iid, action);
+        return caller;
+    }
+
+    /** With sessions on, what one person sees must not be kept for the next. */
+    private void personal(HttpServletResponse res) {
+        if (engine.options.identify() != null) res.setHeader("Cache-Control", "no-store");
+    }
+
     @GetMapping("/journeys")
     void listJourneys(HttpServletRequest req, HttpServletResponse res) throws IOException {
         checkAccept(req);
@@ -79,6 +102,9 @@ class JourneyController {
     /** The health dashboard: HTML for browsers, JSON when asked for. It does its own negotiation. */
     @GetMapping("/health")
     void health(HttpServletRequest req, HttpServletResponse res) throws Exception {
+        if (engine.options.identify() != null && !engine.options.healthAccess().test(req)) {
+            throw new Problem(403, "forbidden", "Forbidden", "The health dashboard is not open to this request");
+        }
         String daysText = req.getParameter("days") == null ? "28" : req.getParameter("days");
         String minText = req.getParameter("min") == null ? "20" : req.getParameter("min");
         Number days = daysText.matches("\\d+") ? (Number) Long.parseLong(daysText)
@@ -213,8 +239,11 @@ class JourneyController {
     void startInstance(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws Exception {
         String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
+        Caller caller = caller(req);
         Journey journey = engine.journey(id);
-        Instance instance = engine.start(id, Engine.clientContext(journey, readJson(req)), channel(req), client(req));
+        Map<String, Object> context = Engine.clientContext(journey, readJson(req));
+        String session = caller == null ? null : engine.openSession(caller);
+        Instance instance = engine.start(id, context, new Engine.Who(channel(req), client(req), session), null, session);
         res.setHeader("Location", base + "/journeys/" + id + "/instances/" + instance.id());
         sendInstance(req, res, 201, instance);
     }
@@ -224,6 +253,7 @@ class JourneyController {
             throws Exception {
         String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
+        allow(req, id, iid, Access.Action.READ);
         sendInstance(req, res, 200, engine.get(id, iid));
     }
 
@@ -232,6 +262,8 @@ class JourneyController {
             throws Exception {
         String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
+        allow(req, id, iid, Access.Action.READ);
+        personal(res);
         sendJson(res, 200, Map.of("entries", engine.history(id, iid)));
     }
 
@@ -243,7 +275,10 @@ class JourneyController {
         if (!accepts(req, EVENT_STREAM)) {
             throw new Problem(406, "not-acceptable", "Not acceptable", "This resource is served as text/event-stream");
         }
-        SseEmitter emitter = changes.open(iid, () -> engine.get(id, iid).etag());
+        Caller caller = allow(req, id, iid, Access.Action.READ);
+        SseEmitter emitter = changes.open(iid, () -> engine.get(id, iid).etag(), () -> {
+            if (caller != null) engine.authorize(caller, id, iid, Access.Action.READ);
+        });
         res.setHeader("Cache-Control", "no-store");
         return emitter;
     }
@@ -253,10 +288,11 @@ class JourneyController {
             HttpServletResponse res) throws Exception {
         String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
+        Caller caller = allow(req, id, iid, Access.Action.FIRE);
         Object body = readJson(req);
         try {
             Instance instance = engine.fire(id, iid, event, body == null ? new LinkedHashMap<>() : body,
-                    req.getHeader("If-Match"), channel(req), client(req));
+                    req.getHeader("If-Match"), new Engine.Who(channel(req), client(req), caller == null ? null : caller.session()));
             sendInstance(req, res, 200, instance);
         } catch (Problem.PreconditionFailed e) {
             sendInstance(req, res, 412, e.instance);
@@ -376,6 +412,7 @@ class JourneyController {
         res.setHeader("ETag", Engine.etag(instance));
         res.setHeader("Content-Language", locale);
         res.setHeader("Vary", VARY);
+        personal(res);
         Map<String, Object> representation = engine.representation(instance, locale, channel(req), components(req));
         // A fallback step is recorded once, and pauses the instance's timer.
         try {
@@ -393,6 +430,8 @@ class JourneyController {
     }
 
     static void sendProblem(HttpServletResponse res, Problem p) throws IOException {
+        // A 401 must name a scheme; how a session is proven is the host's own.
+        if (p.status == 401) res.setHeader("WWW-Authenticate", "Journey-Session");
         write(res, p.status, "application/problem+json", Json.write(p.toMap()));
     }
 

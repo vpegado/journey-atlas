@@ -34,6 +34,7 @@ The three hosts in [`hosts/`](../hosts/) read the same environment variables. Pa
 | `DEFAULT_LOCALE` | `en` | Product default locale, used when no requested language is supported |
 | `COVERAGE_FILES` | `conformance/coverage.ndjson` | Colon-separated analytics logs from test runs, for the health dashboard's coverage. Missing files are skipped |
 | `INSPECTOR` | `false` | `true` serves the [inspector](#inspector)'s and the [journey editor](#authoring)'s endpoints |
+| `SESSION_SECRET` | none | Turns [sessions](#sessions-and-access) on, and is the secret a gateway in front of the host signs the `Journey-Session` header with |
 | `SUPPORTED_APPS` | `design-system/supported.json` | The oldest supported apps, for the hosts' validation only: a journey step they would get as a [fallback](#fallback-steps) fails it, unless the file accepts it. See [Release order](../design-system/README.md#release-order) |
 
 ## Contract
@@ -225,17 +226,55 @@ A preview shows a fallback the same way, with its actions, since it has no insta
 | `GET /journeys/{id}/instances/{iid}` | Representation |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Applies an event, as above |
 | `GET /journeys/{id}/instances/{iid}/changes` | The instance's versions as they change, as server-sent events. See below |
-| `GET /journeys/{id}/instances/{iid}/history` | `{ "entries": [ { "seq", "event", "from", "to", "channel", "client", "at" } ] }`, starting with `start`. An entry's `seq` is the version its transition produced, so `start` is 1 |
+| `GET /journeys/{id}/instances/{iid}/history` | `{ "entries": [ { "seq", "event", "from", "to", "channel", "client", "actor", "at" } ] }`, starting with `start`. `actor` is the [session](#sessions-and-access) that acted, `system` for a timer, or `null` when the engine was not told. An entry's `seq` is the version its transition produced, so `start` is 1 |
 | `GET /health` | The health dashboard: an HTML table, or JSON for `Accept: application/json`. See below |
 | `GET /journeys/{id}/definition` | The journey file, with every transition in object form. Only with `INSPECTOR`; see below |
 | `POST /journeys/{id}/states/{state}/preview` | A state drawn on a given context, without an instance. Only with `INSPECTOR`; see below |
 | `GET /journeys/{id}/source`, `GET /copy/source`, `GET /authoring`, `POST /drafts/validate`, `POST /drafts/preview` | What the journey editor reads and checks drafts with. Only with `INSPECTOR`; see [Authoring](#authoring) |
 
-Errors are `application/problem+json`: `{ "type": "https://atlas.example.com/problems/<slug>", "title", "status", "detail" }`, plus `errors` for `invalid-input` and `guard` for `guard-failed`. The slugs are `not-found`, `method-not-allowed`, `not-acceptable`, `bad-request`, `invalid-context`, `journey-finished`, `event-not-allowed`, `invalid-input`, `guard-failed` and `invoke-failed`.
+Errors are `application/problem+json`: `{ "type": "https://atlas.example.com/problems/<slug>", "title", "status", "detail" }`, plus `errors` for `invalid-input` and `guard` for `guard-failed`. The slugs are `no-session`, `forbidden`, `not-found`, `method-not-allowed`, `not-acceptable`, `bad-request`, `invalid-context`, `journey-finished`, `event-not-allowed`, `invalid-input`, `guard-failed` and `invoke-failed`.
+
+### Sessions and access
+
+Without sessions, anyone who can reach the API and has an instance's id can read it and fire its events, and the id is in an address made to be shared. A host turns sessions on by giving the engine `identify`, a function that finds who a request comes from. The two share the work:
+
+- **The host** issues and checks whatever proves a session, such as a token in a cookie or a header a gateway signs, and signs people in. For each request it returns the session's id and, once someone has signed in, the user's id, or nothing when the request has no valid session.
+- **The engine** records which session each instance belongs to, applies the access rule, and records in history which session acted.
+
+The session's id is any text but `system`. It is not a secret, since history shows it, so it must never be the token itself. The user's id is the host's own choice, and must come from a verified sign-in, never from a journey's context.
+
+**Whose an instance is.** An instance belongs to the session it is started in, for good. One started by [`then`](#going-on-to-another-journey) or [`call`](#calling-another-journey) belongs to the session of the instance that led to it, whoever acted. A session has at most one user: the first `identify` gives it is kept, from the session's next request on, and every instance in the session is then that user's. An instance started before sessions were on belongs to no one.
+
+**The access rule.** A caller may use an instance of their own session, or of any session of the same user, so a journey started on the web can go on in the app. A host can replace the rule with `access`, a function given the `action` (`read` for the representation, history and changes, `fire` for an event), the `caller` and the `instance`, each with its session and user. It is not asked about a request without a valid session, or an instance that does not exist.
+
+| Request | Answer |
+| --- | --- |
+| No valid session: none, one that has ended, or one that `identify` says has another user than its first | `401 no-session`, for starting an instance and for every URL of an instance, whether or not it exists |
+| A valid session the rule does not let in | `404 not-found`, the same as for an instance that does not exist |
+| `GET /health` | `403 forbidden`, unless the host's `healthAccess` lets the request in, since it shows every journey's numbers |
+| `GET /journeys` and `GET /journeys/{id}` | As without sessions |
+
+The [inspector](#inspector) and [authoring](#authoring) endpoints do not ask for a session. They hold no instance's data, and a host turns them on only where everyone may see how its journeys work.
+
+Access is checked first, before a stale `If-Match` is answered with the step or a [fallback](#fallback-steps) pauses the timer. It takes one database read per request to an instance, also in Elixir, which otherwise answers active instances from memory: another process may have ended the session. On the [benchmark](../bench/README.md) with 16 connections, that is about a fifth to a quarter fewer requests a second for the `journey` workload, and three to five tenths fewer for `get`. A change stream checks again at each keep-alive, and ends when it is refused. Representations and history are sent with `Cache-Control: no-store`.
+
+Sessions are stored when they first start an instance:
+
+```
+sessions (id, user_id, created_at, ended_at)
+instances.session_id → sessions.id
+history.actor: the session that acted, or "system" for a timer
+```
+
+Setting `ended_at` ends a session: its requests are refused, while its user reaches the instances from another session. The engines have no call for that yet, so a host ends one by no longer returning it from `identify`.
+
+The engine's own functions, such as `start` and `fire`, do not check access: a host that calls them answers for who it acts for. To start an instance for someone, such as when a bank's monitoring asks a customer about a payment, it gives the session and user the instance is for: `openSession` and then `start` with the `session` in Node, `open_session!/1` and `start/5` in Elixir, and `JourneyAtlas.start` with a `Caller` in Java.
+
+**In the hosts here.** With `SESSION_SECRET` set, each host's `identify` trusts a `Journey-Session` header signed with it, as a gateway that has checked the person's token would send. The header is `<payload>.<signature>`: the payload is base64url without padding of `{ "session": "…", "user": "…", "exp": 1798146000 }`, with `user` left out while the session is anonymous and `exp` in seconds since 1970, and the signature is the hexadecimal HMAC-SHA-256 of the payload as sent. The renderers do not send sessions yet, so with it set they cannot start a journey on their own.
 
 ### Changes
 
-`GET /journeys/{id}/instances/{iid}/changes` streams the instance's versions as [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html), so a client can show a change made somewhere else: in another window, on another device, through another engine process, or by a timer. It answers `text/event-stream`. An `Accept` header must allow that (`text/event-stream`, `text/*` or `*/*`), or the answer is `406 not-acceptable`. An unknown instance is `404 not-found`, as for the representation.
+`GET /journeys/{id}/instances/{iid}/changes` streams the instance's versions as [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html), so a client can show a change made somewhere else: in another window, on another device, through another engine process, or by a timer. It answers `text/event-stream`. An `Accept` header must allow that (`text/event-stream`, `text/*` or `*/*`), or the answer is `406 not-acceptable`. An unknown instance is `404 not-found`, as for the representation, and so is one the caller may not see.
 
 The first event carries the instance's current version, and each later one a newer version, so a client compares it with the `ETag` it holds and fetches the representation when the stream is ahead:
 
@@ -333,6 +372,8 @@ The metric catalogue:
 Journeys are sorted by id and dimensions are in the order of the table. `untested` is sorted by `from` (the start first), `event` and `to`, and is empty when coverage has no data. `channels` is sorted by `started`, most first, then by name.
 
 `conformance/coverage.sh` writes `conformance/coverage.ndjson` from the conformance suite on the Node engine and the web renderer's end-to-end test. Both append their analytics to the file named in `ANALYTICS_OUT`.
+
+The engines set `enable_seqscan = off` on their database connections, so that a lookup by id always uses the index. Postgres keeps a statement's plan, and one made while a table is small reads the whole table, on every request, until the table is next analyzed: on the journey benchmark, that took Java from about 22,000 requests a second to 3,000 for up to a minute. The dashboard is the only thing that reads whole tables, and with 300,000 instances the setting took its query from 0.2 to 0.6 seconds.
 
 ### Analytics
 

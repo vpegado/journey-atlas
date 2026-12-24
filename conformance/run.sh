@@ -125,6 +125,12 @@ done
 if [ "$authoring_off" = "404 404 404 404 404 " ]; then echo "✔ authoring: off without INSPECTOR"
 else echo "✖ authoring: without INSPECTOR, the editor's endpoints answered $authoring_off, expected 404 for each"; status=1; fi
 
+# With SESSION_SECRET, instances belong to sessions: who may see and act on them.
+kill "$pid"; wait "$pid" 2>/dev/null || true
+export SESSION_SECRET="conformance-$$"
+start_engine
+BASE_URL="http://localhost:$port" node --test --test-concurrency=1 "$root/conformance/sessions.test.mjs" || status=1
+
 if [ -n "${ANALYTICS_OUT:-}" ]; then cat "$work/analytics.ndjson" >> "$ANALYTICS_OUT"; fi
 
 if [ "$status" -ne 0 ]; then echo "--- $engine engine log ---" >&2; tail -40 "$work/engine.log" >&2; fi

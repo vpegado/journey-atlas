@@ -5,11 +5,12 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { compile, createEngine, ndjsonSink, readCopyFiles, readJourneyDirs, readJourneySources, readJsonDir, readNdjson, readSources } from '@journey-atlas/engine';
-import type { Definitions } from '@journey-atlas/engine';
+import type { Definitions, EngineOptions } from '@journey-atlas/engine';
 import { loadConfig, ROOT } from './config.ts';
 import type { Config } from './config.ts';
 import { guards, providers, services } from './handlers.ts';
 import { signedHeader } from './sessions.ts';
+import { Tokens } from './tokens.ts';
 import { readSupported, releaseOrder } from './release-order.ts';
 
 /** Everything the engine checks journeys against, from this repository's files. */
@@ -47,12 +48,36 @@ async function main(): Promise<void> {
   if (!cluster.isPrimary) return serve(config, defs, { install: false, sweepTimers: process.env.ATLAS_SWEEPER === '1' });
   if (config.workers === 1) return serve(config, defs, { install: true, sweepTimers: true }, ready);
   // The primary installs the tables and journey versions once, then starts the workers.
-  const setup = await createEngine({ ...engineOptions(config, defs), sweepTimers: false });
+  const tokens = await openTokens(config, true);
+  const setup = await createEngine({ ...engineOptions(config, defs, tokens), sweepTimers: false });
   await setup.close();
+  await tokens?.close();
   primary(config.workers, ready);
 }
 
-function engineOptions(config: Config, defs: Definitions) {
+/** The tokens this host issues, or null when it issues none. */
+async function openTokens(config: Config, install: boolean): Promise<Tokens | null> {
+  if (config.sessions !== 'tokens') return null;
+  const tokens = new Tokens(config.databaseUrl, config.sessionTtlMs);
+  if (install) await tokens.migrate();
+  return tokens;
+}
+
+/** Who may reach an instance; see "Sessions and access" in engines/README.md. */
+function sessionOptions(config: Config, tokens: Tokens | null): Partial<EngineOptions> {
+  // The dashboard is for whoever may see how journeys work inside.
+  const healthAccess = () => config.inspector;
+  if (tokens) {
+    return {
+      identify: tokens.identify,
+      healthAccess,
+      onSignIn: async (_req, session) => ({ 'Journey-Token': await tokens.issue(session.id, session.signedInAt) }),
+    };
+  }
+  return config.sessions === 'gateway' ? { identify: signedHeader(config.sessionSecret), healthAccess } : {};
+}
+
+function engineOptions(config: Config, defs: Definitions, tokens: Tokens | null): EngineOptions {
   return {
     ...defs,
     databaseUrl: config.databaseUrl,
@@ -61,7 +86,7 @@ function engineOptions(config: Config, defs: Definitions) {
     fallbackPauseMaxMs: config.fallbackPauseMaxMs,
     timerPollMs: config.timerPollMs,
     inspector: config.inspector,
-    ...(config.sessionSecret ? { identify: signedHeader(config.sessionSecret) } : {}),
+    ...sessionOptions(config, tokens),
     // The files as read, for the journey editor, which edits them, with paths from the repository root.
     ...(config.inspector
       ? {
@@ -76,15 +101,24 @@ function engineOptions(config: Config, defs: Definitions) {
 
 // Serves the journey API in this process.
 async function serve(config: Config, defs: Definitions, opts: { install: boolean; sweepTimers: boolean }, ready?: string): Promise<void> {
-  const atlas = await createEngine({ ...engineOptions(config, defs), ...opts, analytics: ndjsonSink(config.analyticsLog) });
-  const server = createServer((req, res) => void atlas.handler(req, res));
+  const tokens = await openTokens(config, opts.install);
+  const atlas = await createEngine({ ...engineOptions(config, defs, tokens), ...opts, analytics: ndjsonSink(config.analyticsLog) });
+  const server = createServer(async (req, res) => {
+    try {
+      if (await tokens?.handle(req, res, (session) => atlas.engine.signOut(session))) return;
+    } catch (e) {
+      console.error(`${req.method} ${req.url} failed`, e);
+      return void res.writeHead(500, { 'Content-Type': 'application/problem+json' }).end('{"title":"Internal error","status":500}');
+    }
+    await atlas.handler(req, res);
+  });
   server.listen(config.port, () => {
     if (ready) console.log(ready);
   });
   const stop = () => {
     // Open change streams would hold the server open.
     void atlas.stop();
-    server.close(() => void atlas.close().finally(() => process.exit(0)));
+    server.close(() => void Promise.all([atlas.close(), tokens?.close()]).finally(() => process.exit(0)));
     // Keep-alive connections would hold the server open.
     server.closeIdleConnections();
   };

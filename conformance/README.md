@@ -13,7 +13,7 @@ The runner does six things against a throwaway database on the local Postgres, w
 3. **Renderer fixtures.** It draws every state in [`renderer-fixtures/`](renderer-fixtures/) with the engine's preview endpoint and compares the result with the files. See below.
 4. **Restart.** It starts a J-900 instance, stops the engine, waits past the instance's two-second timeout, and checks that the timer fires after the restart.
 5. **Inspector off.** The API tests run with `INSPECTOR=true`. It restarts the engine without it, and checks that the inspector's and the journey editor's endpoints answer 404.
-6. **Sessions.** It restarts the engine with `SESSION_SECRET` and runs [`sessions.test.mjs`](sessions.test.mjs), which checks who may reach an instance with [sessions](../engines/README.md#sessions-and-access) on, and signing in and out part-way through J-910 and J-911.
+6. **Sessions.** It restarts the engine with `SESSIONS=gateway` and runs [`sessions.test.mjs`](sessions.test.mjs), which checks who may reach an instance with [sessions](../engines/README.md#sessions-and-access) on, and signing in and out part-way through J-910 and J-911, then with `SESSIONS=tokens` and runs [`tokens.test.mjs`](tokens.test.mjs), which checks the [tokens](../engines/README.md#tokens) the hosts issue: replaced at sign-in, ended at sign-out, and expired after a while.
 
 ## Renderer fixtures
 

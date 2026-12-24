@@ -19,8 +19,12 @@ export interface Config {
   defaultLocale: string;
   coverageFiles: string[];
   inspector: boolean;
-  /** What a gateway signs Journey-Session with; sessions are off without it. */
-  sessionSecret: string | null;
+  /** Who may reach an instance: anyone, a session with a token this host issues, or one a gateway vouches for. */
+  sessions: 'open' | 'tokens' | 'gateway';
+  /** With `tokens`, how long a token lasts. */
+  sessionTtlMs: number;
+  /** With `gateway`, what the gateway signs Journey-Session with. */
+  sessionSecret: string;
   /** The oldest supported apps, which validation checks the journeys against. */
   supportedApps: string;
   /** Node only: how many processes serve requests. */
@@ -29,6 +33,13 @@ export interface Config {
 
 const fromRoot = (p: string) => (isAbsolute(p) ? p : resolve(ROOT, p));
 const list = (v: string) => v.split(':').filter(Boolean).map(fromRoot);
+
+function sessionsOf(env: Record<string, string | undefined>): Config['sessions'] {
+  const sessions = env.SESSIONS || 'open';
+  if (sessions !== 'open' && sessions !== 'tokens' && sessions !== 'gateway') throw new Error('SESSIONS must be tokens, gateway or open');
+  if ((sessions === 'gateway') !== Boolean(env.SESSION_SECRET)) throw new Error('SESSIONS=gateway and SESSION_SECRET go together');
+  return sessions;
+}
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   return {
@@ -45,7 +56,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     defaultLocale: env.DEFAULT_LOCALE ?? 'en',
     coverageFiles: list(env.COVERAGE_FILES ?? 'conformance/coverage.ndjson'),
     inspector: env.INSPECTOR === 'true',
-    sessionSecret: env.SESSION_SECRET || null,
+    sessions: sessionsOf(env),
+    sessionTtlMs: Number(env.SESSION_TTL_MS ?? 24 * 3600 * 1000),
+    sessionSecret: env.SESSION_SECRET ?? '',
     supportedApps: fromRoot(env.SUPPORTED_APPS ?? 'design-system/supported.json'),
     workers: Math.max(1, Number(env.WORKERS ?? availableParallelism())),
   };

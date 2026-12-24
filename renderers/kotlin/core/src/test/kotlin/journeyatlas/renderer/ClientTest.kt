@@ -19,7 +19,7 @@ class RepresentationTest {
     @Test
     fun everyFixtureDecodes() {
         val names = Fixtures.all
-        assertEquals(172, names.size)
+        assertEquals(174, names.size)
         for (name in names) {
             val step = Fixtures.step(name)
             assertEquals("fixture", step.instance)

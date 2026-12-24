@@ -1,6 +1,6 @@
 // Black-box conformance tests for sessions and access: see "Sessions and access" in
-// engines/README.md. conformance/run.sh runs them against a host started with SESSION_SECRET, which
-// trusts a Journey-Session header signed with it, as a gateway in front of the engine would send.
+// engines/README.md. conformance/run.sh runs them against a host started with SESSIONS=gateway, which
+// trusts a Journey-Session header signed with SESSION_SECRET, as a gateway in front of the engine would send.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -159,8 +159,9 @@ test('a refused read leaves the timer running', async () => {
 });
 
 test('the journey a final state goes on to belongs to the same session', async () => {
-  const kim = person('kim-then');
-  const session = person('kim-then');
+  // Whom the simulated BankID service identifies, which signs the session in.
+  const kim = person('test-testsson');
+  const session = person('test-testsson');
   const rep = await start('J-015', session);
   let at = (await fire(rep, 'other-device', session)).body;
   // Another session of the same user ends it: what follows still belongs to the first.

@@ -9,7 +9,7 @@ import { Copy, loadCatalog } from './copy.ts';
 import type { CopyCatalog } from './copy.ts';
 import { Engine } from './engine.ts';
 import { createHandler } from './http.ts';
-import type { Identify, JourneyHandler } from './http.ts';
+import type { Identify, JourneyHandler, OnSignIn } from './http.ts';
 import { callErrors, compileJourney, pathErrors, thenErrors } from './journeys.ts';
 import { parseAppComponents, Schemas } from './schemas.ts';
 import { Store } from './store.ts';
@@ -21,7 +21,7 @@ export type { DrawOptions, Fallback, FireOptions, Representation, Stepped } from
 export type { AppComponents, Downgrade } from './schemas.ts';
 export { parseAppComponents } from './schemas.ts';
 export { createHandler, MEDIA_TYPE } from './http.ts';
-export type { HandlerOptions, Identify, JourneyHandler } from './http.ts';
+export type { HandlerOptions, Identify, JourneyHandler, OnSignIn } from './http.ts';
 export { Store } from './store.ts';
 export { Changes } from './changes.ts';
 export { negotiateLocale } from './copy.ts';
@@ -124,6 +124,11 @@ export interface EngineOptions extends Definitions {
   access?: AccessRule;
   /** With sessions on, whether a request may read the health dashboard. Default: none may. */
   healthAccess?: (req: IncomingMessage) => boolean | Promise<boolean>;
+  /**
+   * With sessions on, called once a step that signed its session in is saved, before it is
+   * answered. Returns headers to add to the answer, such as the token that replaces the old one.
+   */
+  onSignIn?: OnSignIn;
   /** Receives one event per transition. Default: none kept. */
   analytics?: (event: AnalyticsEvent) => void;
   /** Analytics events from test runs, for the health dashboard's coverage. */
@@ -208,7 +213,7 @@ export function unreachable(compiled: Compiled, channel: string, components: str
 
 export async function createEngine(options: EngineOptions): Promise<AtlasEngine> {
   const logger = options.logger ?? console;
-  if (!options.identify && (options.access || options.healthAccess)) throw new Error('access and healthAccess need identify, which turns sessions on');
+  if (!options.identify && (options.access || options.healthAccess || options.onSignIn)) throw new Error('access, healthAccess and onSignIn need identify, which turns sessions on');
   const { journeys, schemas, copy, registry, errors } = compile(options, options);
   if (errors.length) throw new JourneyValidationError(errors);
 
@@ -277,6 +282,7 @@ export async function createEngine(options: EngineOptions): Promise<AtlasEngine>
     authoring,
     ...(options.identify ? { identify: options.identify } : {}),
     ...(options.healthAccess ? { healthAccess: options.healthAccess } : {}),
+    ...(options.onSignIn ? { onSignIn: options.onSignIn } : {}),
     ...(options.coverage ? { coverage: options.coverage } : {}),
   });
 

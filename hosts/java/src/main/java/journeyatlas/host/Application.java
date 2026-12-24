@@ -4,8 +4,10 @@ import java.util.List;
 import java.util.Map;
 import journeyatlas.engine.JourneyAtlas;
 import journeyatlas.engine.JourneyFiles;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 
 /**
@@ -30,7 +32,13 @@ public class Application {
     }
 
     @Bean
-    JourneyAtlas journeyAtlas() throws Exception {
+    @ConditionalOnProperty(name = "journey-atlas.sessions", havingValue = "tokens")
+    Tokens tokens() throws Exception {
+        return new Tokens(CONFIG.databaseUrl(), CONFIG.sessionTtlMs());
+    }
+
+    @Bean
+    JourneyAtlas journeyAtlas(ObjectProvider<Tokens> issued) throws Exception {
         JourneyAtlas.Builder builder = definitions(CONFIG);
         if (CONFIG.inspector()) {
             // The files as read, for the journey editor, which edits them, with paths from the repository root.
@@ -38,8 +46,16 @@ public class Application {
                     .copySources(JourneyFiles.readSources(CONFIG.copyFiles(), Config.root()))
                     .supportedApps(java.nio.file.Files.exists(CONFIG.supportedApps()) ? ReleaseOrder.readSupported(CONFIG.supportedApps()) : null);
         }
-        if (CONFIG.sessionSecret() != null) {
-            builder.identify(req -> Sessions.read(req.getHeader("Journey-Session"), CONFIG.sessionSecret(), System.currentTimeMillis() / 1000));
+        // Who may reach an instance; see "Sessions and access" in engines/README.md. The dashboard is
+        // for whoever may see how journeys work inside.
+        Tokens tokens = issued.getIfAvailable();
+        if (tokens != null) {
+            builder.identify(tokens::identify)
+                    .healthAccess(req -> CONFIG.inspector())
+                    .onSignIn((req, session) -> Map.of("Journey-Token", tokens.issue(session.id(), session.signedInAt())));
+        } else if (CONFIG.sessions().equals("gateway")) {
+            builder.identify(req -> Sessions.read(req.getHeader("Journey-Session"), CONFIG.sessionSecret(), System.currentTimeMillis() / 1000))
+                    .healthAccess(req -> CONFIG.inspector());
         }
         return builder
                 .databaseUrl(CONFIG.databaseUrl())
@@ -75,6 +91,7 @@ public class Application {
                 "server.port", CONFIG.port(),
                 "spring.main.banner-mode", "off",
                 "logging.level.root", "WARN",
+                "journey-atlas.sessions", CONFIG.sessions(),
                 // This application serves only the engine, so the engine answers every path.
                 "journey-atlas.pass-through", "false"));
         var context = app.run(args);

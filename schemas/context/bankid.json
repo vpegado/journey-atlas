@@ -11,9 +11,10 @@
         "expiredTransaction",
         "startFailed",
         "certificateErr",
-        "error"
+        "error",
+        "otherPerson"
       ],
-      "description": "Simulator only: how the order ends. Set in the initial context; defaults to complete."
+      "description": "Simulator only: how the order ends, and who approves it. Set in the initial context; defaults to complete."
     },
     "orderRef": {
       "type": "string"

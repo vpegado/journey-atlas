@@ -34,7 +34,9 @@ The three hosts in [`hosts/`](../hosts/) read the same environment variables. Pa
 | `DEFAULT_LOCALE` | `en` | Product default locale, used when no requested language is supported |
 | `COVERAGE_FILES` | `conformance/coverage.ndjson` | Colon-separated analytics logs from test runs, for the health dashboard's coverage. Missing files are skipped |
 | `INSPECTOR` | `false` | `true` serves the [inspector](#inspector)'s and the [journey editor](#authoring)'s endpoints |
-| `SESSION_SECRET` | none | Turns [sessions](#sessions-and-access) on, and is the secret a gateway in front of the host signs the `Journey-Session` header with |
+| `SESSIONS` | `open` | Who may reach an instance: `tokens`, sessions with [tokens](#tokens) the host issues; `gateway`, sessions a gateway in front of the host vouches for; or `open`, anyone who has its id. See [Sessions and access](#sessions-and-access) |
+| `SESSION_TTL_MS` | 24 hours | With `SESSIONS=tokens`, how long a token lasts |
+| `SESSION_SECRET` | none | With `SESSIONS=gateway`, the secret the gateway signs the `Journey-Session` header with |
 | `SUPPORTED_APPS` | `design-system/supported.json` | The oldest supported apps, for the hosts' validation only: a journey step they would get as a [fallback](#fallback-steps) fails it, unless the file accepts it. See [Release order](../design-system/README.md#release-order) |
 
 ## Contract
@@ -258,7 +260,7 @@ The [inspector](#inspector) and [authoring](#authoring) endpoints do not ask for
 
 Access is checked first, before a stale `If-Match` is answered with the step or a [fallback](#fallback-steps) pauses the timer. It takes one database read per request to an instance, also in Elixir, which otherwise answers active instances from memory: another process may have ended the session. On the [benchmark](../bench/README.md) with 16 connections, that is about a fifth to a quarter fewer requests a second for the `journey` workload, and three to five tenths fewer for `get`. A change stream checks again at each keep-alive, and ends when it is refused. Representations and history are sent with `Cache-Control: no-store`.
 
-**Signing in.** A person often starts a journey unknown and is identified part-way, as with BankID in J-015. The side effect that verifies who they are gets the session that acts, and signs it in with the user's id and, optionally, a level: how strongly they signed in, in the host's own words. From then on every instance in the session is the user's.
+**Signing in.** A person often starts a journey unknown and is identified part-way, as with BankID in [J-015](#guards-and-side-effects-for-j-015). The side effect that verifies who they are gets the session that acts, and signs it in with the user's id and, optionally, a level: how strongly they signed in, in the host's own words. From then on every instance in the session is the user's.
 
 ```ts
 'bankid.collect': async (ctx, signal, session) => {
@@ -276,7 +278,7 @@ In Elixir, a side effect that takes `fn ctx, session` returns it with its result
 
 **Signing out.** `session.signOut()`, or `sign_out: true` in Elixir, ends the session, saved with the step in the same way. The event itself is answered as usual. After it, the session's requests are refused, while its user reaches the instances from another session. Its open change streams end at once: the process that ended it sends `pg_notify('session_ended', '<session id>')`, and one that misses that ends them at the next keep-alive.
 
-**From the host's own code**, for sign-ins outside any journey: `engine.signIn(session, { user, level })` and `engine.signOut(session)` in Node, `sign_in!/2` and `sign_out/1` in Elixir, and `signIn` and `signOut` on `JourneyAtlas` in Java. Signing in a session that has ended or has another user throws. A host that issues tokens should also replace the session's token at sign-in, so one planted before it is worth nothing after.
+**From the host's own code**, for sign-ins outside any journey: `engine.signIn(session, { user, level })` and `engine.signOut(session)` in Node, `sign_in!/2` and `sign_out/1` in Elixir, and `signIn` and `signOut` on `JourneyAtlas` in Java. Signing in a session that has ended or has another user throws. A host that issues tokens should also replace the session's token at sign-in, so one planted before it is worth nothing after. For a sign-in in a journey, it does so in `onSignIn` (`:on_sign_in` in Elixir), which the engine calls with the request and the session once the step is saved, and which returns headers to add to the answer. The hosts here [do this](#tokens).
 
 **Guards** can read the session as well as the context, such as to ask for a sign-in from the last five minutes before a payment. They get its id, its user, and when and how strongly the user signed in, both null when only `identify` has named the user. Which session that is:
 
@@ -299,7 +301,23 @@ history.actor: the session that acted, or "system" for a timer
 
 The engine's own functions, such as `start` and `fire`, do not check access: a host that calls them answers for who it acts for. To start an instance for someone, such as when a bank's monitoring asks a customer about a payment, it gives the session and user the instance is for: `openSession` and then `start` with the `session` in Node, `open_session!/1` and `start/5` in Elixir, and `JourneyAtlas.start` with a `Caller` in Java.
 
-**In the hosts here.** With `SESSION_SECRET` set, each host's `identify` trusts a `Journey-Session` header signed with it, as a gateway that has checked the person's token would send. The header is `<payload>.<signature>`: the payload is base64url without padding of `{ "session": "…", "user": "…", "exp": 1798146000 }`, with `user` left out while the session is anonymous and `exp` in seconds since 1970, and the signature is the hexadecimal HMAC-SHA-256 of the payload as sent. The renderers do not send sessions yet, so with it set they cannot start a journey on their own.
+**In the hosts here**, `SESSIONS` chooses. With `tokens`, a host issues its own, below. With `gateway`, its `identify` trusts a `Journey-Session` header signed with `SESSION_SECRET`, as a gateway that has checked the person's token would send. The header is `<payload>.<signature>`: the payload is base64url without padding of `{ "session": "…", "user": "…", "exp": 1798146000 }`, with `user` left out while the session is anonymous and `exp` in seconds since 1970, and the signature is the hexadecimal HMAC-SHA-256 of the payload as sent. Either way, `/health` is open only with `INSPECTOR`.
+
+#### Tokens
+
+With `SESSIONS=tokens` the host proves sessions with tokens of its own, as a project without a gateway could. The code is in each host: [`tokens.ts`](../hosts/node/src/tokens.ts), [`tokens.ex`](../hosts/elixir/lib/journey_atlas_host/tokens.ex) and [`Tokens.java`](../hosts/java/src/main/java/journeyatlas/host/Tokens.java). The renderers speak it too.
+
+| Request | Answer |
+| --- | --- |
+| `POST /sessions` | `201` with `{ "token": "…" }`, for a new anonymous session |
+| Any request to the engine with `Authorization: Bearer <token>` | As that session. Without a valid token, `401 no-session` where a session is needed |
+| An event whose step signs the session in | The step, with the header `Journey-Token: <token>`: the session's new token. The old one no longer works |
+| `DELETE /sessions/current` | `204`: the token's session has ended, if there was one |
+
+- **A token is a secret and a session's id is not.** A token is 256 random bits, and the host stores only its SHA-256 hash. History shows the session's id, which opens nothing.
+- **Signing in replaces the token**, while the session keeps its id and its instances. The host's table records which sign-in each token was issued for, so the old ones stop working in the same moment the step is saved: a token planted on someone before they signed in is worth nothing after. If the answer with the new token is lost, the person signs in again.
+- **A token expires** after `SESSION_TTL_MS`, whatever its session does. The instances stay, for their user to reach from a new session. An anonymous session's instances can no longer be reached once its token is gone.
+- **Anyone may start an anonymous session**, which adds a row to `session_tokens (hash, session_id, signed_in_at, expires_at)` until it expires. Limit how often one address may, in front of the host.
 
 ### Changes
 
@@ -632,13 +650,20 @@ J-015 identifies the user against a simulated BankID service that follows the sh
 
 `bankid.collect` follows `bankid.scenario`, which only the initial context can set. It defaults to `complete`:
 
-| Poll | `complete` | `userCancel`, `expiredTransaction`, `startFailed`, `certificateErr` | `error` | `slow` |
+| Poll | `complete`, `otherPerson` | `userCancel`, `expiredTransaction`, `startFailed`, `certificateErr` | `error` | `slow` |
 | --- | --- | --- | --- | --- |
 | 1 | `pending`, hint `outstandingTransaction` | the same | the same | the same |
 | 2 | `pending`, hint `userSign` | `failed`, with the scenario as the hint | fails, as when the service cannot be reached | as `complete`, after 60 seconds, so it times out |
 | 3 | `complete`, hint `null`, and `identity` | | |
 
-The completed order returns `"identity": { "personalNumber": "190001010000", "name": "Test Testsson", "givenName": "Test", "surname": "Testsson" }`.
+The completed order returns who approved it, and signs the session in, when there is one, with the level `bankid`:
+
+| Scenario | User id | `identity` |
+| --- | --- | --- |
+| `complete` | `test-testsson` | `{ "personalNumber": "190001010000", "name": "Test Testsson", "givenName": "Test", "surname": "Testsson" }` |
+| `otherPerson` | `prov-provsson` | `{ "personalNumber": "190001020000", "name": "Prov Provsson", "givenName": "Prov", "surname": "Provsson" }` |
+
+A session that already has another user keeps them: the order is `failed` instead, with the hint `otherUser` and no `identity`.
 
 The QR code changes on every poll, as BankID's animated QR code does each second: `qr` is `bankid.<qrStartToken>.<time>.<authCode>`, where `time` is `polls × 2` and `authCode` is the lowercase hex HMAC-SHA256 of `time` as decimal text, keyed with the order's secret. The secret is the lowercase hex HMAC-SHA256 of `orderRef`, keyed with the text `journey-atlas-bankid-simulator`. The secret is never stored in the context.
 

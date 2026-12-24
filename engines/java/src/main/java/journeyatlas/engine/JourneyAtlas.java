@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -116,6 +117,14 @@ public final class JourneyAtlas implements AutoCloseable {
         engine.store.changeSession(new Store.SessionChange(new Session(session, null, null, null), false, true));
     }
 
+    /**
+     * A connection of the host's own to the database at a postgres:// URL, made as the engine makes
+     * its own, so also through a Unix socket file. The host closes it.
+     */
+    public static java.sql.Connection connect(String databaseUrl) throws SQLException {
+        return Store.connect(databaseUrl);
+    }
+
     Engine engine() {
         return engine;
     }
@@ -160,6 +169,7 @@ public final class JourneyAtlas implements AutoCloseable {
         private Function<HttpServletRequest, Caller> identify = null;
         private Predicate<Access> access = null;
         private Predicate<HttpServletRequest> healthAccess = null;
+        private BiFunction<HttpServletRequest, Session, Map<String, String>> onSignIn = null;
 
         private Builder() {}
 
@@ -260,6 +270,16 @@ public final class JourneyAtlas implements AutoCloseable {
         /** With sessions on, whether a request may read the health dashboard. Default: none may. */
         public Builder healthAccess(Predicate<HttpServletRequest> rule) {
             healthAccess = rule;
+            return this;
+        }
+
+        /**
+         * With sessions on, called once a step that signed its session in is saved, before it is
+         * answered. Returns headers to add to the answer, such as the token that replaces the
+         * session's old one. Default: none.
+         */
+        public Builder onSignIn(BiFunction<HttpServletRequest, Session, Map<String, String>> headers) {
+            onSignIn = headers;
             return this;
         }
 
@@ -404,8 +424,8 @@ public final class JourneyAtlas implements AutoCloseable {
             Compiled c = compile();
             if (!c.errors().isEmpty()) throw new JourneyValidationException(c.errors());
             if (databaseUrl == null) throw new IllegalStateException("databaseUrl is required");
-            if (identify == null && (access != null || healthAccess != null)) {
-                throw new IllegalStateException("access and healthAccess need identify, which turns sessions on");
+            if (identify == null && (access != null || healthAccess != null || onSignIn != null)) {
+                throw new IllegalStateException("access, healthAccess and onSignIn need identify, which turns sessions on");
             }
             Store store = new Store(databaseUrl);
             if (install) {
@@ -417,7 +437,8 @@ public final class JourneyAtlas implements AutoCloseable {
             }
             Engine engine = new Engine(c.journeys(), store, c.schemas(), c.copy(), c.registry(),
                     new Engine.Options(invokeTimeout.toMillis(), basePath, defaultLocale, analytics, coverage, inspector, fallbackPauseMax.toMillis(),
-                            identify, access == null ? Access::own : access, healthAccess == null ? req -> false : healthAccess));
+                            identify, access == null ? Access::own : access, healthAccess == null ? req -> false : healthAccess,
+                            onSignIn == null ? (req, session) -> Map.of() : onSignIn));
             Changes changes = new Changes(store);
             ScheduledExecutorService sweeper = null;
             if (sweepTimers) {

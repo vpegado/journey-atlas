@@ -236,7 +236,7 @@ defmodule JourneyAtlas.Router do
       opts = %{if_match: if_match, channel: channel(conn), client: client(conn), session: session}
 
       case Engine.step(id, iid, event, body || %{}, opts) do
-        {:ok, instance, session} -> send_instance(conn, 200, instance, session)
+        {:ok, instance, stepped} -> conn |> signed_in(session, stepped) |> send_instance(200, instance, stepped)
         {:precondition_failed, instance} -> send_instance(conn, 412, instance, session)
       end
     end)
@@ -309,6 +309,15 @@ defmodule JourneyAtlas.Router do
     caller = caller!(conn)
     if caller, do: Engine.authorize!(caller, id, iid, action)
   end
+
+  # The headers the host adds when a step signed its session in, such as its new token.
+  defp signed_in(conn, before, %{signed_in_at: at} = session) when at != nil and before != nil do
+    if at == before.signed_in_at,
+      do: conn,
+      else: Enum.reduce(Engine.runtime().on_sign_in.(conn, session), conn, fn {k, v}, conn -> put_resp_header(conn, k, v) end)
+  end
+
+  defp signed_in(conn, _before, _session), do: conn
 
   # With sessions on, what one person sees must not be kept for the next.
   defp personal(conn), do: if(Engine.runtime().identify, do: put_resp_header(conn, "cache-control", "no-store"), else: conn)

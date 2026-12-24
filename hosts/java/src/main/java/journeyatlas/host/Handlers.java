@@ -15,6 +15,7 @@ import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.util.regex.Pattern;
+import journeyatlas.engine.ActingSession;
 import journeyatlas.engine.Guard;
 import journeyatlas.engine.Json;
 import journeyatlas.engine.Provider;
@@ -84,7 +85,7 @@ final class Handlers {
                         "hintCode", "outstandingTransaction", "qr", bankidQr(orderRef, qrStartToken, 0));
                 return map("bankid", bankid, "identity", null);
             },
-            "bankid.collect", Handlers::bankidCollect,
+            "bankid.collect", (SessionService) Handlers::bankidCollect,
             "bankid.cancel", ctx -> map("bankid", map("status", "cancelled", "hintCode", null, "qr", null)),
             // The simulated screening and case services, for J-016 and J-017. See "Guards and side
             // effects for J-016 and J-017" in engines/README.md.
@@ -276,7 +277,15 @@ final class Handlers {
         return "bankid." + qrStartToken + "." + time + "." + hmac(hmac(BANKID_KEY, orderRef), time);
     }
 
-    private static Map<String, Object> bankidCollect(Map<String, Object> ctx) {
+    /** Who approves an order, and the id their session signs in with: a real service would look up the customer. */
+    private record BankidPerson(String user, Map<String, Object> identity) {}
+
+    private static final BankidPerson BANKID_PERSON = new BankidPerson("test-testsson",
+            map("personalNumber", "190001010000", "name", "Test Testsson", "givenName", "Test", "surname", "Testsson"));
+    private static final BankidPerson BANKID_OTHER = new BankidPerson("prov-provsson",
+            map("personalNumber", "190001020000", "name", "Prov Provsson", "givenName", "Prov", "surname", "Provsson"));
+
+    private static Map<String, Object> bankidCollect(Map<String, Object> ctx, ActingSession session) {
         String orderRef = String.valueOf(Json.getPath(ctx, "bankid.orderRef"));
         String qrStartToken = String.valueOf(Json.getPath(ctx, "bankid.qrStartToken"));
         int polls = (Json.getPath(ctx, "bankid.polls") instanceof Number n ? n.intValue() : 0) + 1;
@@ -298,9 +307,16 @@ final class Handlers {
             return map("bankid", map("polls", polls, "status", "failed", "hintCode", scenario, "qr", null));
         }
         if (polls == 2) return map("bankid", map("polls", polls, "status", "pending", "hintCode", "userSign", "qr", qr));
-        return map(
-                "bankid", map("polls", polls, "status", "complete", "hintCode", null, "qr", null),
-                "identity", map("personalNumber", "190001010000", "name", "Test Testsson", "givenName", "Test", "surname", "Testsson"));
+        BankidPerson person = scenario.equals("otherPerson") ? BANKID_OTHER : BANKID_PERSON;
+        if (session != null) {
+            // A session keeps its user, so say so rather than fail without a reason.
+            String user = session.current().user();
+            if (user != null && !user.equals(person.user())) {
+                return map("bankid", map("polls", polls, "status", "failed", "hintCode", "otherUser", "qr", null));
+            }
+            session.signIn(person.user(), "bankid");
+        }
+        return map("bankid", map("polls", polls, "status", "complete", "hintCode", null, "qr", null), "identity", new LinkedHashMap<>(person.identity()));
     }
 
     /** An ordered map from alternating keys and values, which may be null, unlike Map.of. */

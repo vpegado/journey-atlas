@@ -67,6 +67,7 @@ defmodule JourneyAtlas.Engine do
       identify: Keyword.get(opts, :identify),
       access: Keyword.get(opts, :access) || (&own_instances/1),
       health_access: Keyword.get(opts, :health_access) || fn _conn -> false end,
+      on_sign_in: Keyword.get(opts, :on_sign_in) || fn _conn, _session -> [] end,
       # For the journey editor; see "Authoring" in engines/README.md.
       components: Keyword.get(defs, :components, []),
       catalogs: Keyword.get(defs, :copy, []),

@@ -69,7 +69,12 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-async function bankidCollect(ctx: JsonObject, signal: AbortSignal): Promise<JsonObject> {
+// Who approves the order, by scenario, and the id their session signs in with: a real service would
+// look up the customer the personal number belongs to.
+const BANKID_PERSON = { user: 'test-testsson', identity: { personalNumber: '190001010000', name: 'Test Testsson', givenName: 'Test', surname: 'Testsson' } };
+const BANKID_OTHER = { user: 'prov-provsson', identity: { personalNumber: '190001020000', name: 'Prov Provsson', givenName: 'Prov', surname: 'Provsson' } };
+
+const bankidCollect: Service = async (ctx, signal, session): Promise<JsonObject> => {
   const orderRef = String(getPath(ctx, 'bankid.orderRef') ?? '');
   const qrStartToken = String(getPath(ctx, 'bankid.qrStartToken') ?? '');
   const polls = Number(getPath(ctx, 'bankid.polls') ?? 0) + 1;
@@ -80,11 +85,12 @@ async function bankidCollect(ctx: JsonObject, signal: AbortSignal): Promise<Json
   if (scenario === 'slow') await sleep(BANKID_SLOW_MS, signal);
   if (BANKID_FAILURES.includes(scenario)) return { bankid: { polls, status: 'failed', hintCode: scenario, qr: null } };
   if (polls === 2) return { bankid: { polls, status: 'pending', hintCode: 'userSign', qr } };
-  return {
-    bankid: { polls, status: 'complete', hintCode: null, qr: null },
-    identity: { personalNumber: '190001010000', name: 'Test Testsson', givenName: 'Test', surname: 'Testsson' },
-  };
-}
+  const { user, identity } = scenario === 'otherPerson' ? BANKID_OTHER : BANKID_PERSON;
+  // A session keeps its user, so say so rather than fail without a reason.
+  if (session?.user && session.user !== user) return { bankid: { polls, status: 'failed', hintCode: 'otherUser', qr: null } };
+  session?.signIn({ user, level: 'bankid' });
+  return { bankid: { polls, status: 'complete', hintCode: null, qr: null }, identity };
+};
 
 // The simulated mail service, for J-018. See "Guards and side effects for J-018" in engines/README.md.
 // The mailbox lives in the instance's context, starting from this sample.

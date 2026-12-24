@@ -3,7 +3,7 @@
   "id": "J-015",
   "name": "Identified with BankID",
   "path": "identify-with-bankid",
-  "version": 4,
+  "version": 5,
   "tier": "core",
   "lifecycle": "onboard",
   "persona": "freelancer",
@@ -82,6 +82,12 @@
       "date": "2026-12-24",
       "author": "design-system",
       "reason": "Names what a client may set when it starts the journey"
+    },
+    {
+      "version": 5,
+      "date": "2026-12-24",
+      "author": "design-system",
+      "reason": "Signs the session in as the person identified, and says so when it is someone else's"
     }
   ],
   "machine": {
@@ -201,6 +207,9 @@
           },
           "certificate-error": {
             "bankid": { "polls": 2, "status": "failed", "hintCode": "certificateErr", "qr": null }
+          },
+          "other-user": {
+            "bankid": { "polls": 3, "status": "failed", "hintCode": "otherUser", "qr": null }
           }
         }
       },

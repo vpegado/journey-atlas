@@ -66,6 +66,7 @@ A journey that does not validate stops `JourneyAtlas` from starting, with `{:err
 | `:identify` | `nil` | `fn conn -> %{session: id, user: id \| nil} \| nil end`: turns sessions on, so people reach only their own instances. See [Sessions and access](../README.md#sessions-and-access) |
 | `:access` | own instances | With sessions on, `fn %{action: _, caller: _, instance: _} -> boolean end`: who may read and act on an instance |
 | `:health_access` | none | With sessions on, `fn conn -> boolean end`: who may read `/health` |
+| `:on_sign_in` | none | With sessions on, `fn conn, session -> [{header, value}] end`: called once a step that signed its session in is saved. The headers go with the answer, such as the token that replaces the old one |
 | `:analytics` | `nil` | Where one event per transition goes: `nil`, `:stdout`, `{:file, path}` or a function that takes the event |
 | `:coverage` | none | A function returning analytics events from test runs, for the health dashboard. `fn -> JourneyAtlas.Files.read_ndjson(files) end` reads them from files |
 | `:inspector` | `false` | Whether to serve the inspector's and the journey editor's endpoints, which show how journeys work inside; see [Inspector](../README.md#inspector) |

@@ -22,7 +22,11 @@ record Config(
         String defaultLocale,
         List<Path> coverageFiles,
         boolean inspector,
-        /** What a gateway signs Journey-Session with, or null; sessions are off without it. */
+        /** Who may reach an instance: anyone (open), a session with a token this host issues (tokens), or one a gateway vouches for (gateway). */
+        String sessions,
+        /** With tokens, how long a token lasts. */
+        long sessionTtlMs,
+        /** With a gateway, what it signs Journey-Session with. */
         String sessionSecret,
         /** The oldest supported apps, which validation checks the journeys against. */
         Path supportedApps) {
@@ -45,8 +49,19 @@ record Config(
                 env.getOrDefault("DEFAULT_LOCALE", "en"),
                 list(root, env.getOrDefault("COVERAGE_FILES", "conformance/coverage.ndjson")),
                 "true".equals(env.get("INSPECTOR")),
-                env.getOrDefault("SESSION_SECRET", "").isEmpty() ? null : env.get("SESSION_SECRET"),
+                sessions(env),
+                Long.parseLong(env.getOrDefault("SESSION_TTL_MS", String.valueOf(24L * 3600 * 1000))),
+                env.getOrDefault("SESSION_SECRET", ""),
                 root.resolve(env.getOrDefault("SUPPORTED_APPS", "design-system/supported.json")));
+    }
+
+    private static String sessions(Map<String, String> env) {
+        String sessions = env.getOrDefault("SESSIONS", "").isEmpty() ? "open" : env.get("SESSIONS");
+        if (!List.of("open", "tokens", "gateway").contains(sessions)) throw new IllegalArgumentException("SESSIONS must be tokens, gateway or open");
+        if (sessions.equals("gateway") == env.getOrDefault("SESSION_SECRET", "").isEmpty()) {
+            throw new IllegalArgumentException("SESSIONS=gateway and SESSION_SECRET go together");
+        }
+        return sessions;
     }
 
     private static List<Path> list(Path root, String value) {

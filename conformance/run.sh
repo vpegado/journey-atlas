@@ -75,6 +75,7 @@ export INVOKE_TIMEOUT_MS=300
 export FALLBACK_PAUSE_MAX_MS=4000
 export COVERAGE_FILES="conformance/coverage-fixture.ndjson"
 export INSPECTOR=true
+export SESSIONS=open
 
 start_engine() {
   (cd "$dir" && exec "${cmd[@]}") >> "$work/engine.log" 2>&1 &
@@ -125,11 +126,18 @@ done
 if [ "$authoring_off" = "404 404 404 404 404 " ]; then echo "✔ authoring: off without INSPECTOR"
 else echo "✖ authoring: without INSPECTOR, the editor's endpoints answered $authoring_off, expected 404 for each"; status=1; fi
 
-# With SESSION_SECRET, instances belong to sessions: who may see and act on them.
+# With sessions, instances belong to them: who may see and act on them, with a gateway in front that
+# says whose session a request is, then with tokens the host issues itself, which last 8 s here.
+export INSPECTOR=false
 kill "$pid"; wait "$pid" 2>/dev/null || true
-export SESSION_SECRET="conformance-$$"
+export SESSIONS=gateway SESSION_SECRET="conformance-$$"
 start_engine
 BASE_URL="http://localhost:$port" node --test --test-concurrency=1 "$root/conformance/sessions.test.mjs" || status=1
+kill "$pid"; wait "$pid" 2>/dev/null || true
+unset SESSION_SECRET
+export SESSIONS=tokens SESSION_TTL_MS=8000
+start_engine
+BASE_URL="http://localhost:$port" SESSION_TTL_MS=8000 node --test --test-concurrency=1 "$root/conformance/tokens.test.mjs" || status=1
 
 if [ -n "${ANALYTICS_OUT:-}" ]; then cat "$work/analytics.ndjson" >> "$ANALYTICS_OUT"; fi
 

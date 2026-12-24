@@ -1,7 +1,7 @@
 defmodule JourneyAtlasHost.Application do
   @moduledoc false
   use Application
-  alias JourneyAtlasHost.Config
+  alias JourneyAtlasHost.{Config, Sessions, Tokens}
 
   @impl true
   def start(_type, _args) do
@@ -19,7 +19,7 @@ defmodule JourneyAtlasHost.Application do
           System.halt(1)
       end
 
-    children = [
+    children = token_children(config) ++ [
       {JourneyAtlas,
        options ++
          [
@@ -29,10 +29,9 @@ defmodule JourneyAtlasHost.Application do
            invoke_timeout_ms: config.invoke_timeout_ms,
            fallback_pause_max_ms: config.fallback_pause_max_ms,
            inspector: config.inspector,
-           identify: config.session_secret && JourneyAtlasHost.Sessions.signed_header(config.session_secret),
            timer_poll_ms: config.timer_poll_ms
-         ] ++ editor_options(config)},
-      {Bandit, plug: {JourneyAtlas.Plug, pass_through: false}, port: config.port, startup_log: false}
+         ] ++ session_options(config) ++ editor_options(config)},
+      {Bandit, plug: {JourneyAtlasHost.Web, tokens: config.sessions == :tokens}, port: config.port, startup_log: false}
     ]
 
     with {:ok, pid} <-
@@ -46,6 +45,24 @@ defmodule JourneyAtlasHost.Application do
 
       {:ok, pid}
     end
+  end
+
+  defp token_children(%{sessions: :tokens} = config), do: [{Tokens, config}]
+  defp token_children(_config), do: []
+
+  # Who may reach an instance; see "Sessions and access" in engines/README.md. The dashboard is for
+  # whoever may see how journeys work inside.
+  defp session_options(%{sessions: :open}), do: []
+
+  defp session_options(%{sessions: :gateway} = config),
+    do: [identify: Sessions.signed_header(config.session_secret), health_access: fn _conn -> config.inspector end]
+
+  defp session_options(%{sessions: :tokens} = config) do
+    [
+      identify: &Tokens.identify/1,
+      health_access: fn _conn -> config.inspector end,
+      on_sign_in: fn _conn, session -> [{"journey-token", Tokens.issue(session.id, session.signed_in_at)}] end
+    ]
   end
 
   # The files as read, for the journey editor, which edits them, with paths from the repository root.

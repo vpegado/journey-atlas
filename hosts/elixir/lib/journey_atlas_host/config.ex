@@ -25,10 +25,24 @@ defmodule JourneyAtlasHost.Config do
       default_locale: System.get_env("DEFAULT_LOCALE", "en"),
       coverage_files: env_list("COVERAGE_FILES", "conformance/coverage.ndjson"),
       inspector: System.get_env("INSPECTOR") == "true",
-      # What a gateway signs Journey-Session with; sessions are off without it.
-      session_secret: if((secret = System.get_env("SESSION_SECRET", "")) != "", do: secret),
+      # Who may reach an instance: anyone, a session with a token this host issues, or one a gateway vouches for.
+      sessions: sessions(),
+      # With tokens, how long a token lasts.
+      session_ttl_ms: env_int("SESSION_TTL_MS", 24 * 3600 * 1000),
+      # With a gateway, what it signs Journey-Session with.
+      session_secret: System.get_env("SESSION_SECRET", ""),
       supported_apps: from_root(System.get_env("SUPPORTED_APPS", "design-system/supported.json"))
     }
+  end
+
+  defp sessions do
+    sessions = if (value = System.get_env("SESSIONS", "")) == "", do: "open", else: value
+    unless sessions in ~w(open tokens gateway), do: raise("SESSIONS must be tokens, gateway or open")
+
+    if (sessions == "gateway") != (System.get_env("SESSION_SECRET", "") != ""),
+      do: raise("SESSIONS=gateway and SESSION_SECRET go together")
+
+    String.to_atom(sessions)
   end
 
   defp from_root(path), do: Path.expand(path, @root)

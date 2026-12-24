@@ -294,7 +294,11 @@ class JourneyController {
         try {
             Engine.Stepped stepped = engine.fire(id, iid, event, body == null ? new LinkedHashMap<>() : body,
                     req.getHeader("If-Match"), new Engine.Who(channel(req), client(req), session == null ? null : session.id()), session);
-            sendInstance(req, res, 200, stepped.instance(), stepped.session());
+            Session after = stepped.session();
+            if (session != null && after != null && after.signedInAt() != null && !after.signedInAt().equals(session.signedInAt())) {
+                engine.options.onSignIn().apply(req, after).forEach(res::setHeader);
+            }
+            sendInstance(req, res, 200, stepped.instance(), after);
         } catch (Problem.PreconditionFailed e) {
             sendInstance(req, res, 412, e.instance, session);
         }

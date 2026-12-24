@@ -70,12 +70,20 @@ const CHANGES = /^\/journeys\/([^/]+)\/instances\/([^/]+)\/changes$/;
 /** Finds who a request comes from, by its token or a gateway's signed header; null without a valid session. */
 export type Identify = (req: IncomingMessage) => Caller | null | Promise<Caller | null>;
 
+/**
+ * Called once a step that signed its session in is saved, before it is answered. Returns headers to
+ * add to the answer, such as the token that replaces the session's old one.
+ */
+export type OnSignIn = (req: IncomingMessage, session: Session) => Record<string, string> | Promise<Record<string, string>>;
+
 export interface HandlerOptions {
   defaultLocale: string;
   /** Turns sessions on; see "Sessions and access" in engines/README.md. Without it, anyone may use any instance. */
   identify?: Identify;
   /** With sessions on, whether a request may read /health. Default: none may. */
   healthAccess?: (req: IncomingMessage) => boolean | Promise<boolean>;
+  /** With sessions on, called when a step has signed its session in; see OnSignIn. */
+  onSignIn?: OnSignIn;
   /** Analytics events from test runs, for the health dashboard's coverage. Read on each request to /health. */
   coverage?: () => Iterable<unknown> | Promise<Iterable<unknown>>;
   /** Change streams; without them, the changes resource answers 404. */
@@ -93,7 +101,7 @@ export interface HandlerOptions {
  */
 export type JourneyHandler = (req: IncomingMessage, res: ServerResponse, next?: (error?: unknown) => void) => Promise<void>;
 
-export function createHandler(engine: Engine, { defaultLocale, coverage = () => [], changes, inspector = false, authoring, identify, healthAccess }: HandlerOptions): JourneyHandler {
+export function createHandler(engine: Engine, { defaultLocale, coverage = () => [], changes, inspector = false, authoring, identify, healthAccess, onSignIn }: HandlerOptions): JourneyHandler {
   const basePath = engine.basePath;
   // Who a request comes from; null when sessions are off. No session is 401, before anything else is told.
   const callerOf = async (req: IncomingMessage): Promise<Caller | null> => {
@@ -224,7 +232,9 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     try {
       const ifMatch = req.headers['if-match'];
       const stepped = await engine.step(id, iid, event, body, { ...(ifMatch ? { ifMatch } : {}), channel: channelOf(req), client: clientOf(req), session });
-      await instanceResponse(req, res, stepped.instance, stepped.session, 200);
+      const signedIn = session && stepped.session?.signedInAt && stepped.session.signedInAt !== session.signedInAt ? stepped.session : null;
+      const extra = (signedIn && (await onSignIn?.(req, signedIn))) || {};
+      await instanceResponse(req, res, stepped.instance, stepped.session, 200, extra);
     } catch (e) {
       if (e instanceof PreconditionFailed) await instanceResponse(req, res, e.instance, session, 412);
       else throw e;

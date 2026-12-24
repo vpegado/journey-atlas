@@ -17,6 +17,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -50,7 +51,9 @@ final class Engine {
             /** Who may read and act on an instance, with sessions on. */
             Predicate<Access> access,
             /** Whether a request may read the health dashboard, with sessions on. */
-            Predicate<HttpServletRequest> healthAccess) {}
+            Predicate<HttpServletRequest> healthAccess,
+            /** Gives headers to add to the answer of a step that signed its session in. */
+            BiFunction<HttpServletRequest, Session, Map<String, String>> onSignIn) {}
 
     /** An instance after an event, and the session that acted as the event left it: null once it has ended. */
     record Stepped(Instance instance, Session session) {}

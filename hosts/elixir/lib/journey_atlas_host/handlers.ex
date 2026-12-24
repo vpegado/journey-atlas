@@ -105,7 +105,7 @@ defmodule JourneyAtlasHost.Handlers do
            "identity" => nil
          }}
       end,
-      "bankid.collect" => &bankid_collect/1,
+      "bankid.collect" => &bankid_collect/2,
       "bankid.cancel" => fn _ctx ->
         {:ok, %{"bankid" => %{"status" => "cancelled", "hintCode" => nil, "qr" => nil}}}
       end,
@@ -227,7 +227,14 @@ defmodule JourneyAtlasHost.Handlers do
     "bankid.#{qr_start_token}.#{time}.#{hmac(hmac(@bankid_key, order_ref), time)}"
   end
 
-  defp bankid_collect(ctx) do
+  # Who approves the order, by scenario, and the id their session signs in with: a real service
+  # would look up the customer the personal number belongs to.
+  @bankid_person {"test-testsson",
+                  %{"personalNumber" => "190001010000", "name" => "Test Testsson", "givenName" => "Test", "surname" => "Testsson"}}
+  @bankid_other {"prov-provsson",
+                 %{"personalNumber" => "190001020000", "name" => "Prov Provsson", "givenName" => "Prov", "surname" => "Provsson"}}
+
+  defp bankid_collect(ctx, session) do
     order_ref = to_string(Util.get_path(ctx, "bankid.orderRef") || "")
     qr_start_token = to_string(Util.get_path(ctx, "bankid.qrStartToken") || "")
     polls = (Util.get_path(ctx, "bankid.polls") || 0) + 1
@@ -243,7 +250,7 @@ defmodule JourneyAtlasHost.Handlers do
 
       scenario == "slow" ->
         Process.sleep(@bankid_slow_ms)
-        bankid_collect(put_in(ctx, ["bankid", "scenario"], "complete"))
+        bankid_collect(put_in(ctx, ["bankid", "scenario"], "complete"), session)
 
       scenario in @bankid_failures ->
         {:ok, %{"bankid" => %{"polls" => polls, "status" => "failed", "hintCode" => scenario, "qr" => nil}}}
@@ -252,16 +259,20 @@ defmodule JourneyAtlasHost.Handlers do
         {:ok, %{"bankid" => %{"polls" => polls, "status" => "pending", "hintCode" => "userSign", "qr" => qr}}}
 
       true ->
-        {:ok,
-         %{
-           "bankid" => %{"polls" => polls, "status" => "complete", "hintCode" => nil, "qr" => nil},
-           "identity" => %{
-             "personalNumber" => "190001010000",
-             "name" => "Test Testsson",
-             "givenName" => "Test",
-             "surname" => "Testsson"
-           }
-         }}
+        {user, identity} = if scenario == "otherPerson", do: @bankid_other, else: @bankid_person
+        done = %{"bankid" => %{"polls" => polls, "status" => "complete", "hintCode" => nil, "qr" => nil}, "identity" => identity}
+
+        cond do
+          session == nil ->
+            {:ok, done}
+
+          # A session keeps its user, so say so rather than fail without a reason.
+          session.user not in [nil, user] ->
+            {:ok, %{"bankid" => %{"polls" => polls, "status" => "failed", "hintCode" => "otherUser", "qr" => nil}}}
+
+          true ->
+            {:ok, done, sign_in: %{user: user, level: "bankid"}}
+        end
     end
   end
 

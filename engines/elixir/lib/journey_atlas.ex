@@ -108,6 +108,9 @@ defmodule JourneyAtlas do
       Default its own session, and its user in any session
     * `:health_access` - with sessions on, `fn conn -> boolean end`, whether a request may read the
       health dashboard. Default none may
+    * `:on_sign_in` - with sessions on, `fn conn, session -> [{header, value}] end`, called once a
+      step that signed its session in is saved, before it is answered. Returns headers to add to the
+      answer, such as the token that replaces the session's old one. Default none
     * `:invoke_timeout_ms` - how long a side effect or a provider may run. Default 10 000
     * `:fallback_pause_max_ms` - the longest a fallback step pauses an instance's timer. Default 30 days
     * `:sweep_timers` - whether this node fires due timers. Default true
@@ -117,8 +120,8 @@ defmodule JourneyAtlas do
   def start_link(opts) do
     {defs, opts} = Keyword.split(opts, @definitions)
 
-    if !opts[:identify] and (opts[:access] || opts[:health_access]),
-      do: raise(ArgumentError, ":access and :health_access need :identify, which turns sessions on")
+    if !opts[:identify] and (opts[:access] || opts[:health_access] || opts[:on_sign_in]),
+      do: raise(ArgumentError, ":access, :health_access and :on_sign_in need :identify, which turns sessions on")
 
     case Engine.build(defs, opts) do
       {:ok, runtime} -> Supervisor.start_link(__MODULE__, {runtime, opts}, name: __MODULE__)

@@ -15,10 +15,12 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@journey-atlas/engine": "file:../../engines/node"
+    "@journey-atlas/engine": "file:../../engines/node",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
+    "@types/pg": "^8.23.1",
     "typescript": "^7.0.2"
   }
 }

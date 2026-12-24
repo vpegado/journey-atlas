@@ -338,7 +338,7 @@ async function main() {
         JOURNEY_DIRS: 'journeys',
         DATABASE_URL: `postgres://atlas@localhost:${PG_PORT}/atlas_bench_${name}?host=${encodeURIComponent(pgData)}`,
         ANALYTICS_LOG: join(work, 'analytics.ndjson'),
-        ...(args.sessions ? { SESSION_SECRET: SECRET } : {}),
+        ...(args.sessions ? { SESSIONS: 'gateway', SESSION_SECRET: SECRET } : { SESSIONS: 'open' }),
       },
     });
     let log = '';

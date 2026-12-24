@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createRenderer, EngineClient } from '../src/index.ts';
+import { createRenderer, EngineClient, localPath } from '../src/index.ts';
 import type { RendererHandler, RendererOptions } from '../src/index.ts';
 import { DESIGN_SYSTEM } from './fixture.ts';
 
@@ -543,4 +543,58 @@ test('without a sign-in journey, someone whose session has ended is told so', as
   } finally {
     app.close();
   }
+});
+
+test('a host that keeps the sessions says who asks, and answers signing in and out itself', async () => {
+  const asked: { path: string; who: string | null; token: string | null }[] = [];
+  const engine = new EngineClient('http://engine.test', async (input, init) => {
+    const headers = new Headers(init?.headers);
+    const path = new URL(String(input)).pathname;
+    asked.push({ path, who: headers.get('x-who'), token: headers.get('authorization') });
+    const problem = (status: number, slug: string) =>
+      new Response(JSON.stringify({ type: `https://atlas.example.com/problems/${slug}`, title: slug, status }), { status, headers: { 'Content-Type': 'application/problem+json' } });
+    if (path === '/journeys') return new Response('{"journeys":[]}', { headers: { 'Content-Type': MEDIA } });
+    return headers.has('x-who') ? problem(404, 'not-found') : problem(401, 'no-session');
+  });
+  const starting: boolean[] = [];
+  const app = await serve(
+    createRenderer({
+      engine,
+      designSystem: DESIGN_SYSTEM,
+      log: () => {},
+      sessions: {
+        async visitor(req, res, start) {
+          starting.push(start);
+          if (start) res.appendHeader('Set-Cookie', 'mine=new');
+          const who = req.headers.cookie?.replace('mine=', '');
+          const headers: Record<string, string> = who ? { 'X-Who': who } : {};
+          return { headers, signedIn: who === 'kim' };
+        },
+      },
+    }),
+    true,
+  );
+  const get = async (path: string, Cookie = '') => (await fetch(`${app.base}${path}`, { headers: { Cookie } })).text();
+  try {
+    const page = '/journeys/T-1/instances/i1';
+    assert.match(await get(page), /You need to sign in[^]*action="\/sign-in"[^]*name="return" value="\/journeys\/T-1\/instances\/i1"/);
+    assert.ok((await get(page, 'mine=someone')).includes('action="/sign-in"'));
+    assert.ok((await get(page, 'mine=kim')).includes('action="/sign-out"'));
+    assert.deepEqual(asked.map((a) => a.who), [null, 'someone', 'kim']);
+    assert.ok((await get('/', 'mine=kim')).includes('action="/sign-out"'));
+    assert.ok((await get('/')).includes('action="/sign-in"'));
+    const started = await post(`${app.base}/journeys/T-1/instances`);
+    assert.equal(started.headers.get('set-cookie'), 'mine=new');
+    assert.deepEqual(starting, [false, false, false, false, false, true]);
+    // The renderer keeps no token and starts no session of its own.
+    assert.ok(asked.every((a) => a.token === null && a.path !== '/sessions'));
+    for (const path of ['/sign-in', '/sign-out']) assert.equal(await (await post(`${app.base}${path}`)).text(), 'the host app');
+  } finally {
+    app.close();
+  }
+});
+
+test('localPath lets through only a path on this site', () => {
+  for (const good of ['/a', '/a/b-c/d_1.x~%20']) assert.equal(localPath(good), good);
+  for (const bad of ['//a', '/\\a', 'https://a', '/a?b', '/a b', '/', '', null, undefined]) assert.equal(localPath(bad), null, String(bad));
 });

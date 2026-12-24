@@ -5,8 +5,11 @@ This repository's web front end on the [web renderer library](../../renderers/no
 | File | Role |
 | --- | --- |
 | [`src/main.ts`](src/main.ts) | The design system as the renderer uses it: its mapping, its built `ds.js` and `tokens.css`, and the `ds-action` event its components fire. Starts the renderer on `PORT` in front of `ENGINE_URL`, with the journey inspector when `INSPECTOR=true`, and its editor when `EDITOR=true` too |
+| [`src/oidc.ts`](src/oidc.ts) | Signing in with OpenID Connect, when `OIDC_ISSUER` is set; see [below](#signing-in-with-openid-connect) |
+| [`dev/provider.ts`](dev/provider.ts) | A test provider, to try that on your own computer |
 | [`public/atlas-theme.css`](public/atlas-theme.css) | Sets the renderer's `--atlas-*` page style from the design system's tokens |
 | [`test/e2e.test.ts`](test/e2e.test.ts) | J-014 and J-015 end to end, sessions, signing in with J-015 and out again, and every state of J-014 to J-019 in the inspector, against the Node engine on a throwaway database, and every state of both in the inspector |
+| [`test/oidc.test.ts`](test/oidc.test.ts) | Signing in with OpenID Connect and out again, end to end against the test provider and the Node engine |
 
 Needs Node 24 (see [`mise.toml`](../../mise.toml)) and a running engine.
 
@@ -25,12 +28,55 @@ npm test            # end to end against the Node engine; needs it installed (ho
 | `ENGINE_URL` | `http://localhost:4001` | The engine's JSON API; the Node engine's default port |
 | `PORT` | `4000` | The renderer's port |
 | `COOKIE_SECURE` | `true` | `false` lets the [session's cookie](../../renderers/node/README.md#sessions) be set over plain HTTP, which Safari needs on `http://localhost`. For development only |
+| `OIDC_ISSUER` | none | The issuer URL of an OpenID Connect provider, to [sign people in with it](#signing-in-with-openid-connect) instead of with J-015. The rows below are only for this |
+| `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | none, required | What the provider knows this site as |
+| `PUBLIC_URL` | `http://localhost:<PORT>` | This site's URL as browsers see it |
+| `SESSION_SECRET` | none, required | Shared with the engine's host, which trusts headers signed with it |
 | `INSPECTOR` | `false` | `true` serves the [journey inspector](../../renderers/node/README.md#journey-inspector) under `/inspector/`. `npm run dev` sets it |
 | `EDITOR` | `false` | With `INSPECTOR=true`, `true` offers the [journey editor](../../renderers/node/README.md#journey-editor) in the inspector. `npm run dev` sets it |
 
 ## Sessions
 
 The renderer has [`sessions`](../../renderers/node/README.md#sessions) on, with [J-015](../../journeys/J-015.md) to sign in. In front of an engine host with `SESSIONS=tokens`, each browser reaches only its own journeys: open a journey's address in another browser, and it asks you to sign in. In front of one with `SESSIONS=open`, nothing changes.
+
+## Signing in with OpenID Connect
+
+A worked example of signing people in with a provider such as Entra ID, Google, Okta or Keycloak, in [`src/oidc.ts`](src/oidc.ts). No journey, engine or renderer code is about OpenID Connect: this front end is the gateway in front of the engine.
+
+```
+browser  ──cookie──▶  hosts/web  ──signed Journey-Session header──▶  engine host, SESSIONS=gateway
+   └───── signs in at the provider, and comes back to /sign-in/callback ─────┘
+```
+
+To try it, start each of these in a terminal of its own, in the folder named, with Postgres running:
+
+```sh
+# hosts/web: a test provider, where you pick who to be
+npm run provider
+# hosts/node, or hosts/elixir and hosts/java with their own start command and port
+SESSIONS=gateway SESSION_SECRET=change-me npm start
+# hosts/web
+OIDC_ISSUER=http://localhost:4005 OIDC_CLIENT_ID=journey-atlas OIDC_CLIENT_SECRET=test-only SESSION_SECRET=change-me npm start
+```
+
+Start a journey on <http://localhost:4000> and copy its address, then go back to the start page and sign in. Open the address in a private window: it asks you to sign in there too. As the same person you come back to the journey; as the other one, it can't be found.
+
+With a real provider, register a web application there with the redirect URI `<PUBLIC_URL>/sign-in/callback` and the sign-out redirect URI `<PUBLIC_URL>/`, and set the variables to what it gives you. The front end reads the rest from the provider's discovery document.
+
+What it does:
+
+- **A visitor starts anonymous.** The first journey they start gives them a session, so signing in can wait until it is needed. Afterwards the journeys they had started are theirs.
+- **Signing in** is the authorization code flow with PKCE, a `state` and a `nonce`, through [`openid-client`](https://github.com/panva/openid-client), which also checks the ID token's signature, issuer, audience and expiry. The browser gets a new cookie, so one planted before is worth nothing. The provider's tokens never reach the browser, except the ID token when signing out, as the standard has it.
+- **The user's id** for the engine is the provider's issuer and `sub` together, since `sub` alone is unique only within one provider. Names and email addresses can change, so they are not used, or asked for.
+- **Each request** to the engine carries a header signed with `SESSION_SECRET` that is good for a minute. Keep the engine reachable only from here all the same.
+- **Signing out** ends the session here, and at the provider when it has a page for it.
+
+What a project of your own needs to change or add:
+
+- **A shared store.** Sessions are in this process's memory, so a restart signs everyone out and a second process would not know them.
+- **One way to sign in.** Leave J-015 out. A session that a journey has signed in as one user is refused when the provider then says it is another, until the person signs out.
+- **Apps.** iOS and Android sign in with their platform's own libraries and send the access token in the renderer's `headers`. Something in front of the engine must check it and sign the `Journey-Session` header, as this front end does for browsers.
+- **How and when someone signed in.** The header carries neither, so guards that ask for a recent or strong sign-in never hold. Use the provider's `max_age` or `acr_values`, and check them here.
 
 ## Journey inspector
 

@@ -11,14 +11,17 @@
     "build:design-system": "npm --prefix ../../design-system/web run build",
     "start": "node --conditions=source src/main.ts",
     "dev": "INSPECTOR=true EDITOR=true node --conditions=source --watch-path=src --watch-path=../../renderers/node/src --watch-path=../../renderers/node/public --watch-path=../../design-system/web/src/mapping.ts src/main.ts",
+    "provider": "node dev/provider.ts",
     "typecheck": "tsc -p .",
     "test": "node --conditions=source --test --test-concurrency=1"
   },
   "dependencies": {
-    "@journey-atlas/web-renderer": "file:../../renderers/node"
+    "@journey-atlas/web-renderer": "file:../../renderers/node",
+    "openid-client": "^6.9.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
+    "jose": "^6.3.1",
     "typescript": "^7.0.2"
   }
 }

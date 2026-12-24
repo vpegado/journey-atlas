@@ -70,7 +70,7 @@ export interface RendererOptions {
    * journey is started without one, and shows a step that offers to sign in where the engine lets no
    * one in. With an engine whose host issues none, nothing changes. Default: no sessions.
    */
-  sessions?: SessionOptions;
+  sessions?: SessionOptions | HostSessions;
   log?: (line: string) => void;
 }
 
@@ -82,6 +82,27 @@ export interface SessionOptions {
    * `http://localhost` as secure, except Safari. Default true.
    */
   secure?: boolean;
+}
+
+/**
+ * Sessions the host keeps itself, as when it signs people in with OpenID Connect: for an engine that
+ * trusts what the host says about them, such as in a signed header. The renderer's **Sign in** button
+ * posts the path to come back to, as `return`, to `<basePath>/sign-in`, and **Sign out** posts to
+ * `<basePath>/sign-out`. The host answers both before it hands a request to the renderer.
+ */
+export interface HostSessions {
+  /**
+   * Who a request comes from. `starting` is true when it starts a journey: someone without a session
+   * needs one then, and the host sets its cookie on the response.
+   */
+  visitor(req: IncomingMessage, res: ServerResponse, starting: boolean): HostVisitor | Promise<HostVisitor>;
+}
+
+export interface HostVisitor {
+  /** Headers that tell the engine who asks, sent with each request to it; none without a session. */
+  headers: Record<string, string>;
+  /** Whether the person has signed in. */
+  signedIn: boolean;
 }
 
 /** Whoever a request comes from: the engine as they may use it, and where they were going when asked to sign in. */
@@ -124,6 +145,10 @@ const RESERVED = new Set(['journeys', 'inspector', 'assets']);
 
 /** A path to go back to: on this site, with nothing a browser could read as another one. */
 const LOCAL_PATH = /^(?:\/[\w.%~-]+)+$/;
+
+/** A path the host may send a person back to after signing in, or null when it could lead to another site. */
+export const localPath = (path: string | null | undefined): string | null => (path && LOCAL_PATH.test(path) ? path : null);
+
 /** How long a cookie lasts: as long as browsers keep one, since the engine's host decides when a token expires. */
 const COOKIE_DAYS = 400;
 /** How long someone who was asked to sign in is taken back to where they were. */
@@ -186,15 +211,21 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
   const ds = opts.designSystem;
   const messages = new Messages(opts.messages);
   const sessions = opts.sessions ?? null;
+  const hosted = sessions && 'visitor' in sessions ? sessions : null;
+  const own = sessions && !('visitor' in sessions) ? sessions : null;
   // The prefix makes a browser refuse one set by another subdomain or without HTTPS.
-  const secure = sessions?.secure ?? true;
+  const secure = own?.secure ?? true;
   const cookieName = (name: string) => `${secure ? '__Host-' : ''}${name}`;
   const setCookie = (res: ServerResponse, name: string, value: string, seconds: number) =>
     res.appendHeader('Set-Cookie', `${cookieName(name)}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
 
   /** Who a request comes from: the cookie holds their token after `1.` when they have signed in, or `0.`. */
-  const visitorOf = (req: IncomingMessage, res: ServerResponse): Visitor => {
-    if (!sessions) return { api: engine, signedIn: false, signedInFrom: () => null };
+  const visitorOf = async (req: IncomingMessage, res: ServerResponse, starting: boolean): Promise<Visitor> => {
+    if (hosted) {
+      const { headers, signedIn } = await hosted.visitor(req, res, starting);
+      return { api: engine.with(headers), signedIn, signedInFrom: () => null };
+    }
+    if (!own) return { api: engine, signedIn: false, signedInFrom: () => null };
     const [, mark, token = null] = /^([01])\.([\w.~+/=-]+)$/.exec(readCookie(req, cookieName('journey-session')) ?? '') ?? [];
     return {
       api: engine.as(token, (now, signedIn) => setCookie(res, 'journey-session', `${signedIn ? 1 : 0}.${now}`, COOKIE_DAYS * 24 * 3600)),
@@ -203,7 +234,7 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
         const path = readCookie(req, cookieName('journey-return'));
         if (path === null) return null;
         setCookie(res, 'journey-return', '', 0);
-        return LOCAL_PATH.test(path) ? path : null;
+        return localPath(path);
       },
     };
   };
@@ -354,8 +385,9 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
    * come back to the path, or to sign out when the person is signed in as someone it is not for.
    */
   const refuse = (visitor: Visitor, res: ServerResponse, htmx: boolean, status: number, path: string, locale: string) => {
-    const offer = status === 404 && visitor.signedIn ? 'signOut' : sessions?.signIn ? 'signIn' : null;
-    const key = status === 401 ? (offer ? 'signInNeeded' : 'sessionEnded') : offer === 'signIn' ? 'notFoundSignIn' : 'notFound';
+    // A host knows who has signed in, so when the engine still refuses them, signing in again would not help.
+    const offer = visitor.signedIn && (status === 404 || hosted) ? 'signOut' : hosted || own?.signIn ? 'signIn' : null;
+    const key = status === 401 ? (offer === 'signIn' ? 'signInNeeded' : 'sessionEnded') : offer === 'signIn' ? 'notFoundSignIn' : 'notFound';
     if (htmx) send(res, 200, refusedSection(key, locale, offer, path), { 'HX-Retarget': '#journey', 'HX-Reswap': 'outerHTML' });
     else send(res, status, page(messages.text(key, locale), locale, refusedSection(key, locale, offer, path)));
   };
@@ -458,9 +490,9 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
    * session has ended or expired.
    */
   const start = async (api: EngineClient, path: string, acceptLanguage: string | undefined): Promise<EngineResult> => {
-    if (sessions && !api.token) await api.startSession(base);
+    if (own && !api.token) await api.startSession(base);
     const result = await api.post(path, {}, { acceptLanguage });
-    const ended = sessions && result.kind === 'problem' && result.status === 401;
+    const ended = own && result.kind === 'problem' && result.status === 401;
     return ended && (await api.startSession(base)) ? api.post(path, {}, { acceptLanguage }) : result;
   };
 
@@ -475,8 +507,6 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     const acceptLanguage = req.headers['accept-language'];
     const method = req.method ?? 'GET';
     let match: RegExpMatchArray | null;
-    const visitor = visitorOf(req, res);
-    const { api } = visitor;
 
     if (method === 'GET' && path.startsWith('/assets/')) {
       await asset(res, path.slice('/assets/'.length));
@@ -487,9 +517,19 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
       return true;
     }
 
+    // Another site's form would come without the cookie, and get a session that replaces the person's own.
+    if (sessions && method === 'POST' && req.headers['sec-fetch-site'] === 'cross-site') {
+      sendError(res, htmx, 403, 'notAllowed', pickLocale(acceptLanguage));
+      return true;
+    }
+    const visitor = await visitorOf(req, res, method === 'POST' && START.test(path));
+    const { api } = visitor;
+
     if (method === 'GET' && path === '/' && opts.journeyList !== false) {
       const locale = pickLocale(acceptLanguage);
-      send(res, 200, journeyListPage(await engine.journeys(base, acceptLanguage), locale, visitor.signedIn));
+      // With the renderer's own sessions, the journey that signs a person in is in the list already.
+      const session = visitor.signedIn ? 'signOut' : hosted ? 'signIn' : null;
+      send(res, 200, journeyListPage(await engine.journeys(base, acceptLanguage), locale, session));
       return true;
     }
 
@@ -529,13 +569,7 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
       return true;
     }
 
-    // Another site's form would come without the cookie, and get a session that replaces the person's own.
-    if (sessions && method === 'POST' && req.headers['sec-fetch-site'] === 'cross-site') {
-      sendError(res, htmx, 403, 'notAllowed', pickLocale(acceptLanguage));
-      return true;
-    }
-
-    if (sessions && method === 'POST' && path === '/sign-out') {
+    if (own && method === 'POST' && path === '/sign-out') {
       await api.endSession(base);
       setCookie(res, 'journey-session', '', 0);
       setCookie(res, 'journey-return', '', 0);
@@ -544,14 +578,14 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     }
 
     // Starts the journey that signs a person in, and remembers where they were going.
-    if (sessions?.signIn && method === 'POST' && path === '/sign-in') {
+    if (own?.signIn && method === 'POST' && path === '/sign-in') {
       const back = new URLSearchParams(await readBody(req)).get('return') ?? '';
-      const result = await start(api, `${base}/journeys/${encodeURIComponent(sessions.signIn)}/instances`, acceptLanguage);
+      const result = await start(api, `${base}/journeys/${encodeURIComponent(own.signIn)}/instances`, acceptLanguage);
       if (result.kind !== 'ok') {
         sendError(res, htmx, 502, 'unavailable', pickLocale(acceptLanguage));
         return true;
       }
-      if (LOCAL_PATH.test(back)) setCookie(res, 'journey-return', back, RETURN_SECONDS);
+      if (localPath(back)) setCookie(res, 'journey-return', back, RETURN_SECONDS);
       res.writeHead(303, { Location: addressOf(result.rep, base), 'Cache-Control': 'no-store' }).end();
       return true;
     }

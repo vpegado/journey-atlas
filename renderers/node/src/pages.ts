@@ -169,7 +169,7 @@ ${workspace ? body : `<main>${body}</main>`}
   }
 
   /** The start page: every journey the engine serves, each with a button that starts it, and one to sign out for someone who is signed in. */
-  function journeyListPage(journeys: JourneySummary[], locale: string, signedIn = false): string {
+  function journeyListPage(journeys: JourneySummary[], locale: string, session: 'signIn' | 'signOut' | null = null): string {
     const items = journeys
       .map(
         (j) => `<li><form method="post" action="${base}/journeys/${encodeURIComponent(j.id)}/instances">
@@ -178,7 +178,7 @@ ${workspace ? body : `<main>${body}</main>`}
 </form></li>`,
       )
       .join('\n');
-    return page(text('journeys', locale), locale, `<h1>${escapeHtml(text('journeys', locale))}</h1>\n<ul class="journeys">\n${items}\n</ul>${signedIn ? `\n${sessionForm('signOut', locale)}` : ''}`);
+    return page(text('journeys', locale), locale, `<h1>${escapeHtml(text('journeys', locale))}</h1>\n<ul class="journeys">\n${items}\n</ul>${session ? `\n${sessionForm(session, locale)}` : ''}`);
   }
 
   /** A button that signs the person in, and brings them back to a path, or signs them out. */

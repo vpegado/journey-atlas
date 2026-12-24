@@ -156,6 +156,8 @@ export class EngineClient {
   readonly fetch: typeof fetch;
   /** The token of the person this client asks for, with sessions; null for no one's. */
   token: string | null = null;
+  /** Headers the host adds to each request for the person this client asks for, such as one that says who they are. */
+  headers: Record<string, string> = {};
   private tokenChanged: (token: string, signedIn: boolean) => void = () => {};
 
   constructor(base: string, fetchImpl: typeof fetch = fetch) {
@@ -166,6 +168,11 @@ export class EngineClient {
   /** This client for one person: with their token, and told when the engine's host gives them another, and whether by signing in. */
   as(token: string | null, changed: (token: string, signedIn: boolean) => void): EngineClient {
     return Object.assign(Object.create(this) as EngineClient, { token, tokenChanged: changed });
+  }
+
+  /** This client with a host's own headers for one person, in place of a token. */
+  with(headers: Record<string, string>): EngineClient {
+    return Object.assign(Object.create(this) as EngineClient, { headers });
   }
 
   /**
@@ -317,7 +324,7 @@ export class EngineClient {
   async changes(path: string, signal: AbortSignal): Promise<Response> {
     try {
       return await this.fetch(`${this.base}${path}`, {
-        headers: { Accept: 'text/event-stream', 'Journey-Channel': 'web', ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
+        headers: { ...this.headers, Accept: 'text/event-stream', 'Journey-Channel': 'web', ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
         signal,
       });
     } catch (err) {
@@ -331,7 +338,7 @@ export class EngineClient {
     opts: { acceptLanguage?: string | undefined; ifMatch?: string | undefined; body?: Json; accept?: string; components?: string },
   ): Promise<Response> {
     // The renderer is the web channel: the engine picks web copy variants and records the channel.
-    const headers: Record<string, string> = { Accept: opts.accept ?? MEDIA_TYPE, 'Journey-Channel': 'web' };
+    const headers: Record<string, string> = { ...this.headers, Accept: opts.accept ?? MEDIA_TYPE, 'Journey-Channel': 'web' };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     if (opts.components) headers['Journey-Components'] = opts.components;
     if (opts.acceptLanguage) headers['Accept-Language'] = opts.acceptLanguage;

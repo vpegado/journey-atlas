@@ -45,7 +45,7 @@ The handler also works as Express-style middleware: paths that are not the rende
 | `basePath` | `""` | The engine's base path. The renderer serves the same paths as the engine, so every link in the engine's answers is a page here; mount it at the same base path |
 | `messages` | | More languages, or other text, for the renderer's own messages; see [Messages](#messages) |
 | `journeyList` | `true` | Whether `<basePath>/` lists the engine's journeys, each with a Start button |
-| `sessions` | | `{ signIn?, secure? }`, for an engine whose host issues [tokens](../../engines/README.md#tokens): each browser has a session of its own; see [Sessions](#sessions) |
+| `sessions` | | `{ signIn?, secure? }`, for an engine whose host issues [tokens](../../engines/README.md#tokens): each browser has a session of its own. Or `{ visitor }`, when your front end keeps the sessions itself. See [Sessions](#sessions) |
 | `inspector` | `false` | Whether to serve the [journey inspector](#journey-inspector) under `<basePath>/inspector/` |
 | `editor` | `false` | With `inspector`, whether to offer the [journey editor](#journey-editor) under `<basePath>/inspector/journeys/{id}/edit` |
 | `log` | `console.log` | Receives one line per request, and warnings about views the mapping cannot show |
@@ -167,6 +167,7 @@ createRenderer({ engine, designSystem, sessions: { signIn: 'J-015' } });
 - **Someone else's journey** gives the same page as one that does not exist, with `404`. It says that signing in may help, or, when the person is signed in already, offers to sign out.
 - **Signing out.** The list of journeys has a **Sign out** button when a person is signed in. A page of your own can have one with `<form method="post" action="<basePath>/sign-out">`.
 - **Other sites.** A form on another site cannot start a journey, sign a person in or sign them out: such a request, by its `Sec-Fetch-Site`, is refused with `403`.
+- **Your own sign-in.** When your front end signs people in itself, such as with OpenID Connect, pass `sessions: { visitor }` instead. `visitor(req, res, starting)` returns the `headers` that tell the engine who asks and whether the person has `signedIn`. When `starting` is true, a journey is being started, so give someone without a session one. The renderer then keeps no cookie and shows the same buttons, with **Sign in** on the list of journeys too, but your own code answers `POST <basePath>/sign-in`, whose `return` field is the path to come back to, and `POST <basePath>/sign-out`. Check `return` with `localPath`, which gives null for anything that could lead to another site. [`hosts/web/src/oidc.ts`](../../hosts/web/src/oidc.ts) is a worked example.
 - **Plain HTTP.** Browsers keep `Secure` cookies from `http://localhost`, except Safari. `secure: false` leaves `Secure` and the `__Host-` prefix out, for development only.
 
 Leave `sessions` out when a gateway in front proves who the person is, or when the engine is open to everyone.

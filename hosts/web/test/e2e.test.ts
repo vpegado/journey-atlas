@@ -3,28 +3,18 @@
 // the way htmx does: HX-Request, JSON bodies, and If-Match from the step's hx-headers.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { renderer } from '../src/main.ts';
+import { createDatabase, dropDatabase, startEngine } from './support.ts';
 
-const root = fileURLToPath(new URL('../../../', import.meta.url));
 const ENGINE_PORT = 4199;
 const work = mkdtempSync(join(tmpdir(), 'renderer-e2e-'));
-// With POSTGRES_URL=postgres://user@host:port, as in CI, the database is made on that server with psql.
-const postgresUrl = process.env.POSTGRES_URL;
-const sql = (statement: string) => spawnSync('psql', [`${postgresUrl}/postgres`, '-qXc', statement], { stdio: ['ignore', 'ignore', 'inherit'] });
-const postgres = (...args: string[]) => {
-  if (!postgresUrl) return spawnSync(join(root, 'engines/postgres.sh'), args, { stdio: ['ignore', 'ignore', 'inherit'] });
-  if (args[0] === 'start') return { status: 0 };
-  return sql(args[0] === 'createdb' ? `CREATE DATABASE ${args[1]}` : `DROP DATABASE IF EXISTS ${args.at(-1)} WITH (FORCE)`);
-};
 const database = `atlas_renderer_e2e_${process.pid}`;
 let engine: ChildProcess;
 let server: Server;
@@ -35,37 +25,11 @@ let guardedServer: Server;
 let guardedBase: string;
 const logs: string[] = [];
 
-async function startEngine(port: number, env: Record<string, string>): Promise<ChildProcess> {
-  const child = spawn(process.execPath, ['--conditions=source', 'src/main.ts'], {
-    cwd: join(root, 'hosts/node'),
-    env: {
-      ...process.env,
-      PORT: String(port),
-      WORKERS: '1',
-      DATABASE_URL: postgresUrl
-        ? `${postgresUrl}/${database}`
-        : `postgres://atlas@localhost:${process.env.PGPORT ?? 5432}/${database}?host=${encodeURIComponent(join(root, 'engines/.postgres'))}`,
-      ANALYTICS_LOG: join(work, 'analytics.ndjson'),
-      INSPECTOR: 'true',
-      ...env,
-    },
-    stdio: 'ignore',
-  });
-  for (let i = 0; ; i++) {
-    try {
-      if ((await fetch(`http://localhost:${port}/journeys`, { headers: { Accept: 'application/json' } })).ok) return child;
-    } catch {
-      if (i > 100) throw new Error('engine did not start');
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
-}
-
 before(async () => {
-  assert.equal(postgres('start').status, 0, 'engines/postgres.sh start failed');
-  assert.equal(postgres('createdb', database).status, 0, `createdb ${database} failed`);
-  engine = await startEngine(ENGINE_PORT, { SESSIONS: 'open' });
-  guarded = await startEngine(ENGINE_PORT + 1, { SESSIONS: 'tokens' });
+  createDatabase(database);
+  const env = { ANALYTICS_LOG: join(work, 'analytics.ndjson'), INSPECTOR: 'true' };
+  engine = await startEngine(database, ENGINE_PORT, { ...env, SESSIONS: 'open' });
+  guarded = await startEngine(database, ENGINE_PORT + 1, { ...env, SESSIONS: 'tokens' });
   server = createServer(renderer(`http://localhost:${ENGINE_PORT}`, (l) => logs.push(l), { inspector: true, editor: true }));
   await new Promise<void>((r) => server.listen(0, r));
   base = `http://localhost:${(server.address() as AddressInfo).port}`;
@@ -83,7 +47,7 @@ after(() => {
   const analytics = join(work, 'analytics.ndjson');
   if (process.env.ANALYTICS_OUT && existsSync(analytics)) appendFileSync(process.env.ANALYTICS_OUT, readFileSync(analytics));
   rmSync(work, { recursive: true, force: true });
-  postgres('dropdb', '--force', '--if-exists', database);
+  dropDatabase(database);
 });
 
 const ifMatch = (html: string) => JSON.parse(decode(html.match(/hx-headers="([^"]*)"/)![1]!))['If-Match'] as string;

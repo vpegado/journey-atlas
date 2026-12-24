@@ -35,7 +35,7 @@ class AccessibilityTest {
 
     @Test
     fun theGalleryHasEveryFixture() {
-        assertEquals(172, entries.size)
+        assertEquals(174, entries.size)
     }
 
     @Test

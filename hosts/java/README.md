@@ -16,3 +16,5 @@ java -jar target/journey-atlas-host.jar --validate
 ```
 
 Run it from inside the repository, or set `ATLAS_ROOT` to the repository root, because the default paths are relative to the root. Requires Java 25.
+
+People reach only their own journeys: the host issues [session tokens](../../engines/README.md#tokens), which the renderers carry. To try the API by hand without them, set `SESSIONS=open`.

@@ -30,6 +30,7 @@ JourneyAtlas journeyAtlas() throws SQLException {
             .provider("accounts.balance", ctx -> Map.of("account", accounts.get(ctx.get("accountId"))))
             .databaseUrl(System.getenv("DATABASE_URL"))
             .basePath("/journeys-api")
+            .identify(sessions::callerOf)
             .analytics(JourneyFiles.ndjsonSink("analytics.ndjson"))
             .build();
 }
@@ -57,7 +58,8 @@ A journey that does not validate makes `build()` throw a `JourneyValidationExcep
 | --- | --- | --- |
 | `basePath` | `""` | The path the API is served under |
 | `defaultLocale` | `"en"` | Used when no requested language is supported |
-| `identify` | none | `request -> new Caller(session, user)`, or null: turns sessions on, so people reach only their own instances. See [Sessions and access](../README.md#sessions-and-access) |
+| `identify` | none | Required, unless `open()` is called. `request -> new Caller(session, user)`, or null: turns sessions on, so people reach only their own instances. See [Sessions and access](../README.md#sessions-and-access) |
+| `open()` | not called | In place of `identify`: anyone who can reach the API may use any instance. `build()` throws without one of the two |
 | `access` | `Access::own` | With sessions on, a predicate of an `Access`: who may read and act on an instance |
 | `healthAccess` | none | With sessions on, a predicate of the request: who may read `/health` |
 | `onSignIn` | none | With sessions on, `(request, session) -> headers`: called once a step that signed its session in is saved. The headers go with the answer, such as the token that replaces the old one |

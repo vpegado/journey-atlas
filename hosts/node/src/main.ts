@@ -74,7 +74,7 @@ function sessionOptions(config: Config, tokens: Tokens | null): Partial<EngineOp
       onSignIn: async (_req, session) => ({ 'Journey-Token': await tokens.issue(session.id, session.signedInAt) }),
     };
   }
-  return config.sessions === 'gateway' ? { identify: signedHeader(config.sessionSecret), healthAccess } : {};
+  return config.sessions === 'gateway' ? { identify: signedHeader(config.sessionSecret), healthAccess } : { open: true };
 }
 
 function engineOptions(config: Config, defs: Definitions, tokens: Tokens | null): EngineOptions {

@@ -18,7 +18,7 @@ async function twoProcesses() {
     },
   };
   const providers = { 'profile.lookup': async (ctx: JsonObject) => ({ profile: { displayName: ctx.name ?? null } }) };
-  const host = { journeys: [order, notes], components, copy, services, providers, databaseUrl: db.url, sweepTimers: false, logger: { warn() {}, error() {} } };
+  const host = { journeys: [order, notes], components, copy, services, providers, databaseUrl: db.url, open: true, sweepTimers: false, logger: { warn() {}, error() {} } };
   const a = await createEngine(host);
   const b = await createEngine({ ...host, install: false });
   const done = async () => {

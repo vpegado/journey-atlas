@@ -59,6 +59,7 @@ defmodule JourneyAtlas.LibraryTest do
       opts =
         definitions(state) ++
           [database_url: url, analytics: &send(test, {:analytics, &1}), timer_poll_ms: 100] ++
+          if(context[:engine_opts][:identify], do: [], else: [open: true]) ++
           List.wrap(context[:engine_opts])
 
       start_supervised!({JourneyAtlas, opts})
@@ -151,7 +152,7 @@ defmodule JourneyAtlas.LibraryTest do
   end
 
   test "an engine whose journeys do not validate does not start", %{state: state} do
-    opts = Keyword.put(definitions(state), :services, %{}) ++ [database_url: "postgres://unused"]
+    opts = Keyword.put(definitions(state), :services, %{}) ++ [database_url: "postgres://unused", open: true]
     assert {:error, {:invalid_journeys, errors}} = JourneyAtlas.start_link(opts)
     assert Enum.any?(errors, &(&1 =~ ~s("orders.place" has no implementation)))
   end
@@ -315,9 +316,16 @@ defmodule JourneyAtlas.LibraryTest do
     assert as(conn(:get, path), "s3", "kim").status == 401
   end
 
+  test "a host must choose who may reach an instance", %{state: state} do
+    start = &JourneyAtlas.start_link(definitions(state) ++ &1)
+    assert_raise ArgumentError, ~r/choose who may reach an instance/, fn -> start.([]) end
+    assert_raise ArgumentError, ~r/choose who may reach an instance/, fn -> start.(open: false) end
+    assert_raise ArgumentError, ~r/not both/, fn -> start.(open: true, identify: fn _ -> nil end) end
+  end
+
   test "access rules need identify", %{state: state} do
     for option <- [:access, :health_access],
-        do: assert_raise(ArgumentError, ~r/need :identify/, fn -> JourneyAtlas.start_link(definitions(state) ++ [{option, fn _ -> true end}]) end)
+        do: assert_raise(ArgumentError, ~r/need :identify/, fn -> JourneyAtlas.start_link(definitions(state) ++ [{:open, true}, {option, fn _ -> true end}]) end)
   end
 
   @tag engine: true, engine_opts: [base_path: "/atlas/"]

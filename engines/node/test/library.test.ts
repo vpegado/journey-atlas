@@ -45,6 +45,7 @@ async function withEngine(extra: Partial<EngineOptions>, fn: (atlas: Awaited<Ret
     services: h.services,
     providers: h.providers,
     databaseUrl: db.url,
+    open: true,
     sweepTimers: false,
     analytics: (e) => events.push(e),
     logger: quiet,
@@ -105,7 +106,7 @@ test('validation: providers, onLoadError and the host design system', () => {
 
 test('createEngine refuses journeys that do not validate', async () => {
   await assert.rejects(
-    createEngine({ journeys: [order], components, copy, databaseUrl: 'postgres://unused', logger: quiet }),
+    createEngine({ journeys: [order], components, copy, databaseUrl: 'postgres://unused', open: true, logger: quiet }),
     (e) => e instanceof JourneyValidationError && e.errors.some((m) => m.includes('"orders.place" has no implementation')),
   );
 });

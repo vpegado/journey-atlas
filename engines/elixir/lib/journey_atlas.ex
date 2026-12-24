@@ -13,7 +13,8 @@ defmodule JourneyAtlas do
          services: MyApp.Journeys.services(),
          providers: MyApp.Journeys.providers(),
          database_url: System.fetch_env!("DATABASE_URL"),
-         base_path: "/journeys-api"},
+         base_path: "/journeys-api",
+         identify: &MyApp.Sessions.identify/1},
         {Bandit, plug: MyApp.Router}
       ]
 
@@ -102,7 +103,10 @@ defmodule JourneyAtlas do
       `POST /journeys/:id/states/:state/preview`, which show how journeys work inside. Default false
     * `:identify` - turns sessions on: `fn conn -> %{session: id, user: id | nil} | nil end`, who a
       request comes from, or nil without a valid session. See "Sessions and access" in
-      engines/README.md. Default none, and anyone who can reach the API may use any instance
+      engines/README.md. Required, unless `:open` is true
+    * `:open` - in place of `:identify`, true lets anyone who can reach the API read and act on any
+      instance, as for a demo, or behind something else that decides who may. There is no default: a
+      host chooses
     * `:access` - with sessions on, who may read and act on an instance:
       `fn %{action: :read | :fire, caller: %{session, user}, instance: %{journey, id, session, user}} -> boolean end`.
       Default its own session, and its user in any session
@@ -119,6 +123,16 @@ defmodule JourneyAtlas do
   """
   def start_link(opts) do
     {defs, opts} = Keyword.split(opts, @definitions)
+
+    if !opts[:identify] and opts[:open] != true,
+      do:
+        raise(
+          ArgumentError,
+          "choose who may reach an instance: pass :identify, which turns sessions on, or open: true to let anyone; " <>
+            ~s(see "Sessions and access" in engines/README.md)
+        )
+
+    if opts[:identify] && opts[:open], do: raise(ArgumentError, "pass either :identify or open: true, not both")
 
     if !opts[:identify] and (opts[:access] || opts[:health_access] || opts[:on_sign_in]),
       do: raise(ArgumentError, ":access, :health_access and :on_sign_in need :identify, which turns sessions on")

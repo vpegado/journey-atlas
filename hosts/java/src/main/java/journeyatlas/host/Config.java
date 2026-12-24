@@ -56,7 +56,7 @@ record Config(
     }
 
     private static String sessions(Map<String, String> env) {
-        String sessions = env.getOrDefault("SESSIONS", "").isEmpty() ? "open" : env.get("SESSIONS");
+        String sessions = env.getOrDefault("SESSIONS", "").isEmpty() ? "tokens" : env.get("SESSIONS");
         if (!List.of("open", "tokens", "gateway").contains(sessions)) throw new IllegalArgumentException("SESSIONS must be tokens, gateway or open");
         if (sessions.equals("gateway") == env.getOrDefault("SESSION_SECRET", "").isEmpty()) {
             throw new IllegalArgumentException("SESSIONS=gateway and SESSION_SECRET go together");

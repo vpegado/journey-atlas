@@ -44,6 +44,7 @@ const atlas = await createEngine({
   providers,
   databaseUrl: process.env.DATABASE_URL!,
   basePath: '/journeys-api',
+  identify: (request) => sessionOf(request),     // who asks: { session, user }, or null; see Sessions and access
   analytics: ndjsonSink('analytics.ndjson'),
 });
 
@@ -75,7 +76,8 @@ A journey that names a guard, side effect, provider or component the host has no
 | --- | --- | --- |
 | `basePath` | `""` | The path the API is served under |
 | `defaultLocale` | `"en"` | Used when no requested language is supported |
-| `identify` | none | `(request) => { session, user } \| null`, or a promise of it: turns sessions on, so people reach only their own instances. See [Sessions and access](../README.md#sessions-and-access) |
+| `identify` | none | Required, unless `open` is true. `(request) => { session, user } \| null`, or a promise of it: turns sessions on, so people reach only their own instances. See [Sessions and access](../README.md#sessions-and-access) |
+| `open` | `false` | `true` in place of `identify`: anyone who can reach the API may use any instance. The engine does not start without one of the two |
 | `access` | own instances | With sessions on, `({ action, caller, instance }) => boolean`: who may read and act on an instance |
 | `healthAccess` | none | With sessions on, `(request) => boolean`: who may read `/health` |
 | `onSignIn` | none | With sessions on, `(request, session) => headers`, or a promise of them: called once a step that signed its session in is saved. The headers go with the answer, such as the token that replaces the old one |

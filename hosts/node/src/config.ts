@@ -35,7 +35,7 @@ const fromRoot = (p: string) => (isAbsolute(p) ? p : resolve(ROOT, p));
 const list = (v: string) => v.split(':').filter(Boolean).map(fromRoot);
 
 function sessionsOf(env: Record<string, string | undefined>): Config['sessions'] {
-  const sessions = env.SESSIONS || 'open';
+  const sessions = env.SESSIONS || 'tokens';
   if (sessions !== 'open' && sessions !== 'tokens' && sessions !== 'gateway') throw new Error('SESSIONS must be tokens, gateway or open');
   if ((sessions === 'gateway') !== Boolean(env.SESSION_SECRET)) throw new Error('SESSIONS=gateway and SESSION_SECRET go together');
   return sessions;

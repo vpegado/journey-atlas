@@ -34,7 +34,7 @@ The three hosts in [`hosts/`](../hosts/) read the same environment variables. Pa
 | `DEFAULT_LOCALE` | `en` | Product default locale, used when no requested language is supported |
 | `COVERAGE_FILES` | `conformance/coverage.ndjson` | Colon-separated analytics logs from test runs, for the health dashboard's coverage. Missing files are skipped |
 | `INSPECTOR` | `false` | `true` serves the [inspector](#inspector)'s and the [journey editor](#authoring)'s endpoints |
-| `SESSIONS` | `open` | Who may reach an instance: `tokens`, sessions with [tokens](#tokens) the host issues; `gateway`, sessions a gateway in front of the host vouches for; or `open`, anyone who has its id. See [Sessions and access](#sessions-and-access) |
+| `SESSIONS` | `tokens` | Who may reach an instance: `tokens`, sessions with [tokens](#tokens) the host issues; `gateway`, sessions a gateway in front of the host vouches for; or `open`, anyone who has its id, for trying journeys out. See [Sessions and access](#sessions-and-access) |
 | `SESSION_TTL_MS` | 24 hours | With `SESSIONS=tokens`, how long a token lasts |
 | `SESSION_SECRET` | none | With `SESSIONS=gateway`, the secret the gateway signs the `Journey-Session` header with |
 | `SUPPORTED_APPS` | `design-system/supported.json` | The oldest supported apps, for the hosts' validation only: a journey step they would get as a [fallback](#fallback-steps) fails it, unless the file accepts it. See [Release order](../design-system/README.md#release-order) |
@@ -238,7 +238,12 @@ Errors are `application/problem+json`: `{ "type": "https://atlas.example.com/pro
 
 ### Sessions and access
 
-Without sessions, anyone who can reach the API and has an instance's id can read it and fire its events, and the id is in an address made to be shared. A host turns sessions on by giving the engine `identify`, a function that finds who a request comes from. The two share the work:
+Without sessions, anyone who can reach the API and has an instance's id can read it and fire its events, and the id is in an address made to be shared. So a host must choose, and an engine that is told neither does not start:
+
+- **Sessions**, by giving the engine `identify`, a function that finds who a request comes from. The rest of this section is about them.
+- **Open to anyone**, by giving it `open` (`open: true` in Node and Elixir, `.open()` in Java), as for a demo, or when something in front of the engine already decides who may use each instance.
+
+With sessions, the host and the engine share the work:
 
 - **The host** issues and checks whatever proves a session, such as a token in a cookie or a header a gateway signs, and signs people in. For each request it returns the session's id and, once someone has signed in, the user's id, or nothing when the request has no valid session.
 - **The engine** records which session each instance belongs to, applies the access rule, and records in history which session acted.
@@ -246,6 +251,14 @@ Without sessions, anyone who can reach the API and has an instance's id can read
 The session's id is any text but `system`. It is not a secret, since history shows it, so it must never be the token itself. The user's id is the host's own choice, and must come from a verified sign-in, never from a journey's context.
 
 **Whose an instance is.** An instance belongs to the session it is started in, for good. One started by [`then`](#going-on-to-another-journey) or [`call`](#calling-another-journey) belongs to the session of the instance that led to it, whoever acted. A session has at most one user: the first that `identify` gives it or that signs in is kept, from the session's next request on, and every instance in the session is then that user's. An instance started before sessions were on belongs to no one.
+
+**Turning sessions on where instances already run.** The access rule lets no one reach an instance that belongs to no one, though its timers still fire. Either stay `open` until those instances have finished, or let them be used as before for a while, with a rule of the host's own:
+
+```ts
+access: (request) => request.instance.session === null || ownInstances(request),
+```
+
+In Elixir the instance's `session` is `nil`, and the engine's own rule is `JourneyAtlas.Engine.own_instances/1`; in Java it is null, and the rule is `Access.own`. Anyone with a valid session and such an instance's id can then read it, so take the rule out once they are done.
 
 **The access rule.** A caller may use an instance of their own session, or of any session of the same user, so a journey started on the web can go on in the app. A host can replace the rule with `access`, a function given the `action` (`read` for the representation, history and changes, `fire` for an event), the `caller` and the `instance`, each with its session and user. It is not asked about a request without a valid session, or an instance that does not exist.
 

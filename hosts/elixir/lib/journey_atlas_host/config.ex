@@ -36,7 +36,7 @@ defmodule JourneyAtlasHost.Config do
   end
 
   defp sessions do
-    sessions = if (value = System.get_env("SESSIONS", "")) == "", do: "open", else: value
+    sessions = if (value = System.get_env("SESSIONS", "")) == "", do: "tokens", else: value
     unless sessions in ~w(open tokens gateway), do: raise("SESSIONS must be tokens, gateway or open")
 
     if (sessions == "gateway") != (System.get_env("SESSION_SECRET", "") != ""),

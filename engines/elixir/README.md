@@ -25,6 +25,7 @@ children = [
    providers: %{"accounts.balance" => &MyApp.Accounts.balance/1},
    database_url: System.fetch_env!("DATABASE_URL"),
    base_path: "/journeys-api",
+   identify: &MyApp.Sessions.identify/1,
    analytics: {:file, "log/analytics.ndjson"}},
   MyAppWeb.Endpoint
 ]
@@ -63,7 +64,8 @@ A journey that does not validate stops `JourneyAtlas` from starting, with `{:err
 | --- | --- | --- |
 | `:base_path` | `""` | The path the API is served under |
 | `:default_locale` | `"en"` | Used when no requested language is supported |
-| `:identify` | `nil` | `fn conn -> %{session: id, user: id \| nil} \| nil end`: turns sessions on, so people reach only their own instances. See [Sessions and access](../README.md#sessions-and-access) |
+| `:identify` | `nil` | Required, unless `:open` is true. `fn conn -> %{session: id, user: id \| nil} \| nil end`: turns sessions on, so people reach only their own instances. See [Sessions and access](../README.md#sessions-and-access) |
+| `:open` | `false` | `true` in place of `:identify`: anyone who can reach the API may use any instance. The engine does not start without one of the two |
 | `:access` | own instances | With sessions on, `fn %{action: _, caller: _, instance: _} -> boolean end`: who may read and act on an instance |
 | `:health_access` | none | With sessions on, `fn conn -> boolean end`: who may read `/health` |
 | `:on_sign_in` | none | With sessions on, `fn conn, session -> [{header, value}] end`: called once a step that signed its session in is saved. The headers go with the answer, such as the token that replaces the old one |

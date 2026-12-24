@@ -146,8 +146,16 @@ class SessionsTest {
     }
 
     @Test
+    void aHostMustChooseWhoMayReachAnInstance() {
+        var neither = assertThrows(IllegalStateException.class, () -> builder().databaseUrl("postgres://unused").build());
+        assertTrue(neither.getMessage().contains("choose who may reach an instance"));
+        var both = assertThrows(IllegalStateException.class, () -> builder().databaseUrl("postgres://unused").open().identify(r -> null).build());
+        assertTrue(both.getMessage().contains("not both"));
+    }
+
+    @Test
     void accessRulesNeedIdentify() {
-        assertThrows(IllegalStateException.class, () -> builder().databaseUrl("postgres://unused").access(a -> true).build());
-        assertThrows(IllegalStateException.class, () -> builder().databaseUrl("postgres://unused").healthAccess(r -> true).build());
+        assertThrows(IllegalStateException.class, () -> builder().databaseUrl("postgres://unused").open().access(a -> true).build());
+        assertThrows(IllegalStateException.class, () -> builder().databaseUrl("postgres://unused").open().healthAccess(r -> true).build());
     }
 }

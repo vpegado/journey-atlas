@@ -116,10 +116,14 @@ export interface EngineOptions extends Definitions {
   basePath?: string;
   /**
    * Turns sessions on: finds who a request comes from, or null without a valid session. See
-   * "Sessions and access" in engines/README.md. Default: none, and anyone who can reach the API
-   * may use any instance.
+   * "Sessions and access" in engines/README.md. Required, unless `open` is true.
    */
   identify?: Identify;
+  /**
+   * In place of `identify`, true lets anyone who can reach the API read and act on any instance, as
+   * for a demo, or behind something else that decides who may. There is no default: a host chooses.
+   */
+  open?: boolean;
   /** With sessions on, who may read and act on an instance. Default: its own session, and its user in any session. */
   access?: AccessRule;
   /** With sessions on, whether a request may read the health dashboard. Default: none may. */
@@ -213,6 +217,8 @@ export function unreachable(compiled: Compiled, channel: string, components: str
 
 export async function createEngine(options: EngineOptions): Promise<AtlasEngine> {
   const logger = options.logger ?? console;
+  if (!options.identify && !options.open) throw new Error('choose who may reach an instance: pass identify, which turns sessions on, or open: true to let anyone; see "Sessions and access" in engines/README.md');
+  if (options.identify && options.open) throw new Error('pass either identify or open: true, not both');
   if (!options.identify && (options.access || options.healthAccess || options.onSignIn)) throw new Error('access, healthAccess and onSignIn need identify, which turns sessions on');
   const { journeys, schemas, copy, registry, errors } = compile(options, options);
   if (errors.length) throw new JourneyValidationError(errors);

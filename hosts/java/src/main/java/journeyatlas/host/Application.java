@@ -56,6 +56,8 @@ public class Application {
         } else if (CONFIG.sessions().equals("gateway")) {
             builder.identify(req -> Sessions.read(req.getHeader("Journey-Session"), CONFIG.sessionSecret(), System.currentTimeMillis() / 1000))
                     .healthAccess(req -> CONFIG.inspector());
+        } else {
+            builder.open();
         }
         return builder
                 .databaseUrl(CONFIG.databaseUrl())

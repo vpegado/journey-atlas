@@ -36,6 +36,7 @@ import org.slf4j.LoggerFactory;
  *             .provider("accounts.balance", ctx -> ...)
  *             .databaseUrl(System.getenv("DATABASE_URL"))
  *             .basePath("/journeys-api")
+ *             .identify(request -> sessions.callerOf(request))
  *             .build();
  * }
  * }</pre>
@@ -167,6 +168,7 @@ public final class JourneyAtlas implements AutoCloseable {
         private List<SourceFile> copySources = List.of();
         private Object supportedApps = null;
         private Function<HttpServletRequest, Caller> identify = null;
+        private boolean open = false;
         private Predicate<Access> access = null;
         private Predicate<HttpServletRequest> healthAccess = null;
         private BiFunction<HttpServletRequest, Session, Map<String, String>> onSignIn = null;
@@ -253,11 +255,20 @@ public final class JourneyAtlas implements AutoCloseable {
 
         /**
          * Turns sessions on: finds who a request comes from, or null without a valid session. See
-         * "Sessions and access" in engines/README.md. Default: none, and anyone who can reach the API
-         * may use any instance.
+         * "Sessions and access" in engines/README.md. Required, unless {@link #open} is called.
          */
         public Builder identify(Function<HttpServletRequest, Caller> find) {
             identify = find;
+            return this;
+        }
+
+        /**
+         * In place of {@link #identify}: lets anyone who can reach the API read and act on any
+         * instance, as for a demo, or behind something else that decides who may. There is no
+         * default: a host chooses.
+         */
+        public Builder open() {
+            open = true;
             return this;
         }
 
@@ -421,6 +432,11 @@ public final class JourneyAtlas implements AutoCloseable {
 
         /** Validates the journeys, prepares the database and starts the timer sweeper. */
         public JourneyAtlas build() throws SQLException {
+            if (identify == null && !open) {
+                throw new IllegalStateException("choose who may reach an instance: call identify, which turns sessions on, or open() to let anyone;"
+                        + " see \"Sessions and access\" in engines/README.md");
+            }
+            if (identify != null && open) throw new IllegalStateException("call either identify or open(), not both");
             Compiled c = compile();
             if (!c.errors().isEmpty()) throw new JourneyValidationException(c.errors());
             if (databaseUrl == null) throw new IllegalStateException("databaseUrl is required");

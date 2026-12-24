@@ -16,3 +16,5 @@ mix run --no-halt     # http://localhost:4002
 mix atlas.validate
 mix test              # the repository's journeys compile (does not start the server)
 ```
+
+People reach only their own journeys: the host issues [session tokens](../../engines/README.md#tokens), which the renderers carry. To try the API by hand without them, set `SESSIONS=open`.

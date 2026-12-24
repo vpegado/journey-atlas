@@ -121,7 +121,14 @@ test('a host signs a session in and out itself, and signing out ends its streams
   });
 });
 
+test('a host must choose who may reach an instance', async () => {
+  const unused = { ...options, databaseUrl: 'postgres://unused' };
+  await assert.rejects(createEngine(unused), /choose who may reach an instance/);
+  await assert.rejects(createEngine({ ...unused, open: false }), /choose who may reach an instance/);
+  await assert.rejects(createEngine({ ...unused, open: true, identify: () => null }), /not both/);
+});
+
 test('access rules need identify', async () => {
-  await assert.rejects(createEngine({ ...options, databaseUrl: 'postgres://unused', access: () => true }), /need identify/);
-  await assert.rejects(createEngine({ ...options, databaseUrl: 'postgres://unused', healthAccess: () => true }), /need identify/);
+  await assert.rejects(createEngine({ ...options, databaseUrl: 'postgres://unused', open: true, access: () => true }), /need identify/);
+  await assert.rejects(createEngine({ ...options, databaseUrl: 'postgres://unused', open: true, healthAccess: () => true }), /need identify/);
 });

@@ -21,3 +21,5 @@ npm test            # the repository's journeys compile
 `WORKERS` sets how many processes serve requests, one per CPU by default. They share the port. The primary process creates the tables and stores the journey versions before it starts them, and exactly one worker sweeps timers. `WORKERS=1` runs everything in one process, as `npm run dev` does.
 
 The engine is linked from `engines/node` and runs from its TypeScript source, through the package's `source` export condition, so there is nothing to build.
+
+People reach only their own journeys: the host issues [session tokens](../../engines/README.md#tokens), which the renderers carry. To try the API by hand without them, set `SESSIONS=open`.

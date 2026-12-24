@@ -52,7 +52,7 @@ defmodule JourneyAtlasHost.Application do
 
   # Who may reach an instance; see "Sessions and access" in engines/README.md. The dashboard is for
   # whoever may see how journeys work inside.
-  defp session_options(%{sessions: :open}), do: []
+  defp session_options(%{sessions: :open}), do: [open: true]
 
   defp session_options(%{sessions: :gateway} = config),
     do: [identify: Sessions.signed_header(config.session_secret), health_access: fn _conn -> config.inspector end]

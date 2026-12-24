@@ -123,7 +123,7 @@ class LibraryTest {
     void anEngineWhoseJourneysDoNotValidateDoesNotStart() {
         var e = assertThrows(JourneyValidationException.class,
                 () -> JourneyAtlas.builder().journeys(List.of(Fixture.order())).components(Fixture.components()).copy(Fixture.copy())
-                        .databaseUrl("postgres://unused").build());
+                        .databaseUrl("postgres://unused").open().build());
         assertTrue(e.errors().stream().anyMatch(m -> m.contains("\"orders.place\" has no implementation")));
     }
 
@@ -132,7 +132,7 @@ class LibraryTest {
         Handlers h = new Handlers();
         List<Map<String, Object>> events = new ArrayList<>();
         try (var db = Fixture.throwawayDatabase();
-                JourneyAtlas atlas = h.builder().databaseUrl(db.url()).sweepTimers(false).analytics(events::add).build()) {
+                JourneyAtlas atlas = h.builder().databaseUrl(db.url()).open().sweepTimers(false).analytics(events::add).build()) {
             Engine engine = atlas.engine();
             Instance started = engine.start("T-1", null, "web");
             Instance reviewed = engine.fire("T-1", started.id(), "save", Map.of("name", "Kim"), null, "test");
@@ -163,7 +163,7 @@ class LibraryTest {
     void aProviderWithoutOnLoadErrorFailsTheTransitionAndSavesNothing() throws Exception {
         Handlers h = new Handlers();
         try (var db = Fixture.throwawayDatabase();
-                JourneyAtlas atlas = h.builder().databaseUrl(db.url()).timerPoll(Duration.ofMillis(100)).build()) {
+                JourneyAtlas atlas = h.builder().databaseUrl(db.url()).open().timerPoll(Duration.ofMillis(100)).build()) {
             Engine engine = atlas.engine();
             Instance started = engine.start("T-2", null, "web");
             assertEquals(Map.of("queue", Map.of("position", 1)), started.context());
@@ -196,7 +196,7 @@ class LibraryTest {
                    "ordered": {"type": "final", "outcome": "success", "load": "receipt.fetch"},
                    "over": {"type": "final", "outcome": "abandoned"}}}}""");
         try (var db = Fixture.throwawayDatabase();
-                JourneyAtlas atlas = h.builder().journeys(List.of(caller)).databaseUrl(db.url()).sweepTimers(false).build()) {
+                JourneyAtlas atlas = h.builder().journeys(List.of(caller)).databaseUrl(db.url()).open().sweepTimers(false).build()) {
             Engine engine = atlas.engine();
             Instance started = engine.start("T-4", null, "web");
             Instance waiting = engine.fire("T-4", started.id(), "order", Map.of(), null, "test");
@@ -228,7 +228,7 @@ class LibraryTest {
 
         @Bean
         JourneyAtlas journeyAtlas() throws Exception {
-            return new Handlers().builder().databaseUrl(databaseUrl).basePath("/atlas/").sweepTimers(false).build();
+            return new Handlers().builder().databaseUrl(databaseUrl).open().basePath("/atlas/").sweepTimers(false).build();
         }
     }
 

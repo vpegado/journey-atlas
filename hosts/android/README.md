@@ -16,6 +16,8 @@ cd hosts/android && ./gradlew installDebug
 
 The app talks to `http://10.0.2.2:4001/`; build with `-Patlas.engine=<url>` for another engine. Plain HTTP is allowed to `10.0.2.2` and `localhost` only.
 
+The app keeps its [session's token](../../engines/README.md#tokens) in the app's files, encrypted with the Android Keystore, so an invoice is only this app's until you sign in. With an engine host that has `SESSIONS=open`, it works without.
+
 ## Tests
 
 `./gradlew build` builds the app and runs its tests on the JVM, with Robolectric:

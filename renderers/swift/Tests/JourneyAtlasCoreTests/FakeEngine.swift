@@ -105,10 +105,10 @@ func problem(_ status: Int, _ slug: String, errors: [[String: String]] = []) -> 
 
 struct Offline: Error {}
 
-func client(_ engine: FakeEngine, languages: [String] = ["sv-SE", "en"]) -> EngineClient {
+func client(_ engine: FakeEngine, languages: [String] = ["sv-SE", "en"], sessions: (any SessionStore)? = nil, signIn: String? = nil) -> EngineClient {
   EngineClient(
     configuration: EngineConfiguration(
       engine: URL(string: "https://atlas.example.com")!, languages: { languages }, components: ["Button@1", "Form@3"],
-      client: "com.example.atlas/1.4.0", headers: { ["Authorization": "Bearer t"] }),
+      client: "com.example.atlas/1.4.0", headers: { ["Authorization": "Bearer t"] }, sessions: sessions, signIn: signIn),
     transport: engine)
 }

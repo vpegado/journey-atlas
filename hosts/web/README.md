@@ -6,7 +6,7 @@ This repository's web front end on the [web renderer library](../../renderers/no
 | --- | --- |
 | [`src/main.ts`](src/main.ts) | The design system as the renderer uses it: its mapping, its built `ds.js` and `tokens.css`, and the `ds-action` event its components fire. Starts the renderer on `PORT` in front of `ENGINE_URL`, with the journey inspector when `INSPECTOR=true`, and its editor when `EDITOR=true` too |
 | [`public/atlas-theme.css`](public/atlas-theme.css) | Sets the renderer's `--atlas-*` page style from the design system's tokens |
-| [`test/e2e.test.ts`](test/e2e.test.ts) | J-014 and J-015 end to end, and every state of J-014 to J-019 in the inspector, against the Node engine on a throwaway database, and every state of both in the inspector |
+| [`test/e2e.test.ts`](test/e2e.test.ts) | J-014 and J-015 end to end, sessions, signing in with J-015 and out again, and every state of J-014 to J-019 in the inspector, against the Node engine on a throwaway database, and every state of both in the inspector |
 
 Needs Node 24 (see [`mise.toml`](../../mise.toml)) and a running engine.
 
@@ -24,8 +24,13 @@ npm test            # end to end against the Node engine; needs it installed (ho
 | --- | --- | --- |
 | `ENGINE_URL` | `http://localhost:4001` | The engine's JSON API; the Node engine's default port |
 | `PORT` | `4000` | The renderer's port |
+| `COOKIE_SECURE` | `true` | `false` lets the [session's cookie](../../renderers/node/README.md#sessions) be set over plain HTTP, which Safari needs on `http://localhost`. For development only |
 | `INSPECTOR` | `false` | `true` serves the [journey inspector](../../renderers/node/README.md#journey-inspector) under `/inspector/`. `npm run dev` sets it |
 | `EDITOR` | `false` | With `INSPECTOR=true`, `true` offers the [journey editor](../../renderers/node/README.md#journey-editor) in the inspector. `npm run dev` sets it |
+
+## Sessions
+
+The renderer has [`sessions`](../../renderers/node/README.md#sessions) on, with [J-015](../../journeys/J-015.md) to sign in. In front of an engine host with `SESSIONS=tokens`, each browser reaches only its own journeys: open a journey's address in another browser, and it asks you to sign in. In front of one with `SESSIONS=open`, nothing changes.
 
 ## Journey inspector
 

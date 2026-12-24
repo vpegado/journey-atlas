@@ -154,10 +154,51 @@ export interface PropSchema {
 export class EngineClient {
   readonly base: string;
   readonly fetch: typeof fetch;
+  /** The token of the person this client asks for, with sessions; null for no one's. */
+  token: string | null = null;
+  private tokenChanged: (token: string, signedIn: boolean) => void = () => {};
 
   constructor(base: string, fetchImpl: typeof fetch = fetch) {
     this.base = base.replace(/\/$/, '');
     this.fetch = fetchImpl;
+  }
+
+  /** This client for one person: with their token, and told when the engine's host gives them another, and whether by signing in. */
+  as(token: string | null, changed: (token: string, signedIn: boolean) => void): EngineClient {
+    return Object.assign(Object.create(this) as EngineClient, { token, tokenChanged: changed });
+  }
+
+  /**
+   * Starts an anonymous session, whose token this client then uses. False when the engine's host
+   * issues none, as when it has no sessions; see "Tokens" in engines/README.md.
+   */
+  async startSession(basePath: string): Promise<boolean> {
+    const res = await this.call('POST', `${basePath}/sessions`, { accept: 'application/json' });
+    if (res.status === 404) return false;
+    if (!res.ok) throw new EngineUnavailable(`POST ${basePath}/sessions answered ${res.status}`);
+    this.take(((await res.json()) as { token: string }).token, false);
+    return true;
+  }
+
+  /** Signs the person out: their session ends. */
+  async endSession(basePath: string): Promise<void> {
+    const res = await this.call('DELETE', `${basePath}/sessions/current`, { accept: 'application/json' });
+    await res.body?.cancel();
+    if (!res.ok && res.status !== 404) throw new EngineUnavailable(`DELETE ${basePath}/sessions/current answered ${res.status}`);
+  }
+
+  private take(token: string, signedIn: boolean): void {
+    this.token = token;
+    this.tokenChanged(token, signedIn);
+  }
+
+  /** Whether the engine has a journey with this path or id. */
+  async hasJourney(basePath: string, pathOrId: string): Promise<boolean> {
+    const path = `${basePath}/journeys/${pathOrId}`;
+    const res = await this.call('GET', path, {});
+    await res.body?.cancel();
+    if (!res.ok && res.status !== 404) throw new EngineUnavailable(`GET ${path} answered ${res.status}`);
+    return res.ok;
   }
 
   /** The engine's journeys, at `<basePath>/journeys`. */
@@ -275,7 +316,10 @@ export class EngineClient {
    */
   async changes(path: string, signal: AbortSignal): Promise<Response> {
     try {
-      return await this.fetch(`${this.base}${path}`, { headers: { Accept: 'text/event-stream', 'Journey-Channel': 'web' }, signal });
+      return await this.fetch(`${this.base}${path}`, {
+        headers: { Accept: 'text/event-stream', 'Journey-Channel': 'web', ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
+        signal,
+      });
     } catch (err) {
       throw new EngineUnavailable(`GET ${path}: ${(err as Error).message}`);
     }
@@ -288,17 +332,22 @@ export class EngineClient {
   ): Promise<Response> {
     // The renderer is the web channel: the engine picks web copy variants and records the channel.
     const headers: Record<string, string> = { Accept: opts.accept ?? MEDIA_TYPE, 'Journey-Channel': 'web' };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
     if (opts.components) headers['Journey-Components'] = opts.components;
     if (opts.acceptLanguage) headers['Accept-Language'] = opts.acceptLanguage;
     if (opts.ifMatch) headers['If-Match'] = opts.ifMatch;
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
     try {
-      return await this.fetch(`${this.base}${path}`, {
+      const res = await this.fetch(`${this.base}${path}`, {
         method,
         headers,
         ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
         signal: AbortSignal.timeout(15_000),
       });
+      // The step signed the person in, which replaces their token.
+      const replaced = res.headers.get('journey-token');
+      if (replaced) this.take(replaced, true);
+      return res;
     } catch (err) {
       throw new EngineUnavailable(`${method} ${path}: ${(err as Error).message}`);
     }

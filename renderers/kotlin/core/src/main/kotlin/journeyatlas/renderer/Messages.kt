@@ -8,6 +8,7 @@ package journeyatlas.renderer
 public class Messages(overrides: Map<String, Map<Key, String>> = emptyMap()) {
     public enum class Key {
         Conflict, InvalidInput, GuardFailed, NotAllowed, Finished, NotFound, Unavailable, Offline, Unsupported,
+        SignInNeeded, SessionEnded, NotFoundSignIn, SignIn,
         ContinueInBrowser, UpdateApp, FieldRequired, FieldNumber, FieldDate, FieldInvalid,
     }
 
@@ -41,6 +42,10 @@ public class Messages(overrides: Map<String, Map<Key, String>> = emptyMap()) {
                 Key.NotFound to "We couldn't find this journey.",
                 Key.Unavailable to "The service isn't responding. Try again in a moment.",
                 Key.Offline to "We couldn't reach the service. Check your connection and try again.",
+                Key.SignInNeeded to "You need to sign in to continue.",
+                Key.SessionEnded to "Your session has ended.",
+                Key.NotFoundSignIn to "We couldn't find this journey. If it is yours, sign in to see it.",
+                Key.SignIn to "Sign in",
                 Key.Unsupported to "This step needs a newer version of the app.",
                 Key.ContinueInBrowser to "Continue in the browser",
                 Key.UpdateApp to "Update the app",
@@ -58,6 +63,10 @@ public class Messages(overrides: Map<String, Map<Key, String>> = emptyMap()) {
                 Key.NotFound to "Vi hittade inte resan.",
                 Key.Unavailable to "Tjänsten svarar inte. Försök igen om en stund.",
                 Key.Offline to "Det gick inte att nå tjänsten. Kontrollera anslutningen och försök igen.",
+                Key.SignInNeeded to "Du behöver logga in för att fortsätta.",
+                Key.SessionEnded to "Din session har avslutats.",
+                Key.NotFoundSignIn to "Vi hittade inte resan. Om den är din kan du logga in för att se den.",
+                Key.SignIn to "Logga in",
                 Key.Unsupported to "Det här steget behöver en nyare version av appen.",
                 Key.ContinueInBrowser to "Fortsätt i webbläsaren",
                 Key.UpdateApp to "Uppdatera appen",

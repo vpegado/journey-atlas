@@ -56,7 +56,8 @@ h1 {
   font-size: var(--atlas-font-size-sm, 0.875rem);
   margin-inline-start: var(--atlas-space-2, 0.5rem);
 }
-.journeys button {
+.journeys button,
+.session button {
   min-height: var(--atlas-control-height, 2.75rem);
   padding: 0 var(--atlas-space-5, 1.5rem);
   border: 0;
@@ -67,12 +68,17 @@ h1 {
   font-weight: var(--atlas-font-weight-medium, 500);
   cursor: pointer;
 }
-.journeys button:hover {
+.journeys button:hover,
+.session button:hover {
   background: var(--atlas-color-accent-hover, #2246a8);
 }
-.journeys button:focus-visible {
+.journeys button:focus-visible,
+.session button:focus-visible {
   outline: var(--atlas-focus-width, 3px) solid var(--atlas-color-focus, #2c57cc);
   outline-offset: var(--atlas-focus-offset, 2px);
+}
+.journeys + .session {
+  margin-top: var(--atlas-space-5, 1.5rem);
 }
 /* The renderer's own notices, when the design system's mapping has no Notice component. */
 .atlas-notice {

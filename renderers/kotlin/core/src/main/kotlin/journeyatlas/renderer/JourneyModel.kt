@@ -39,6 +39,10 @@ public data class JourneyState(
      * such as a waiting step with a new status, keeps it, so the view knows when to move focus.
      */
     val stepIdentity: Int = 0,
+    /** With [failure], whether signing in may help: offer [JourneyModel.signIn]. */
+    val signInOffered: Boolean = false,
+    /** Whether the step on screen is the sign-in journey's, on the way back to the instance the person asked for. */
+    val signingIn: Boolean = false,
 ) {
     /** A field's value: what was typed, or else what the context holds at its `bind`. */
     public fun value(bind: String): JsonElement? = typed[bind] ?: step?.context?.at(bind)
@@ -65,6 +69,9 @@ public class JourneyModel(
 
     /** A person's action that arrived while a request was in flight, sent once it is answered. */
     private var pending: Pair<String, Map<String, JsonElement>>? = null
+
+    /** The instance the engine did not let the person see, to come back to once they have signed in. */
+    private var refusedHref: String? = null
 
     /** The newest version the engine announced while a request was in flight. */
     private var behind = 0
@@ -112,38 +119,84 @@ public class JourneyModel(
     // Loading
 
     /** Starts an instance of a journey and shows its first step. */
-    public suspend fun start(journey: String, context: JsonElement? = null): Unit = load { client.start(journey, context) }
+    public suspend fun start(journey: String, context: JsonElement? = null) {
+        refusedHref = null
+        load(null) { client.start(journey, context) }
+    }
 
     /**
      * Shows the instance at a URL, such as one from a deep link. When the cache holds its last step,
      * that shows at once, and then the current one is fetched.
      */
     public suspend fun open(link: String) {
+        refusedHref = null
         val href = client.instanceHref(link)
         val cached = if (current.step == null) cache?.step(client.url(href).toString()) else null
         if (cached != null) {
             show(cached, replacing = true)
             sync()
         } else {
-            load { client.step(href) }
+            load(href) { client.step(href) }
         }
     }
 
-    private suspend fun load(fetch: suspend () -> Step) {
+    /**
+     * Shows the journey that signs a person in, when the engine did not let them see an instance and
+     * [JourneyState.signInOffered] says so. Once they have signed in, the instance shows.
+     */
+    public suspend fun signIn() {
+        val journey = client.configuration.signIn ?: return
+        if (refusedHref == null || current.busy) return
+        load(null) { client.start(journey) }
+    }
+
+    /** Shows what [fetch] gives. [href] is the instance asked for, or null when one is started. */
+    private suspend fun load(href: String?, signedIn: Boolean = false, fetch: suspend () -> Step) {
         _state.update { it.copy(busy = true) }
         try {
             val next = client.shown(fetch())
-            _state.update { it.copy(failure = null) }
+            if (href != null) refusedHref = null
+            _state.update { it.copy(failure = null, signInOffered = false, signingIn = refusedHref != null) }
             reachedEngine()
             show(next, replacing = true)
         } catch (e: EngineException) {
-            _state.update { it.copy(failure = noticeFor(e)) }
+            if (e.isSessionEnded()) cache?.clear()
+            if (href != null) refusedHref = href.takeIf { client.canSignIn && e.isRefusal(afterSignIn = signedIn) }
+            _state.update {
+                it.copy(
+                    // The sign-in journey is done with, whatever came of the instance.
+                    step = if (signedIn) null else it.step,
+                    failure = noticeFor(e, refusedHref != null), signInOffered = refusedHref != null, signingIn = false,
+                )
+            }
         } finally {
             _state.update { it.copy(busy = false) }
         }
     }
 
-    private fun noticeFor(e: EngineException): Notice = when {
+    /** Whether signing in may help: without a session, or for an instance that may be someone else's. */
+    private fun EngineException.isRefusal(afterSignIn: Boolean) =
+        this is EngineException.Refused && (problem.status == 401 || problem.status == 404 && !afterSignIn)
+
+    /** Without a valid session there is no step to show: takes it off the screen, to come back to after signing in. */
+    private fun sessionEnded(step: Step, e: EngineException) {
+        // While signing in, still the instance the person asked for.
+        refusedHref = if (client.canSignIn) refusedHref ?: step.href else null
+        pending = null
+        behind = 0
+        cache?.clear()
+        _state.update {
+            JourneyState(failure = noticeFor(e, client.canSignIn), signInOffered = client.canSignIn, stepIdentity = it.stepIdentity)
+        }
+    }
+
+    private fun EngineException.isSessionEnded() =
+        client.configuration.sessions != null && this is EngineException.Refused && problem.status == 401
+
+    private fun noticeFor(e: EngineException, offered: Boolean = false): Notice = when {
+        e.isSessionEnded() -> (if (offered) Messages.Key.SignInNeeded else Messages.Key.SessionEnded).let { Notice(it, Notice.Tone.Info, text(it)) }
+        offered && e is EngineException.Refused && e.problem.status == 404 ->
+            Notice(Messages.Key.NotFoundSignIn, Notice.Tone.Critical, text(Messages.Key.NotFoundSignIn))
         e is EngineException.Unreachable -> Notice(Messages.Key.Offline, Notice.Tone.Critical, text(Messages.Key.Offline))
         e is EngineException.Refused && e.problem.status == 404 -> Notice(Messages.Key.NotFound, Notice.Tone.Critical, text(Messages.Key.NotFound))
         else -> Notice(Messages.Key.Unavailable, Notice.Tone.Critical, text(Messages.Key.Unavailable))
@@ -182,13 +235,27 @@ public class JourneyModel(
         val href = step.actions[action] ?: return
         if (current.offline && auto) return
         _state.update { it.copy(busy = true) }
+        val back = refusedHref
+        val token = if (back != null) client.token() else null
         val result = try {
             when (val answer = client.send(href, values, step.etag)) {
-                is EventResult.Next -> EventResult.Next(client.shown(answer.step))
+                is EventResult.Next -> {
+                    // The step signed the person in, which replaced the token: back to where they were.
+                    if (back != null && client.token() != token) {
+                        pending = null
+                        return load(back, signedIn = true) { client.step(back) }
+                    }
+                    EventResult.Next(client.shown(answer.step))
+                }
                 is EventResult.Conflict -> EventResult.Conflict(client.shown(answer.step))
-                is EventResult.Refused -> answer
+                is EventResult.Refused -> {
+                    val refused = EngineException.Refused(answer.problem)
+                    if (refused.isSessionEnded()) throw refused
+                    answer
+                }
             }
         } catch (e: EngineException) {
+            if (e.isSessionEnded()) return sessionEnded(step, e)
             val unreachable = e is EngineException.Unreachable
             _state.update {
                 it.copy(
@@ -305,7 +372,9 @@ public class JourneyModel(
             reachedEngine()
             if (fresh.href != shown.href || fresh.etag != shown.etag) show(fresh, replacing = fresh.replaces(shown))
         } catch (e: EngineException) {
-            if (e is EngineException.Unreachable) {
+            if (e.isSessionEnded()) {
+                sessionEnded(shown, e)
+            } else if (e is EngineException.Unreachable) {
                 _state.update { it.copy(offline = true, notice = Notice(Messages.Key.Offline, Notice.Tone.Critical, text(Messages.Key.Offline))) }
             }
         } finally {
@@ -336,6 +405,9 @@ public class JourneyModel(
                 continue
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: EngineException.Refused) {
+                // The session has ended, which the step's own request then says too.
+                sync()
             } catch (_: Exception) {
                 // A dropped connection: try again after a while.
             }

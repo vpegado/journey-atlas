@@ -60,6 +60,21 @@ JourneyView(renderer: renderer, start: "J-014")
 
 `ButtonProps` and `FormProps` here are this repository's generated props, in [`AtlasDesignSystem`](../../design-system/README.md#generated-code-for-ios-and-android); any `Decodable` type works.
 
+### Sessions
+
+When the engine's host issues [tokens](../../engines/README.md#tokens), give the renderer somewhere to keep the app's, and the journey that signs a person in:
+
+```swift
+let renderer = JourneyRenderer(engine: engine, registry: registry, sessions: KeychainSessionStore(), signIn: "J-015")
+```
+
+- **The token.** The first journey the app starts gets an anonymous session, and every request then carries its token. `KeychainSessionStore` keeps it in the Keychain, on this device only. Implement `SessionStore` to keep it elsewhere.
+- **Signing in.** When a journey's step signs the person in, the engine answers with a new token, which replaces the one before.
+- **When the engine does not let the person in**, because their session has ended or the journey may be someone else's, the view says so in place of the step, with a **Sign in** button. It runs the `signIn` journey in the same view, and once the person has signed in, shows the instance they asked for. `onInstance` and `onFinish` say nothing about the sign-in journey. Without `signIn`, the view only says that the session has ended.
+- **Signing out.** `renderer.signOut()` ends the session, and forgets the token and the steps kept in memory. Close the journeys on screen first.
+
+An app that signs people in on its own passes its own `headers` instead, and leaves `sessions` out. Neither the headers nor the token are sent anywhere but to the engine, whatever site a link names.
+
 ### What a component gets
 
 Each registered view gets its decoded props and a `RenderContext`:
@@ -97,6 +112,7 @@ The engine sends a [fallback step](../../engines/README.md#fallback-steps) when 
 | `422 invalid-input` | The same step, with each field's error and everything they typed |
 | `422 guard-failed` | The same step and values: "Some details are missing or not valid." |
 | `409 event-not-allowed`, `409 journey-finished` | The current step, with a notice |
+| `401`, with `sessions` | In place of the step: "You need to sign in to continue." and **Sign in** |
 | `502 invoke-failed` | The current step: "The service isn't responding." |
 | Engine unreachable | The last step with a notice, and its actions disabled until a request gets through |
 

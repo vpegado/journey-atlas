@@ -30,6 +30,11 @@ public final class JourneyModel {
   public private(set) var offline = false
   /// Why no step could be loaded, when none is on screen.
   public private(set) var failure: Notice?
+  /// With `failure`, whether signing in may help: offer ``signIn()``.
+  public private(set) var signInOffered = false
+  /// Whether the step on screen is the sign-in journey's, on the way back to the instance the person
+  /// asked for.
+  public private(set) var signingIn = false
   /// Grows by one each time a new step replaces the one on screen. The same step updated in place,
   /// such as a waiting step with a new status, keeps it, so the view knows when to move focus.
   public private(set) var stepIdentity = 0
@@ -43,6 +48,8 @@ public final class JourneyModel {
   private var edited: [String: JSONValue] = [:]
   /// A person's action that arrived while a request was in flight, sent once it is answered.
   private var pending: (action: String, values: [String: JSONValue])?
+  /// The instance the engine did not let the person see, to come back to once they have signed in.
+  private var refusedHref: String?
   /// The newest version the engine announced while a request was in flight.
   private var behind = 0
 
@@ -89,36 +96,88 @@ public final class JourneyModel {
 
   /// Starts an instance of a journey and shows its first step.
   public func start(journey: String, context: JSONValue? = nil) async {
-    await load { () async throws(EngineError) -> Step in try await self.client.start(journey: journey, context: context) }
+    refusedHref = nil
+    await load(nil) { () async throws(EngineError) -> Step in try await self.client.start(journey: journey, context: context) }
   }
 
   /// Shows the instance at a URL, such as one from a deep link. When the cache holds its last
   /// step, that shows at once, and then the current one is fetched.
   public func open(_ link: String) async {
+    refusedHref = nil
     let href = client.instanceHref(link)
     if step == nil, let cached = cache?.step(for: client.url(href)) {
       show(cached, replacing: true)
       await sync()
       return
     }
-    await load { () async throws(EngineError) -> Step in try await self.client.step(href) }
+    await load(href) { () async throws(EngineError) -> Step in try await self.client.step(href) }
   }
 
-  private func load(_ fetch: @escaping () async throws(EngineError) -> Step) async {
+  /// Shows the journey that signs a person in, when the engine did not let them see an instance and
+  /// `signInOffered` says so. Once they have signed in, the instance shows.
+  public func signIn() async {
+    guard let journey = client.configuration.signIn, refusedHref != nil, !busy else { return }
+    await load(nil) { () async throws(EngineError) -> Step in try await self.client.start(journey: journey) }
+  }
+
+  /// Shows what `fetch` gives. `href` is the instance asked for, or nil when one is started.
+  private func load(_ href: String?, signedIn: Bool = false, _ fetch: @escaping () async throws(EngineError) -> Step) async {
     busy = true
     defer { busy = false }
     do {
       let next = try await client.shown(try await fetch())
+      if href != nil { refusedHref = nil }
       failure = nil
+      signInOffered = false
+      signingIn = refusedHref != nil
       reachedEngine()
       show(next, replacing: true)
     } catch {
-      failure = notice(for: error)
+      if isSessionEnded(error) { cache?.clear() }
+      if let href { refusedHref = client.canSignIn && isRefusal(error, afterSignIn: signedIn) ? href : nil }
+      // The sign-in journey is done with, whatever came of the instance.
+      if signedIn { step = nil }
+      failure = notice(for: error, offered: refusedHref != nil)
+      signInOffered = refusedHref != nil
+      signingIn = false
     }
   }
 
-  private func notice(for error: EngineError) -> Notice {
+  /// Whether signing in may help: without a session, or for an instance that may be someone else's.
+  private func isRefusal(_ error: EngineError, afterSignIn: Bool) -> Bool {
+    guard case .problem(let p) = error else { return false }
+    return p.status == 401 || (p.status == 404 && !afterSignIn)
+  }
+
+  private func isSessionEnded(_ error: EngineError) -> Bool {
+    guard client.configuration.sessions != nil, case .problem(let p) = error else { return false }
+    return p.status == 401
+  }
+
+  /// Without a valid session there is no step to show: takes it off the screen, to come back to after
+  /// signing in.
+  private func sessionEnded(_ shown: Step, _ error: EngineError) {
+    // While signing in, still the instance the person asked for.
+    refusedHref = client.canSignIn ? refusedHref ?? shown.href : nil
+    failure = notice(for: error, offered: client.canSignIn)
+    signInOffered = client.canSignIn
+    signingIn = false
+    pending = nil
+    behind = 0
+    cache?.clear()
+    step = nil
+    notice = nil
+    fieldErrors = [:]
+    edited = [:]
+    offline = false
+  }
+
+  private func notice(for error: EngineError, offered: Bool = false) -> Notice {
     switch error {
+    case _ where isSessionEnded(error):
+      Notice(key: offered ? .signInNeeded : .sessionEnded, tone: .info, text: text(offered ? .signInNeeded : .sessionEnded))
+    case .problem(let p) where offered && p.status == 404:
+      Notice(key: .notFoundSignIn, tone: .critical, text: text(.notFoundSignIn))
     case .unreachable: Notice(key: .offline, tone: .critical, text: text(.offline))
     case .problem(let p) where p.status == 404: Notice(key: .notFound, tone: .critical, text: text(.notFound))
     default: Notice(key: .unavailable, tone: .critical, text: text(.unavailable))
@@ -162,15 +221,30 @@ public final class JourneyModel {
     }
     guard let current = step, let href = current.actions[action], !offline || !auto else { return }
     busy = true
+    let back = refusedHref
+    let token = back == nil ? nil : await client.token()
     let result: EventResult
-    do {
+    do throws(EngineError) {
       switch try await client.send(href, values: values, etag: current.etag) {
-      case .step(let next): result = .step(try await client.shown(next))
+      case .step(let next):
+        // The step signed the person in, which replaced the token: back to where they were.
+        if let back, await client.token() != token {
+          pending = nil
+          await load(back, signedIn: true) { () async throws(EngineError) -> Step in try await self.client.step(back) }
+          return
+        }
+        result = .step(try await client.shown(next))
       case .conflict(let next): result = .conflict(try await client.shown(next))
-      case .problem(let problem): result = .problem(problem)
+      case .problem(let problem):
+        if isSessionEnded(.problem(problem)) { throw .problem(problem) }
+        result = .problem(problem)
       }
     } catch {
       busy = false
+      if isSessionEnded(error) {
+        sessionEnded(current, error)
+        return
+      }
       offline = error.isUnreachable
       notice = error.isUnreachable ? Notice(key: .offline, tone: .critical, text: text(.offline)) : notice(for: error)
       return
@@ -274,7 +348,9 @@ public final class JourneyModel {
       reachedEngine()
       if current.href != shown.href || current.etag != shown.etag { show(current, replacing: replaces(current, shown)) }
     } catch {
-      if error.isUnreachable {
+      if isSessionEnded(error) {
+        sessionEnded(shown, error)
+      } else if error.isUnreachable {
         offline = true
         notice = Notice(key: .offline, tone: .critical, text: text(.offline))
       }
@@ -298,6 +374,9 @@ public final class JourneyModel {
           if step?.finished == true { return }
           if step?.href != href { continue following }
         }
+      } catch let refused as StreamRefused where refused.status == 401 {
+        // The session has ended, which the step's own request then says too.
+        await sync()
       } catch {}
       try? await Task.sleep(for: wait)
       wait = min(wait * 2, .seconds(30))
@@ -326,6 +405,9 @@ public final class StepCache {
   public nonisolated init() {}
 
   public func step(for url: URL) -> Step? { steps[url] }
+
+  /// Forgets every step, as when a person signs out.
+  public func clear() { steps = [:] }
 
   func store(_ step: Step, at url: URL) {
     guard !step.href.isEmpty else { return }

@@ -12,6 +12,9 @@ public class StepCache {
     /** The last step shown for the instance at this URL. */
     public fun step(url: String): Step? = steps[url]
 
+    /** Forgets every step, as when a person signs out. */
+    public fun clear(): Unit = steps.clear()
+
     internal fun store(url: String, step: Step) {
         steps[url] = step
     }

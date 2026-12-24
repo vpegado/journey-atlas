@@ -12,7 +12,9 @@ struct SampleApp: App {
   /// at localhost.
   private let renderer = JourneyRenderer(
     engine: URL(string: ProcessInfo.processInfo.environment["ATLAS_ENGINE"] ?? "http://localhost:4001/")!,
-    registry: .atlas
+    registry: .atlas,
+    sessions: KeychainSessionStore(),
+    signIn: "J-015"
   )
 
   var body: some Scene {

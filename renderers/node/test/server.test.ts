@@ -424,3 +424,123 @@ test('a caller that has not gone on from a journey that ended is unavailable, no
     app.close();
   }
 });
+
+/** An engine whose host issues tokens: `t1`, `t2` and so on, where only `t1` may see T-1's `i1`. */
+function guardedEngine(calls: string[]): EngineClient {
+  let issued = 0;
+  const problem = (status: number, slug: string) =>
+    new Response(JSON.stringify({ type: `https://atlas.example.com/problems/${slug}`, title: slug, status }), { status, headers: { 'Content-Type': 'application/problem+json' } });
+  const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': MEDIA, 'Content-Language': 'en', ETag: '"v1"', ...headers } });
+  return new EngineClient('http://engine.test', async (input, init) => {
+    const path = new URL(String(input)).pathname.replace('/atlas/journeys/test', '/atlas/journeys/T-1');
+    const token = new Headers(init?.headers).get('authorization')?.replace('Bearer ', '') ?? null;
+    calls.push(`${init?.method ?? 'GET'} ${path} ${token ?? '-'}`);
+    if (path === '/atlas/sessions') return new Response(JSON.stringify({ token: `t${++issued}` }), { status: 201 });
+    if (path === '/atlas/sessions/current') return new Response(null, { status: 204 });
+    if (path === '/atlas/journeys') return json(200, { journeys: [] });
+    if (path === '/atlas/journeys/T-1') return json(200, { id: 'T-1', stages: [] });
+    if (!path.startsWith('/atlas/journeys/T-1/') && !path.includes('/instances/')) return problem(404, 'not-found');
+    if (!token || token === 'ended') return problem(401, 'no-session');
+    if (path.endsWith('/instances')) return json(201, step, { Location: step.links.self.href });
+    if (path.endsWith('/events/save')) return json(200, step, { 'Journey-Token': 'signed-in' });
+    return path === '/atlas/journeys/T-1/instances/i1' && token === 't1' ? json(200, step) : problem(404, 'not-found');
+  });
+}
+
+const guarded = (calls: string[], sessions: RendererOptions['sessions'] = { signIn: 'T-1', secure: false }) =>
+  createRenderer({ engine: guardedEngine(calls), designSystem: DESIGN_SYSTEM, basePath: '/atlas/', log: () => {}, ...(sessions ? { sessions } : {}) });
+const post = (url: string, headers: Record<string, string> = {}, body: string | URLSearchParams = '') => fetch(url, { method: 'POST', redirect: 'manual', headers, body });
+
+test('with sessions, each request to the engine is made as the person the cookie names', async () => {
+  const calls: string[] = [];
+  const app = await serve(guarded(calls));
+  try {
+    const started = await post(`${app.base}/atlas/journeys/T-1/instances`);
+    assert.equal(started.headers.get('set-cookie'), 'journey-session=0.t1; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax');
+    assert.equal((await fetch(`${app.base}/atlas/test/i1/details`, { headers: { Cookie: 'a=b; journey-session=0.t1' } })).status, 200);
+    // One person's token is never used for the next.
+    assert.equal((await fetch(`${app.base}/atlas/test/i1/details`)).status, 401);
+    // A cookie that is not one of the renderer's is none.
+    for (const Cookie of ['journey-session=t1', 'journey-session=0.', 'journey-session=0.t1 x', 'xjourney-session=0.t1']) {
+      assert.equal((await fetch(`${app.base}/atlas/test/i1/details`, { headers: { Cookie } })).status, 401, Cookie);
+    }
+    assert.deepEqual(calls.slice(0, 3), ['POST /atlas/sessions -', 'POST /atlas/journeys/T-1/instances t1', 'GET /atlas/journeys/T-1/instances/i1 t1']);
+    // A session that has ended is replaced once a journey is started.
+    calls.length = 0;
+    const again = await post(`${app.base}/atlas/journeys/T-1/instances`, { Cookie: 'journey-session=1.ended' });
+    assert.match(again.headers.get('set-cookie')!, /^journey-session=0\.t2;/);
+    assert.deepEqual(calls, ['POST /atlas/journeys/T-1/instances ended', 'POST /atlas/sessions ended', 'POST /atlas/journeys/T-1/instances t2']);
+  } finally {
+    app.close();
+  }
+});
+
+test('signing in goes back only to a page of this site', async () => {
+  const app = await serve(guarded([]));
+  const signIn = (back: string) => post(`${app.base}/atlas/sign-in`, {}, new URLSearchParams({ return: back }));
+  const act = (cookie: string, headers: Record<string, string> = { 'HX-Request': 'true' }) =>
+    post(`${app.base}/atlas/journeys/T-1/instances/i1/events/save`, { 'Content-Type': 'application/json', Cookie: `journey-session=0.t1; ${cookie}`, ...headers }, '{}');
+  try {
+    const asked = await signIn('/atlas/test/i1/details');
+    assert.equal(asked.headers.get('location'), '/atlas/test/i1/details');
+    assert.match(asked.headers.getSetCookie()[1]!, /^journey-return=\/atlas\/test\/i1\/details; Path=\/; Max-Age=900; HttpOnly/);
+    const back = await act('journey-return=/atlas/test/i1/details');
+    assert.equal(back.headers.get('hx-redirect'), '/atlas/test/i1/details');
+    assert.deepEqual(back.headers.getSetCookie().map((c) => c.split(';')[0]), ['journey-session=1.signed-in', 'journey-return=']);
+    assert.equal((await act('journey-return=/atlas/test/i1', {})).status, 303);
+    for (const bad of ['//evil.example/x', '/\\evil.example/x', 'https://evil.example', '/a b', '/a\r\nX: y', '']) {
+      assert.ok(!(await signIn(bad)).headers.getSetCookie().some((c) => c.startsWith('journey-return')), JSON.stringify(bad));
+    }
+    for (const bad of ['//evil.example/x', '/\\evil.example/x', 'https://evil.example']) {
+      const stayed = await act(`journey-return=${bad}`);
+      assert.equal(stayed.headers.get('hx-redirect'), null, bad);
+      assert.ok((await stayed.text()).includes('data-state="edit"'));
+    }
+  } finally {
+    app.close();
+  }
+});
+
+test('another site cannot start a journey, sign someone in or sign them out', async () => {
+  const calls: string[] = [];
+  const app = await serve(guarded(calls));
+  try {
+    for (const path of ['journeys/T-1/instances', 'sign-in', 'sign-out']) {
+      const refused = await post(`${app.base}/atlas/${path}`, { 'Sec-Fetch-Site': 'cross-site' });
+      assert.equal(refused.status, 403, path);
+      assert.equal(refused.headers.get('set-cookie'), null, path);
+    }
+    assert.deepEqual(calls, []);
+    assert.equal((await post(`${app.base}/atlas/sign-out`, { 'Sec-Fetch-Site': 'same-origin', Cookie: 'journey-session=1.t1' })).status, 303);
+    assert.deepEqual(calls, ['DELETE /atlas/sessions/current t1']);
+  } finally {
+    app.close();
+  }
+});
+
+test('with sessions, a host\'s own paths stay the host\'s, and a journey\'s are the renderer\'s', async () => {
+  const app = await serve(guarded([]), true);
+  try {
+    for (const Cookie of ['', 'journey-session=0.t2']) {
+      assert.equal(await (await fetch(`${app.base}/atlas/products/42`, { headers: { Cookie } })).text(), 'the host app');
+      assert.ok((await (await fetch(`${app.base}/atlas/test/i1`, { headers: { Cookie } })).text()).includes('action="/atlas/sign-in"'));
+    }
+    // Signed in already, so what is not theirs offers to sign out instead.
+    const html = await (await fetch(`${app.base}/atlas/test/i1`, { headers: { Cookie: 'journey-session=1.t2' } })).text();
+    assert.ok(html.includes('action="/atlas/sign-out"') && !html.includes('sign-in'));
+  } finally {
+    app.close();
+  }
+});
+
+test('without a sign-in journey, someone whose session has ended is told so', async () => {
+  const app = await serve(guarded([], { secure: false }));
+  try {
+    const html = await (await fetch(`${app.base}/atlas/test/i1`)).text();
+    assert.ok(html.includes('Your session has ended.') && !html.includes('<form'));
+    assert.equal((await post(`${app.base}/atlas/sign-in`)).status, 404);
+  } finally {
+    app.close();
+  }
+});

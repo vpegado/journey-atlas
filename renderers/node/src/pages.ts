@@ -168,8 +168,8 @@ ${workspace ? body : `<main>${body}</main>`}
     return page(stepTitle(rep), step.locale, stepSection(rep, step));
   }
 
-  /** The start page: every journey the engine serves, each with a button that starts it. */
-  function journeyListPage(journeys: JourneySummary[], locale: string): string {
+  /** The start page: every journey the engine serves, each with a button that starts it, and one to sign out for someone who is signed in. */
+  function journeyListPage(journeys: JourneySummary[], locale: string, signedIn = false): string {
     const items = journeys
       .map(
         (j) => `<li><form method="post" action="${base}/journeys/${encodeURIComponent(j.id)}/instances">
@@ -178,7 +178,20 @@ ${workspace ? body : `<main>${body}</main>`}
 </form></li>`,
       )
       .join('\n');
-    return page(text('journeys', locale), locale, `<h1>${escapeHtml(text('journeys', locale))}</h1>\n<ul class="journeys">\n${items}\n</ul>`);
+    return page(text('journeys', locale), locale, `<h1>${escapeHtml(text('journeys', locale))}</h1>\n<ul class="journeys">\n${items}\n</ul>${signedIn ? `\n${sessionForm('signOut', locale)}` : ''}`);
+  }
+
+  /** A button that signs the person in, and brings them back to a path, or signs them out. */
+  function sessionForm(action: 'signIn' | 'signOut', locale: string, path?: string): string {
+    const back = path === undefined ? '' : `<input type="hidden" name="return" value="${attr(path)}">`;
+    return `<form class="session" method="post" action="${base}/${action === 'signIn' ? 'sign-in' : 'sign-out'}">${back}<button type="submit">${escapeHtml(text(action, locale))}</button></form>`;
+  }
+
+  /** In place of a step the person may not see: why, and what they can do about it. */
+  function refusedSection(key: MessageKey, locale: string, offer: 'signIn' | 'signOut' | null, path: string): string {
+    const form = offer === 'signIn' ? sessionForm('signIn', locale, path) : offer ? sessionForm('signOut', locale) : '';
+    const tone = key === 'signInNeeded' || key === 'sessionEnded' ? 'info' : 'critical';
+    return `<section id="journey" lang="${attr(locale)}">${offlineTemplate(locale)}${renderNotice(tone, text(key, locale), context(locale), ' data-step')}${form}</section>`;
   }
 
   /** A notice on its own, as a fragment, for when there is no step to show. */
@@ -190,5 +203,5 @@ ${workspace ? body : `<main>${body}</main>`}
     return page(text(key, locale), locale, noticeSection(key, locale));
   }
 
-  return { stepSection, page, stepPage, journeyListPage, noticeSection, errorPage };
+  return { stepSection, page, stepPage, journeyListPage, noticeSection, refusedSection, errorPage };
 }

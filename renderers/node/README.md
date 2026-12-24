@@ -45,6 +45,7 @@ The handler also works as Express-style middleware: paths that are not the rende
 | `basePath` | `""` | The engine's base path. The renderer serves the same paths as the engine, so every link in the engine's answers is a page here; mount it at the same base path |
 | `messages` | | More languages, or other text, for the renderer's own messages; see [Messages](#messages) |
 | `journeyList` | `true` | Whether `<basePath>/` lists the engine's journeys, each with a Start button |
+| `sessions` | | `{ signIn?, secure? }`, for an engine whose host issues [tokens](../../engines/README.md#tokens): each browser has a session of its own; see [Sessions](#sessions) |
 | `inspector` | `false` | Whether to serve the [journey inspector](#journey-inspector) under `<basePath>/inspector/` |
 | `editor` | `false` | With `inspector`, whether to offer the [journey editor](#journey-editor) under `<basePath>/inspector/journeys/{id}/edit` |
 | `log` | `console.log` | Receives one line per request, and warnings about views the mapping cannot show |
@@ -97,6 +98,8 @@ People see an instance at its address, `/{journey path}/{instance}/{stage}`, suc
 | `GET /journeys/{id}/instances/{iid}` | The current step as its `<section>` alone for htmx (`HX-Request: true`), which the page fetches when the instance changes elsewhere. A page redirects (`302`) to the instance's address |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Forwards the JSON body and `If-Match` to the engine and returns the next step |
 | `GET /journeys/{id}/instances/{iid}/changes` | Passes the engine's change stream on, and closes it when the browser goes |
+| `POST /sign-in` | With `sessions` and its `signIn`: starts the sign-in journey, and remembers the page in the form's `return` to come back to |
+| `POST /sign-out` | With `sessions`: ends the session on the engine, forgets the cookie and goes to the list of journeys |
 | `GET /inspector/…` | The [journey inspector](#journey-inspector)'s pages, with the `inspector` option |
 | `GET /assets/…` | The design system's assets, and under `/assets/renderer/` htmx, idiomorph and the files in `public/` |
 | `GET /healthz` | `ok` |
@@ -145,10 +148,28 @@ The step is shown again, as a `200` for htmx because htmx swaps only successful 
 | `422 invalid-input` | The same step, with each field's error in their language and everything they typed |
 | `422 guard-failed` | The same step and values: "Some details are missing or not valid." |
 | `409 event-not-allowed`, `409 journey-finished` | The current step, with a notice |
+| `401`, with `sessions` | In place of the step: "You need to sign in to continue." and a **Sign in** button |
 | `502 invoke-failed` | The current step: "The service isn't responding." |
 | Engine unreachable | A notice in place of the step (`502` for a full page) |
 
 The texts are the renderer's own; see [Messages](#messages).
+
+## Sessions
+
+When the engine's host issues [tokens](../../engines/README.md#tokens), pass `sessions`, and only the person whose journey it is can see it:
+
+```ts
+createRenderer({ engine, designSystem, sessions: { signIn: 'J-015' } });
+```
+
+- **The cookie.** The first journey a browser starts gets an anonymous session. Its token is in the cookie `__Host-journey-session`, which is `HttpOnly`, `Secure` and `SameSite=Lax`, so no script can read it, and it never appears in a page. The renderer keeps no sessions itself, so any number of them can run side by side. The cookie outlives the token: how long a session lasts is the engine's host's choice.
+- **Signing in.** When a journey's step signs the person in, the engine answers with a new token, which replaces the one in the cookie. With `signIn`, the journey that does it, by its id or path, a person the engine does not let in is offered a **Sign in** button, and comes back to the page they asked for afterwards. Without it they are only told that the session has ended.
+- **Someone else's journey** gives the same page as one that does not exist, with `404`. It says that signing in may help, or, when the person is signed in already, offers to sign out.
+- **Signing out.** The list of journeys has a **Sign out** button when a person is signed in. A page of your own can have one with `<form method="post" action="<basePath>/sign-out">`.
+- **Other sites.** A form on another site cannot start a journey, sign a person in or sign them out: such a request, by its `Sec-Fetch-Site`, is refused with `403`.
+- **Plain HTTP.** Browsers keep `Secure` cookies from `http://localhost`, except Safari. `secure: false` leaves `Secure` and the `__Host-` prefix out, for development only.
+
+Leave `sessions` out when a gateway in front proves who the person is, or when the engine is open to everyone.
 
 ## Journey inspector
 

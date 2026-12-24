@@ -5,6 +5,7 @@ import Foundation
 public struct Messages: Sendable {
   public enum Key: String, Sendable, CaseIterable {
     case conflict, invalidInput, guardFailed, notAllowed, finished, notFound, unavailable, offline, unsupported,
+      signInNeeded, sessionEnded, notFoundSignIn, signIn,
       continueInBrowser, updateApp, fieldRequired = "field.required", fieldNumber = "field.number", fieldDate = "field.date",
       fieldInvalid = "field.invalid"
   }
@@ -19,6 +20,10 @@ public struct Messages: Sendable {
       .notFound: "We couldn't find this journey.",
       .unavailable: "The service isn't responding. Try again in a moment.",
       .offline: "We couldn't reach the service. Check your connection and try again.",
+      .signInNeeded: "You need to sign in to continue.",
+      .sessionEnded: "Your session has ended.",
+      .notFoundSignIn: "We couldn't find this journey. If it is yours, sign in to see it.",
+      .signIn: "Sign in",
       .unsupported: "This step needs a newer version of the app.",
       .continueInBrowser: "Continue in the browser",
       .updateApp: "Update the app",
@@ -36,6 +41,10 @@ public struct Messages: Sendable {
       .notFound: "Vi hittade inte resan.",
       .unavailable: "Tjänsten svarar inte. Försök igen om en stund.",
       .offline: "Det gick inte att nå tjänsten. Kontrollera anslutningen och försök igen.",
+      .signInNeeded: "Du behöver logga in för att fortsätta.",
+      .sessionEnded: "Din session har avslutats.",
+      .notFoundSignIn: "Vi hittade inte resan. Om den är din kan du logga in för att se den.",
+      .signIn: "Logga in",
       .unsupported: "Det här steget behöver en nyare version av appen.",
       .continueInBrowser: "Fortsätt i webbläsaren",
       .updateApp: "Uppdatera appen",

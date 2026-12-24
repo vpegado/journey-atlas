@@ -64,7 +64,33 @@ export interface RendererOptions {
    * It needs the inspector and the engine's authoring endpoints. Default false.
    */
   editor?: boolean;
+  /**
+   * For an engine whose host issues session tokens; see "Tokens" in engines/README.md. The renderer
+   * keeps each person's token in a cookie no script can read, starts an anonymous session when a
+   * journey is started without one, and shows a step that offers to sign in where the engine lets no
+   * one in. With an engine whose host issues none, nothing changes. Default: no sessions.
+   */
+  sessions?: SessionOptions;
   log?: (line: string) => void;
+}
+
+export interface SessionOptions {
+  /** The journey that signs a person in, by its id or path, such as `J-015`. Without it, no one is offered to. */
+  signIn?: string;
+  /**
+   * Whether the cookies are only for HTTPS, as they must be in production. Browsers count
+   * `http://localhost` as secure, except Safari. Default true.
+   */
+  secure?: boolean;
+}
+
+/** Whoever a request comes from: the engine as they may use it, and where they were going when asked to sign in. */
+interface Visitor {
+  api: EngineClient;
+  /** Whether they have signed in, as far as the renderer knows: the session may have ended since. */
+  signedIn: boolean;
+  /** The path to go back to once signed in, which is then forgotten; null for none. */
+  signedInFrom: () => string | null;
 }
 
 /** For `node:http` (`createServer(handler)`) or Express-style middleware, which passes `next`. */
@@ -95,6 +121,21 @@ const ADDRESS = /^\/([^/]+)\/([^/]+)(?:\/([^/]+))?$/;
 /** First path segments the renderer serves other things under, which no journey path may be. */
 const RESERVED = new Set(['journeys', 'inspector', 'assets']);
 
+
+/** A path to go back to: on this site, with nothing a browser could read as another one. */
+const LOCAL_PATH = /^(?:\/[\w.%~-]+)+$/;
+/** How long a cookie lasts: as long as browsers keep one, since the engine's host decides when a token expires. */
+const COOKIE_DAYS = 400;
+/** How long someone who was asked to sign in is taken back to where they were. */
+const RETURN_SECONDS = 15 * 60;
+
+function readCookie(req: IncomingMessage, name: string): string | null {
+  for (const pair of (req.headers.cookie ?? '').split(';')) {
+    const at = pair.indexOf('=');
+    if (at > 0 && pair.slice(0, at).trim() === name) return pair.slice(at + 1).trim();
+  }
+  return null;
+}
 
 const CONTENT_TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
@@ -144,8 +185,31 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
   const base = (opts.basePath ?? '').replace(/\/+$/, '');
   const ds = opts.designSystem;
   const messages = new Messages(opts.messages);
+  const sessions = opts.sessions ?? null;
+  // The prefix makes a browser refuse one set by another subdomain or without HTTPS.
+  const secure = sessions?.secure ?? true;
+  const cookieName = (name: string) => `${secure ? '__Host-' : ''}${name}`;
+  const setCookie = (res: ServerResponse, name: string, value: string, seconds: number) =>
+    res.appendHeader('Set-Cookie', `${cookieName(name)}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+
+  /** Who a request comes from: the cookie holds their token after `1.` when they have signed in, or `0.`. */
+  const visitorOf = (req: IncomingMessage, res: ServerResponse): Visitor => {
+    if (!sessions) return { api: engine, signedIn: false, signedInFrom: () => null };
+    const [, mark, token = null] = /^([01])\.([\w.~+/=-]+)$/.exec(readCookie(req, cookieName('journey-session')) ?? '') ?? [];
+    return {
+      api: engine.as(token, (now, signedIn) => setCookie(res, 'journey-session', `${signedIn ? 1 : 0}.${now}`, COOKIE_DAYS * 24 * 3600)),
+      signedIn: mark === '1',
+      signedInFrom: () => {
+        const path = readCookie(req, cookieName('journey-return'));
+        if (path === null) return null;
+        setCookie(res, 'journey-return', '', 0);
+        return LOCAL_PATH.test(path) ? path : null;
+      },
+    };
+  };
+
   const pickLocale = (acceptLanguage: string | undefined) => messages.pick(acceptLanguage);
-  const { errorPage, journeyListPage, noticeSection, page, stepPage, stepSection } = createPages({
+  const { errorPage, journeyListPage, noticeSection, page, refusedSection, stepPage, stepSection } = createPages({
     mapping: ds.mapping,
     messages,
     base,
@@ -181,7 +245,7 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
    * when the links lead back to an instance already seen, follows them again after a moment; null
    * when they still do after a few times.
    */
-  const follow = async (rep: Representation, acceptLanguage: string | undefined): Promise<{ href: string; found: EngineResult } | null> => {
+  const follow = async (api: EngineClient, rep: Representation, acceptLanguage: string | undefined): Promise<{ href: string; found: EngineResult } | null> => {
     const seen = new Set([rep.links.self?.href]);
     const waits = [...RETURN_WAITS_MS];
     let href = leadsTo(rep)!;
@@ -193,7 +257,7 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
         seen.clear();
       }
       seen.add(href);
-      const found = await engine.get(href, acceptLanguage);
+      const found = await api.get(href, acceptLanguage);
       const onwards = found.kind === 'ok' ? leadsTo(found.rep) : undefined;
       if (!onwards) return { href, found };
       href = onwards;
@@ -205,12 +269,12 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
    * browser's back button gives: leaves that journey by its step's own `back`, when it offers one,
    * and answers with the instance as it then is.
    */
-  const leaveCall = async (waiting: EngineResult & { kind: 'ok' }, acceptLanguage: string | undefined) => {
-    const called = (await follow(waiting.rep, acceptLanguage))?.found;
+  const leaveCall = async (api: EngineClient, waiting: EngineResult & { kind: 'ok' }, acceptLanguage: string | undefined) => {
+    const called = (await follow(api, waiting.rep, acceptLanguage))?.found;
     const back = called?.kind === 'ok' ? called.rep.actions.back : undefined;
     if (called?.kind !== 'ok' || !back) return waiting;
-    await engine.post(back.href, {}, { acceptLanguage, ifMatch: called.etag });
-    const now = await engine.get(waiting.rep.links.self!.href, acceptLanguage);
+    await api.post(back.href, {}, { acceptLanguage, ifMatch: called.etag });
+    const now = await api.get(waiting.rep.links.self!.href, acceptLanguage);
     return now.kind === 'ok' ? now : waiting;
   };
 
@@ -247,20 +311,20 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
    * offers that event: the answer, or null when the stage has no such event, the step does not
    * offer it, or the engine refuses it.
    */
-  const enterStage = async (rep: Representation, etag: string, stage: string, acceptLanguage: string | undefined) => {
+  const enterStage = async (api: EngineClient, rep: Representation, etag: string, stage: string, acceptLanguage: string | undefined) => {
     const enter = (await stagesOf(rep)).find((s) => s.id === stage)?.enter;
     const action = enter && rep.actions[enter.event];
     if (!enter || !action) return null;
-    const moved = await engine.post(action.href, enter.values ?? {}, { acceptLanguage, ifMatch: etag });
+    const moved = await api.post(action.href, enter.values ?? {}, { acceptLanguage, ifMatch: etag });
     return moved.kind === 'ok' ? moved : null;
   };
 
   /** A step as a page or, for htmx, as the section that replaces the current one. */
-  const sendStep = async (res: ServerResponse, htmx: boolean, rep: Representation, opts: StepOptions, status = 200, acceptLanguage?: string) => {
+  const sendStep = async (api: EngineClient, res: ServerResponse, htmx: boolean, rep: Representation, opts: StepOptions, status = 200, acceptLanguage?: string) => {
     // An instance that went on to another journey, called one or was called takes the person to
     // the one with a step to show.
     if (leadsTo(rep)) {
-      const shown = await follow(rep, acceptLanguage);
+      const shown = await follow(api, rep, acceptLanguage);
       if (!shown) return sendError(res, htmx, 503, 'unavailable', opts.locale);
       const to = shown.found.kind === 'ok' ? addressOf(shown.found.rep, base) : shown.href;
       if (htmx) return void res.writeHead(200, { 'HX-Redirect': to, 'Cache-Control': 'no-store' }).end();
@@ -279,6 +343,21 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
   const sendError = (res: ServerResponse, htmx: boolean, status: number, key: MessageKey, locale: string) => {
     if (htmx) send(res, 200, noticeSection(key, locale), { 'HX-Retarget': '#journey', 'HX-Reswap': 'outerHTML' });
     else send(res, status, errorPage(key, locale));
+  };
+
+  /** Whether the engine refused to show an instance to this person, as far as they can tell. */
+  const refusal = (result: EngineResult) => sessions !== null && result.kind === 'problem' && (result.status === 401 || result.slug === 'not-found');
+
+  /**
+   * In place of a step the engine refused to show: without a valid session, or when the instance is
+   * someone else's or does not exist, which the engine does not tell apart. It offers to sign in, and
+   * come back to the path, or to sign out when the person is signed in as someone it is not for.
+   */
+  const refuse = (visitor: Visitor, res: ServerResponse, htmx: boolean, status: number, path: string, locale: string) => {
+    const offer = status === 404 && visitor.signedIn ? 'signOut' : sessions?.signIn ? 'signIn' : null;
+    const key = status === 401 ? (offer ? 'signInNeeded' : 'sessionEnded') : offer === 'signIn' ? 'notFoundSignIn' : 'notFound';
+    if (htmx) send(res, 200, refusedSection(key, locale, offer, path), { 'HX-Retarget': '#journey', 'HX-Reswap': 'outerHTML' });
+    else send(res, status, page(messages.text(key, locale), locale, refusedSection(key, locale, offer, path)));
   };
 
   async function asset(res: ServerResponse, name: string): Promise<void> {
@@ -301,7 +380,7 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     }
   }
 
-  async function event(req: IncomingMessage, res: ServerResponse, path: string, htmx: boolean, acceptLanguage?: string) {
+  async function event(visitor: Visitor, req: IncomingMessage, res: ServerResponse, path: string, htmx: boolean, acceptLanguage?: string) {
     let values: { [key: string]: Json };
     try {
       const raw = await readBody(req);
@@ -312,15 +391,24 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
       return sendError(res, htmx, 400, 'notFound', pickLocale(acceptLanguage));
     }
     const ifMatch = req.headers['if-match'];
-    const result = await engine.post(path, values, { acceptLanguage, ifMatch });
-    if (result.kind === 'ok') return sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag }, 200, acceptLanguage);
+    const { api } = visitor;
+    const before = api.token;
+    const result = await api.post(path, values, { acceptLanguage, ifMatch });
+    // The step signed the person in: when they did so to see a page, they go back to it.
+    const back = result.kind === 'ok' && api.token !== before ? visitor.signedInFrom() : null;
+    if (back) {
+      if (htmx) return void res.writeHead(200, { 'HX-Redirect': back, 'Cache-Control': 'no-store' }).end();
+      return void res.writeHead(303, { Location: back, 'Cache-Control': 'no-store' }).end();
+    }
+    if (result.kind === 'ok') return sendStep(api, res, htmx, result.rep, { locale: result.locale, etag: result.etag }, 200, acceptLanguage);
     if (result.kind === 'conflict') {
-      return sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag, notice: { key: 'conflict', tone: 'warning' } }, 412, acceptLanguage);
+      return sendStep(api, res, htmx, result.rep, { locale: result.locale, etag: result.etag, notice: { key: 'conflict', tone: 'warning' } }, 412, acceptLanguage);
     }
 
     const notice = PROBLEM_NOTICES[result.slug];
     const self = path.replace(/\/events\/[^/]+$/, '');
-    const current = notice ? await engine.get(self, acceptLanguage) : null;
+    if (refusal(result)) return refuse(visitor, res, htmx, result.status, self, pickLocale(acceptLanguage));
+    const current = notice ? await api.get(self, acceptLanguage) : null;
     if (!notice || current?.kind !== 'ok') {
       return sendError(res, htmx, result.status, result.status === 404 ? 'notFound' : 'unavailable', pickLocale(acceptLanguage));
     }
@@ -335,17 +423,17 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     }
     const errors = new Map((result.problem.errors ?? []).map((e) => [e.field, messages.field(e.message, current.locale)]));
     const tone = result.slug === 'invoke-failed' || keep ? 'critical' : 'warning';
-    await sendStep(res, htmx, rep, { locale: current.locale, etag: current.etag, notice: { key: notice, tone }, errors }, result.status, acceptLanguage);
+    await sendStep(api, res, htmx, rep, { locale: current.locale, etag: current.etag, notice: { key: notice, tone }, errors }, result.status, acceptLanguage);
   }
 
   // Passes the engine's change stream on to the browser, and closes it when the browser goes.
-  async function changes(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  async function changes(api: EngineClient, req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const upstream = new AbortController();
     const closed = () => upstream.abort();
     req.on('close', closed);
     let answer: Response;
     try {
-      answer = await engine.changes(path, upstream.signal);
+      answer = await api.changes(path, upstream.signal);
     } catch (err) {
       req.off('close', closed);
       if (upstream.signal.aborted) return void res.end();
@@ -354,8 +442,9 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     if (!answer.ok || !answer.body || !(answer.headers.get('content-type') ?? '').startsWith('text/event-stream')) {
       req.off('close', closed);
       await answer.body?.cancel();
-      const status = answer.status === 404 ? 404 : 502;
-      return void res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end(status === 404 ? 'not found\n' : 'engine unavailable\n');
+      const status = answer.status === 404 || answer.status === 401 ? answer.status : 502;
+      const text = status === 404 ? 'not found\n' : status === 401 ? 'no session\n' : 'engine unavailable\n';
+      return void res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end(text);
     }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     res.flushHeaders();
@@ -363,6 +452,17 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     body.on('error', () => res.end());
     body.pipe(res);
   }
+
+  /**
+   * Starts an instance. With sessions, someone without one gets one first, and so does someone whose
+   * session has ended or expired.
+   */
+  const start = async (api: EngineClient, path: string, acceptLanguage: string | undefined): Promise<EngineResult> => {
+    if (sessions && !api.token) await api.startSession(base);
+    const result = await api.post(path, {}, { acceptLanguage });
+    const ended = sessions && result.kind === 'problem' && result.status === 401;
+    return ended && (await api.startSession(base)) ? api.post(path, {}, { acceptLanguage }) : result;
+  };
 
   /** Answers a request under the base path; false when it is not the renderer's. */
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
@@ -375,6 +475,8 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     const acceptLanguage = req.headers['accept-language'];
     const method = req.method ?? 'GET';
     let match: RegExpMatchArray | null;
+    const visitor = visitorOf(req, res);
+    const { api } = visitor;
 
     if (method === 'GET' && path.startsWith('/assets/')) {
       await asset(res, path.slice('/assets/'.length));
@@ -387,7 +489,7 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
 
     if (method === 'GET' && path === '/' && opts.journeyList !== false) {
       const locale = pickLocale(acceptLanguage);
-      send(res, 200, journeyListPage(await engine.journeys(base, acceptLanguage), locale));
+      send(res, 200, journeyListPage(await engine.journeys(base, acceptLanguage), locale, visitor.signedIn));
       return true;
     }
 
@@ -427,8 +529,35 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
       return true;
     }
 
+    // Another site's form would come without the cookie, and get a session that replaces the person's own.
+    if (sessions && method === 'POST' && req.headers['sec-fetch-site'] === 'cross-site') {
+      sendError(res, htmx, 403, 'notAllowed', pickLocale(acceptLanguage));
+      return true;
+    }
+
+    if (sessions && method === 'POST' && path === '/sign-out') {
+      await api.endSession(base);
+      setCookie(res, 'journey-session', '', 0);
+      setCookie(res, 'journey-return', '', 0);
+      res.writeHead(303, { Location: `${base}/`, 'Cache-Control': 'no-store' }).end();
+      return true;
+    }
+
+    // Starts the journey that signs a person in, and remembers where they were going.
+    if (sessions?.signIn && method === 'POST' && path === '/sign-in') {
+      const back = new URLSearchParams(await readBody(req)).get('return') ?? '';
+      const result = await start(api, `${base}/journeys/${encodeURIComponent(sessions.signIn)}/instances`, acceptLanguage);
+      if (result.kind !== 'ok') {
+        sendError(res, htmx, 502, 'unavailable', pickLocale(acceptLanguage));
+        return true;
+      }
+      if (LOCAL_PATH.test(back)) setCookie(res, 'journey-return', back, RETURN_SECONDS);
+      res.writeHead(303, { Location: addressOf(result.rep, base), 'Cache-Control': 'no-store' }).end();
+      return true;
+    }
+
     if (method === 'POST' && (match = path.match(START))) {
-      const result = await engine.post(full, {}, { acceptLanguage });
+      const result = await start(api, full, acceptLanguage);
       if (result.kind === 'ok' && result.location) {
         res.writeHead(303, { Location: addressOf(result.rep, base) }).end();
         return true;
@@ -438,14 +567,18 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     }
 
     if (method === 'GET' && (match = path.match(INSTANCE))) {
-      const result: EngineResult = await engine.get(full, acceptLanguage);
+      const result: EngineResult = await api.get(full, acceptLanguage);
       if (result.kind === 'ok') {
         // The page script fetches the step here; a person who comes here is sent to its address.
         if (!htmx && !leadsTo(result.rep)) {
           res.writeHead(302, { Location: addressOf(result.rep, base), 'Cache-Control': 'no-store' }).end();
           return true;
         }
-        await sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag }, 200, acceptLanguage);
+        await sendStep(api, res, htmx, result.rep, { locale: result.locale, etag: result.etag }, 200, acceptLanguage);
+        return true;
+      }
+      if (refusal(result)) {
+        refuse(visitor, res, htmx, result.kind === 'problem' ? result.status : 404, full, pickLocale(acceptLanguage));
         return true;
       }
       const status = result.kind === 'problem' ? result.status : 502;
@@ -454,12 +587,12 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     }
 
     if (method === 'POST' && (match = path.match(EVENT))) {
-      await event(req, res, full, htmx, acceptLanguage);
+      await event(visitor, req, res, full, htmx, acceptLanguage);
       return true;
     }
 
     if (method === 'GET' && (match = path.match(CHANGES))) {
-      await changes(req, res, full);
+      await changes(api, req, res, full);
       return true;
     }
 
@@ -467,7 +600,13 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
     // another stage moves the instance there when the stage says how it is entered and the step
     // offers that event; any other address is sent to the current one.
     if (method === 'GET' && (match = path.match(ADDRESS)) && !RESERVED.has(match[1]!)) {
-      let result: EngineResult = await engine.get(`${base}/journeys/${match[1]}/instances/${match[2]}`, acceptLanguage);
+      let result: EngineResult = await api.get(`${base}/journeys/${match[1]}/instances/${match[2]}`, acceptLanguage);
+      // Refused: the renderer's when the path starts with a journey's, and otherwise the host's.
+      if (result.kind === 'problem' && refusal(result)) {
+        if (!(await engine.hasJourney(base, match[1]!))) return false;
+        refuse(visitor, res, htmx, result.status, full, pickLocale(acceptLanguage));
+        return true;
+      }
       // Not an instance: the path may be the host's.
       if (result.kind === 'problem' && result.status === 404) return false;
       if (result.kind !== 'ok') {
@@ -476,8 +615,8 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
       }
       const wanted = match[3] === undefined ? null : decodeURIComponent(match[3]);
       if (!htmx && wanted !== null && wanted !== result.rep.stage && !result.rep.outcome) {
-        if (result.rep.links.call) result = await leaveCall(result, acceptLanguage);
-        const moved = await enterStage(result.rep, result.etag, wanted, acceptLanguage);
+        if (result.rep.links.call) result = await leaveCall(api, result, acceptLanguage);
+        const moved = await enterStage(api, result.rep, result.etag, wanted, acceptLanguage);
         if (moved) result = moved;
       }
       const address = addressOf(result.rep, base);
@@ -485,7 +624,7 @@ export function createRenderer(opts: RendererOptions): RendererHandler {
         res.writeHead(302, { Location: address, 'Cache-Control': 'no-store' }).end();
         return true;
       }
-      await sendStep(res, htmx, result.rep, { locale: result.locale, etag: result.etag }, 200, acceptLanguage);
+      await sendStep(api, res, htmx, result.rep, { locale: result.locale, etag: result.etag }, 200, acceptLanguage);
       return true;
     }
 

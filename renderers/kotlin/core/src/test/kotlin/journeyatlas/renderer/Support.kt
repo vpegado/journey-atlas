@@ -65,15 +65,22 @@ class Routes : Dispatcher() {
         return table["${request.method} $path"]?.invoke() ?: problem(404, "not-found")
     }
 
-    fun client(languages: List<String> = listOf("sv-SE", "en")): EngineClient {
+    fun client(
+        languages: List<String> = listOf("sv-SE", "en"),
+        sessions: SessionStore? = null,
+        signIn: String? = null,
+        headers: Map<String, String> = mapOf("Authorization" to "Bearer t"),
+    ): EngineClient {
         server.start()
         return EngineClient(
             EngineConfiguration(
                 engine = server.url("/").toString(),
                 languages = { languages },
                 components = listOf("Button@1", "Form@3"),
-                headers = { mapOf("Authorization" to "Bearer t") },
+                headers = { headers },
                 client = "com.example.atlas/1.4.0",
+                sessions = sessions,
+                signIn = signIn,
             ),
         )
     }

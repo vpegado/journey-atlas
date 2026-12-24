@@ -50,6 +50,7 @@ import journeyatlas.renderer.EngineConfiguration
 import journeyatlas.renderer.JourneyModel
 import journeyatlas.renderer.Messages
 import journeyatlas.renderer.Notice
+import journeyatlas.renderer.SessionStore
 import journeyatlas.renderer.Step
 import journeyatlas.renderer.StepCache
 import kotlinx.coroutines.delay
@@ -79,14 +80,33 @@ public class JourneyRenderer(
      * behind; [appClient] gives the app's package name and version name.
      */
     client: String? = null,
+    /**
+     * Keeps the token of the app's session, for an engine whose host issues them, such as a
+     * [KeystoreSessionStore]. Null when [headers] prove who the user is, or nothing does.
+     */
+    sessions: SessionStore? = null,
+    /**
+     * With [sessions], the journey that signs a person in, such as `J-015`. Someone the engine does
+     * not let in is offered it, and then comes back to where they were.
+     */
+    signIn: String? = null,
 ) {
     /** The last step of each instance this renderer showed, so opening one again shows it at once. */
     public val cache: StepCache = StepCache()
 
     public val client: EngineClient = EngineClient(
-        EngineConfiguration(engine, channel, languages, registry.components, headers, client, webBase),
+        EngineConfiguration(engine, channel, languages, registry.components, headers, client, webBase, sessions, signIn),
         http,
     )
+
+    /**
+     * Signs the person out, and forgets their token and the steps they saw, also when the engine
+     * cannot be reached, which then throws. Show no journey of theirs after it.
+     */
+    public suspend fun signOut() {
+        cache.clear()
+        this.client.signOut()
+    }
 }
 
 /** The app's package name and version name, such as `com.example.atlas/1.4.0`, for `Journey-Client`. */
@@ -156,11 +176,13 @@ public fun Journey(renderer: JourneyRenderer, model: JourneyModel, modifier: Mod
 
     BackHandler(enabled = options.handlesBack && state.offers("back")) { scope.launch { model.back() } }
 
-    // Tells the host the instance, and that the journey has ended. A preview has no instance to tell.
+    // Tells the host the instance, and that the journey has ended. A preview has no instance to tell,
+    // and the sign-in journey is only on the way to the one the host asked for.
+    val told = !model.isPreview && !state.signingIn
     val onInstance by rememberUpdatedState(options.onInstance)
     val onFinish by rememberUpdatedState(options.onFinish)
-    LaunchedEffect(step?.href) { step?.href?.takeIf { it.isNotEmpty() && !model.isPreview }?.let { onInstance(it) } }
-    LaunchedEffect(step?.href, step?.outcome) { step?.outcome?.takeUnless { model.isPreview }?.let { onFinish(it) } }
+    LaunchedEffect(step?.href, told) { step?.href?.takeIf { it.isNotEmpty() && told }?.let { onInstance(it) } }
+    LaunchedEffect(step?.href, step?.outcome, told) { step?.outcome?.takeIf { told }?.let { onFinish(it) } }
 
     // Follows the instance while the app is in the foreground, and not once the journey has ended.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -208,7 +230,12 @@ public fun Journey(renderer: JourneyRenderer, model: JourneyModel, modifier: Mod
                     StepContent(renderer, model, step, RenderScopeFactory(model, state, renderer.registry, scope, headingFocus))
                 }
             }
-            state.failure != null -> Box(Modifier.padding(16.dp)) { NoticeBanner(state.failure!!) }
+            state.failure != null -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                NoticeBanner(state.failure!!)
+                if (state.signInOffered) {
+                    Button(onClick = { scope.launch { model.signIn() } }, enabled = !state.busy) { Text(model.text(Messages.Key.SignIn)) }
+                }
+            }
             else -> Loading(options.scrolls)
         }
     }

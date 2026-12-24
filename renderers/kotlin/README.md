@@ -74,6 +74,21 @@ Journey(
 
 `ButtonProps` and `FormProps` here are this repository's [generated props](../../design-system/README.md#generated-code-for-ios-and-android); any `@Serializable` class works.
 
+### Sessions
+
+When the engine's host issues [tokens](../../engines/README.md#tokens), give the renderer somewhere to keep the app's, and the journey that signs a person in:
+
+```kotlin
+val renderer = JourneyRenderer(engine, registry, sessions = KeystoreSessionStore(context), signIn = "J-015")
+```
+
+- **The token.** The first journey the app starts gets an anonymous session, and every request then carries its token. `KeystoreSessionStore` keeps it in the app's own files, encrypted with a key in the Android Keystore, and out of backups. Implement `SessionStore` to keep it elsewhere.
+- **Signing in.** When a journey's step signs the person in, the engine answers with a new token, which replaces the one before.
+- **When the engine does not let the person in**, because their session has ended or the journey may be someone else's, the view says so in place of the step, with a **Sign in** button. It runs the `signIn` journey in the same view, and once the person has signed in, shows the instance they asked for. `onInstance` and `onFinish` say nothing about the sign-in journey. Without `signIn`, the view only says that the session has ended.
+- **Signing out.** `renderer.signOut()` ends the session, and forgets the token and the steps kept in memory. Close the journeys on screen first.
+
+An app that signs people in on its own passes its own `headers` instead, and leaves `sessions` out. Neither the headers nor the token are sent anywhere but to the engine, whatever site a link names.
+
 ### What a component gets
 
 Each registered composable gets its decoded props and a `RenderScope`:

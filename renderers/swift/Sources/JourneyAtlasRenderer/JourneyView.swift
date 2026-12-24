@@ -18,6 +18,11 @@
     /// The app's App Store page, for **Update the app** on a step the app cannot draw.
     public let appStore: AppStore
 
+    /// - Parameters:
+    ///   - sessions: Keeps the token of the app's session, for an engine whose host issues them, such
+    ///     as a ``KeychainSessionStore``. Nil when `headers` prove who the user is, or nothing does.
+    ///   - signIn: With `sessions`, the journey that signs a person in, such as `J-015`. Someone the
+    ///     engine does not let in is offered it, and then comes back to where they were.
     public init(
       engine: URL,
       registry: ComponentRegistry,
@@ -27,16 +32,25 @@
       languages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
       client: String? = EngineConfiguration.appClient,
       headers: @escaping @Sendable () async -> [String: String] = { [:] },
+      sessions: (any SessionStore)? = nil,
+      signIn: String? = nil,
       transport: HTTPTransport = URLSessionTransport()
     ) {
       let configuration = EngineConfiguration(
         engine: engine, channel: channel, languages: languages, components: registry.components, client: client,
-        headers: headers, web: webBase)
+        headers: headers, web: webBase, sessions: sessions, signIn: signIn)
       self.client = EngineClient(configuration: configuration, transport: transport)
       self.appStore = AppStore(transport: transport)
       self.registry = registry
       self.webBase = webBase
       self.messages = messages
+    }
+
+    /// Signs the person out, and forgets their token and the steps they saw, also when the engine
+    /// cannot be reached, which then throws. Show no journey of theirs after it.
+    public func signOut() async throws(EngineError) {
+      await cache.clear()
+      try await client.signOut()
     }
   }
 
@@ -129,15 +143,18 @@
           for await _ in NetworkPath.restored() { await model.sync() }
         }
         .onChange(of: model.stepIdentity) { announceScreenChange() }
-        // Tells the host the instance, and that the journey has ended. A preview has no instance.
-        .onChange(of: model.step?.href, initial: true) { _, href in
-          if let href, !href.isEmpty, !model.isPreview { instanceChanged?(href) }
+        // Tells the host the instance, and that the journey has ended. A preview has no instance, and
+        // the sign-in journey is only on the way to the one the host asked for.
+        .onChange(of: told ? model.step?.href : nil, initial: true) { _, href in
+          if let href, !href.isEmpty { instanceChanged?(href) }
         }
-        .onChange(of: FinishKey(href: model.step?.href, outcome: model.step?.outcome), initial: true) { _, key in
-          if let outcome = key.outcome, !model.isPreview { finished?(outcome) }
+        .onChange(of: told ? FinishKey(href: model.step?.href, outcome: model.step?.outcome) : nil, initial: true) { _, key in
+          if let outcome = key?.outcome { finished?(outcome) }
         }
         .onChange(of: model.notice) { _, notice in if let notice { announce(notice.text) } }
     }
+
+    private var told: Bool { !model.isPreview && !model.signingIn }
 
     private struct FinishKey: Equatable {
       let href: String?
@@ -164,7 +181,15 @@
           page.id(model.stepIdentity)
         }
       } else if let failure = model.failure {
-        NoticeBanner(notice: failure).padding()
+        VStack(alignment: .leading, spacing: 16) {
+          NoticeBanner(notice: failure)
+          if model.signInOffered {
+            Button(model.text(.signIn)) { Task { await model.signIn() } }
+              .buttonStyle(.borderedProminent)
+              .disabled(model.busy)
+          }
+        }
+        .padding()
       } else if loadingShown {
         ProgressView().padding().frame(maxWidth: .infinity, maxHeight: scrollsContent ? .infinity : nil)
       } else {

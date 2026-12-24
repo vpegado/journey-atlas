@@ -1,6 +1,7 @@
 // This repository's web front end: the web renderer with the design system in design-system/web,
 // in front of one engine.
 // ENGINE_URL (default http://localhost:4001) is the engine's JSON API; PORT (default 4000) is ours.
+// COOKIE_SECURE=false lets the session's cookies work over plain HTTP, which only Safari needs on localhost.
 // INSPECTOR=true serves the journey inspector, which needs the engine's inspector on too.
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
@@ -25,8 +26,8 @@ export const DESIGN_SYSTEM: DesignSystem = {
   scripts: ['ds.js'],
 };
 
-export function renderer(engine: string, log?: RendererOptions['log'], { inspector = false, editor = false } = {}) {
-  return createRenderer({ engine, designSystem: DESIGN_SYSTEM, inspector, editor, ...(log ? { log } : {}) });
+export function renderer(engine: string, log?: RendererOptions['log'], { inspector = false, editor = false, secure = true } = {}) {
+  return createRenderer({ engine, designSystem: DESIGN_SYSTEM, inspector, editor, sessions: { signIn: 'J-015', secure }, ...(log ? { log } : {}) });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -40,7 +41,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const inspector = process.env.INSPECTOR === 'true';
   // EDITOR=true offers the journey editor in the inspector; it changes nothing on the server.
   const editor = inspector && process.env.EDITOR === 'true';
-  const server = createServer(renderer(engineUrl, undefined, { inspector, editor }));
+  const server = createServer(renderer(engineUrl, undefined, { inspector, editor, secure: process.env.COOKIE_SECURE !== 'false' }));
   server.listen(port, () => {
     console.log(`Web renderer on http://localhost:${port}, engine ${engineUrl}`);
     if (inspector) console.log(`Journey inspector on http://localhost:${port}/inspector/${editor ? ', with the editor' : ''}`);

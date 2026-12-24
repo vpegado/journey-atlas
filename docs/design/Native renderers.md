@@ -62,7 +62,7 @@ Every request sends:
 - `Journey-Components`, every component and major version in the host's registry, such as `Button@1, ReviewAndConfirm@2`. Engines draw each step in versions the app has, as [Component versions](Component%20versions.md) describes.
 - `Journey-Client`, the app and its version, such as `com.example.atlas/1.4.0`, so the engines record which apps fall behind; added with [Component versions](Component%20versions.md).
 
-The host can add headers to every request, such as its own `Authorization`, through a function it passes in. The engines have no authentication of their own; the host's gateway or the engine's host project provides it.
+The host can add headers to every request, such as its own `Authorization`, through a function it passes in. When the engine's host issues [tokens](../../engines/README.md#tokens), the library carries them instead: the app gives it a `SessionStore`, with the Keychain or the Android Keystore behind it. The client starts an anonymous session with the first journey, sends its token, and replaces it with the one the engine answers with when a step signs the person in. Headers and token go only to the engine's own site, whatever a link names.
 
 Links in representations are paths, so the client resolves them against the engine's URL, as the web renderer does with `basePath`.
 
@@ -103,6 +103,7 @@ The same table as the [web renderer's](../../renderers/node/README.md#when-an-ev
 | `422 invalid-input` | The same step, with each field's error in their language and everything they typed |
 | `422 guard-failed` | The same step and values: "Some details are missing or not valid." |
 | `409 event-not-allowed`, `409 journey-finished` | The current step, with a notice |
+| `401`, with sessions | In place of the step: "You need to sign in to continue.", with a button that runs the host's sign-in journey in the same view and then shows the instance asked for |
 | `502 invoke-failed` | The current step: "The service isn't responding." |
 | Engine unreachable | The last step, read-only, with a notice |
 

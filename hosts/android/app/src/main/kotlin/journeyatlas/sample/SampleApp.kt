@@ -36,6 +36,7 @@ import journeyatlas.designsystem.atlasRegistry
 import journeyatlas.renderer.ui.Journey
 import journeyatlas.renderer.ui.JourneyOptions
 import journeyatlas.renderer.ui.JourneyRenderer
+import journeyatlas.renderer.ui.KeystoreSessionStore
 import journeyatlas.renderer.ui.appClient
 
 private enum class Screen { Home, Gallery }
@@ -49,7 +50,9 @@ private enum class Screen { Home, Gallery }
 @Composable
 fun SampleApp(engine: String, gallery: () -> List<GalleryEntry>) {
     val context = LocalContext.current
-    val renderer = remember(engine) { JourneyRenderer(engine, atlasRegistry(), client = appClient(context)) }
+    val renderer = remember(engine) {
+        JourneyRenderer(engine, atlasRegistry(), client = appClient(context), sessions = KeystoreSessionStore(context), signIn = "J-015")
+    }
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
     // The invoice under way, kept when its sheet is closed half-way so it can be continued.
     var invoice by rememberSaveable { mutableStateOf<String?>(null) }

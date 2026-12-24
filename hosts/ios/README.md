@@ -16,6 +16,8 @@ cd hosts/ios && xcodegen && open JourneyAtlasSample.xcodeproj
 
 The app talks to `http://localhost:4001/`, which the simulator reaches on the Mac; set `ATLAS_ENGINE` in the scheme for another engine. `NSAllowsLocalNetworking` lets it use plain HTTP there.
 
+The app keeps its [session's token](../../engines/README.md#tokens) in the Keychain, so an invoice is only this app's until you sign in. With an engine host that has `SESSIONS=open`, it works without.
+
 ## Tests
 
 The UI tests run in the simulator:

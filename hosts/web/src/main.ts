@@ -3,12 +3,15 @@
 // ENGINE_URL (default http://localhost:4001) is the engine's JSON API; PORT (default 4000) is ours.
 // COOKIE_SECURE=false lets the session's cookies work over plain HTTP, which only Safari needs on localhost.
 // OIDC_ISSUER signs people in with OpenID Connect instead of a journey; see oidc.ts and README.md.
+// IOS_APP_IDS, ANDROID_PACKAGE and ANDROID_CERT_FINGERPRINTS let the apps open journey addresses; see app-links.ts.
 // INSPECTOR=true serves the journey inspector, which needs the engine's inspector on too.
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createRenderer } from '@journey-atlas/web-renderer';
 import type { DesignSystem, RendererHandler, RendererOptions } from '@journey-atlas/web-renderer';
+import { appLinkFiles, appLinksFrom } from './app-links.ts';
+import type { AppLinks } from './app-links.ts';
 import { createLogin } from './oidc.ts';
 import type { Login } from './oidc.ts';
 import { WEB_MAPPING } from '../../../design-system/web/src/mapping.ts';
@@ -29,20 +32,30 @@ export const DESIGN_SYSTEM: DesignSystem = {
   scripts: ['ds.js'],
 };
 
-export function renderer(engine: string, log?: RendererOptions['log'], { inspector = false, editor = false, secure = true, login = null as Login | null } = {}): RendererHandler {
+export function renderer(engine: string, log?: RendererOptions['log'], { inspector = false, editor = false, secure = true, login = null as Login | null, apps = null as AppLinks | null } = {}): RendererHandler {
+  const appFile = apps ? appLinkFiles(apps) : () => false;
   // People sign in with a journey, J-015, unless the host has a login of its own.
   const sessions = login ? login.sessions : { signIn: 'J-015', secure };
   const render = createRenderer({ engine, designSystem: DESIGN_SYSTEM, inspector, editor, sessions, ...(log ? { log } : {}) });
-  if (!login) return render;
+  if (!login) return (req, res, next) => void (appFile(req, res) || render(req, res, next));
   return (req, res, next) =>
-    void login.handle(req, res).then(
+    void (appFile(req, res) || login.handle(req, res).then(
       (done) => done || render(req, res, next),
       (err: unknown) => {
         (log ?? console.log)(`error: ${(err as Error).message}`);
         if (res.headersSent) res.destroy();
         else res.writeHead(500).end();
       },
-    );
+    ));
+}
+
+/** The apps the environment names, or none after a message when a setting is wrong. */
+function appsFrom(env: NodeJS.ProcessEnv): AppLinks {
+  try {
+    return appLinksFrom(env);
+  } catch (err) {
+    return fail((err as Error).message);
+  }
 }
 
 /** The login the environment asks for, or null when people sign in with a journey. */
@@ -77,7 +90,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const editor = inspector && process.env.EDITOR === 'true';
   const secure = process.env.COOKIE_SECURE !== 'false';
   const login = loginFrom(process.env, port, secure);
-  const server = createServer(renderer(engineUrl, undefined, { inspector, editor, secure, login }));
+  const server = createServer(renderer(engineUrl, undefined, { inspector, editor, secure, login, apps: appsFrom(process.env) }));
   server.listen(port, () => {
     console.log(`Web renderer on http://localhost:${port}, engine ${engineUrl}`);
     if (login) console.log(`Signing in with ${process.env.OIDC_ISSUER}`);

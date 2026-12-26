@@ -16,6 +16,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
     CODE_SIGNING_ALLOWED: NO
+    # The site whose journey addresses open in the app; see "Opening links" in README.md.
+    ATLAS_DOMAIN: atlas.example.com
 targets:
   JourneyAtlasSample:
     type: application
@@ -40,6 +42,10 @@ targets:
         # The sample talks to an engine on the developer's computer over plain HTTP.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+    entitlements:
+      path: Sources/JourneyAtlasSample.entitlements
+      properties:
+        com.apple.developer.associated-domains: ["applinks:$(ATLAS_DOMAIN)"]
   JourneyAtlasSampleUITests:
     type: bundle.ui-testing
     platform: iOS

@@ -30,6 +30,7 @@ hosts/android/**/build/
 hosts/android/local.properties
 .kotlin/
 
-# The iOS sample app's Xcode project and Info.plist, which XcodeGen makes from project.yml.
+# The iOS sample app's Xcode project, Info.plist and entitlements, which XcodeGen makes from project.yml.
 hosts/ios/*.xcodeproj/
 hosts/ios/Sources/Info.plist
+hosts/ios/Sources/*.entitlements

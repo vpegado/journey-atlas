@@ -18,6 +18,19 @@ The app talks to `http://10.0.2.2:4001/`; build with `-Patlas.engine=<url>` for 
 
 The app keeps its [session's token](../../engines/README.md#tokens) in the app's files, encrypted with the Android Keystore, so an invoice is only this app's until you sign in. With an engine host that has `SESSIONS=open`, it works without.
 
+## Opening links
+
+An address of the web renderer, such as `https://example.com/send-first-invoice/3f2a90c1d4e5b678/set-up`, opens its journey in the sheet, at its current step. It may be any journey, and it does not replace the invoice under way. If the instance is someone else's, or the person has not signed in on this phone, the app offers to sign in and then shows it.
+
+Android sends the app such links once it has verified that the site names the app. Build with `-Patlas.domain=<your domain>`, and set `ANDROID_PACKAGE` and `ANDROID_CERT_FINGERPRINTS` on the [web host](../web/README.md#opening-journeys-in-the-apps); `./gradlew signingReport` shows a build's fingerprints. `adb shell pm get-app-links journeyatlas.sample` says whether Android has verified the domain.
+
+Without a domain, send the app an address yourself:
+
+```sh
+adb shell am start -a android.intent.action.VIEW -n journeyatlas.sample/.MainActivity \
+  -d https://atlas.example.com/send-first-invoice/3f2a90c1d4e5b678/set-up
+```
+
 ## Tests
 
 `./gradlew build` builds the app and runs its tests on the JVM, with Robolectric:
@@ -25,3 +38,4 @@ The app keeps its [session's token](../../engines/README.md#tokens) in the app's
 - **Accessibility.** Every state of J-014 to J-017, in English and Swedish, as the gallery draws it, and the home screen: whatever can be tapped or typed into has a name, is drawn at least 24dp each way (WCAG 2.2's AA minimum) and has a tap area of at least 48dp, and a step's title is a heading. Contrast comes from the design system's tokens and shows in its snapshots.
 - **Embedding.** A journey with `scrolls = false` sits inside a screen that scrolls, between that screen's own content.
 - **End to end.** J-014 from start to sent through the app's screens, closing the sheet half-way and continuing the same invoice, against a real engine: add `-Patlas.test-engine=http://localhost:4001/` with the Node host running, as CI does. Without it, the test is skipped.
+- **Links.** Which addresses the manifest takes, and that only the app's own site counts. With an engine, as above, a link to an invoice started elsewhere: the app offers to sign in, goes through the simulated BankID, and shows the invoice.

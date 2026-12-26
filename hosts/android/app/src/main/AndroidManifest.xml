@@ -10,10 +10,22 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- App Links to journeys, /{journey path}/{instance}/{stage}, where an instance's id is
+                 16 characters and a dot is any character. The site's other pages stay in the browser. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="${atlasDomain}" />
+                <data android:pathPattern="/.*/................" />
+                <data android:pathPattern="/.*/................/.*" />
             </intent-filter>
         </activity>
     </application>

@@ -1,10 +1,11 @@
 import XCTest
 
 /// The sample app in the simulator: J-014 from start to sent against a real engine, closing its
-/// sheet half-way and continuing the same invoice, and the
+/// sheet half-way and continuing the same invoice, a link to someone's invoice, which asks them to
+/// sign in with BankID, and the
 /// accessibility audit on every screen it passes and on one state of each step in the gallery.
 /// The engine comes from `ATLAS_ENGINE`; xcodebuild passes it to the tests as
-/// `TEST_RUNNER_ATLAS_ENGINE`. Without one, the end-to-end test is skipped.
+/// `TEST_RUNNER_ATLAS_ENGINE`. Without one, the end-to-end tests are skipped.
 @MainActor
 final class SampleUITests: XCTestCase {
   private let app = XCUIApplication()
@@ -29,7 +30,8 @@ final class SampleUITests: XCTestCase {
     XCTAssertTrue(issues.isEmpty, "\(screen):\n" + issues.joined(separator: "\n"), file: file, line: line)
   }
 
-  private func launch() {
+  private func launch(link: String? = nil) {
+    if let link { app.launchEnvironment["ATLAS_LINK"] = link }
     if let engine = ProcessInfo.processInfo.environment["ATLAS_ENGINE"] {
       app.launchEnvironment["ATLAS_ENGINE"] = engine
     }
@@ -94,6 +96,51 @@ final class SampleUITests: XCTestCase {
     try audit("invoice sent to Acme AB")
     // Once sent, the sheet says so, and the next invoice starts afresh.
     tap("Done")
+    XCTAssertTrue(app.buttons["Send an invoice"].waitForExistence(timeout: 5))
+  }
+
+  /// Sends the engine a request as a session, and gives its answer and the session's token after it.
+  private func ask(_ path: String, token: String?) async throws -> (body: [String: Any], token: String?) {
+    let engine = try XCTUnwrap(ProcessInfo.processInfo.environment["ATLAS_ENGINE"].flatMap(URL.init(string:)))
+    var request = URLRequest(url: try XCTUnwrap(URL(string: path, relativeTo: engine)))
+    request.httpMethod = "POST"
+    request.httpBody = Data("{}".utf8)
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    let (data, response) = try await URLSession.shared.data(for: request)
+    let http = try XCTUnwrap(response as? HTTPURLResponse)
+    XCTAssertTrue((200..<300).contains(http.statusCode), "\(path) answered \(http.statusCode)")
+    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    return (body, http.value(forHTTPHeaderField: "Journey-Token") ?? token)
+  }
+
+  /// Starts a journey as a session, and gives the instance's id.
+  private func start(_ journey: String, token: String?) async throws -> String {
+    let body = try await ask("/journeys/\(journey)/instances", token: token).body
+    return try XCTUnwrap(body["instance"] as? String)
+  }
+
+  /// The person who signs in with the simulated BankID, elsewhere, starts an invoice there and
+  /// follows a link to it here.
+  func testOpensALinkAndSignsIn() async throws {
+    guard ProcessInfo.processInfo.environment["ATLAS_ENGINE"] != nil else { throw XCTSkip("no engine given") }
+    var token = try await ask("/sessions", token: nil).body["token"] as? String
+    let bankid = try await start("J-015", token: token)
+    for event in ["other-device", "collect", "collect", "collect"] {
+      token = try await ask("/journeys/J-015/instances/\(bankid)/events/\(event)", token: token).token
+    }
+    let invoice = try await start("J-014", token: token)
+
+    launch(link: "https://atlas.example.com/send-first-invoice/\(invoice)/set-up")
+    // An app that has kept the person's session from an earlier run shows the invoice at once.
+    if app.buttons["Sign in"].waitForExistence(timeout: 15) {
+      tap("Sign in")
+      waitFor("Identify yourself with BankID")
+      tap("Mobile BankID on another device")
+    }
+    waitFor("Who is the invoice for?", timeout: 30)
+    // It is not the invoice the app itself has under way.
+    tap("Close")
     XCTAssertTrue(app.buttons["Send an invoice"].waitForExistence(timeout: 5))
   }
 

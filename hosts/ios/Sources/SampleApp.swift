@@ -32,10 +32,15 @@ struct Home: View {
   @State private var sheet: InvoiceSheet?
   @State private var sent = false
   @State private var galleryShown = false
+  /// A link followed while the gallery was open: its sheet opens once the gallery has closed.
+  @State private var next: InvoiceSheet?
+  @State private var launchLinkFollowed = false
 
   private struct InvoiceSheet: Identifiable {
     let id = UUID()
     let instance: String?
+    /// Whether a link opened it: any journey then, which is not the invoice to continue.
+    var linked = false
   }
 
   var body: some View {
@@ -55,25 +60,51 @@ struct Home: View {
     .tint(AtlasTokens.colorAccent.color)
     // The journey in a sheet over the app's own screen. Closing it keeps the instance, saved on the
     // engine, to continue; once the invoice is sent, the next one starts afresh.
-    .sheet(item: $sheet, onDismiss: {
-      if sent { invoice = nil; sent = false }
-    }) { opened in
+    .sheet(item: $sheet) { opened in
       VStack(spacing: 0) {
         closeBar(sent ? "Done" : "Close") { sheet = nil }
         journey(opened.instance)
-          .onInstance { invoice = $0 }
+          .onInstance { if !opened.linked { invoice = $0 } }
           .onFinish { _ in sent = true }
+      }
+      .onDisappear {
+        if sent, !opened.linked { invoice = nil }
+        sent = false
       }
       .presentationDragIndicator(.visible)
       .tint(AtlasTokens.colorAccent.color)
     }
+    // A Universal Link to a journey, from an email or another app: at launch, or while the app runs.
+    .onOpenURL { follow($0) }
+    .task {
+      // Stands in for a link, for the tests and for trying one without a domain.
+      guard !launchLinkFollowed, let text = ProcessInfo.processInfo.environment["ATLAS_LINK"], let link = URL(string: text) else { return }
+      launchLinkFollowed = true
+      follow(link)
+    }
     // The gallery takes the whole screen.
-    .fullScreenCover(isPresented: $galleryShown) {
+    .fullScreenCover(isPresented: $galleryShown, onDismiss: {
+      if let next { sheet = next }
+      next = nil
+    }) {
       VStack(spacing: 0) {
         closeBar("Close") { galleryShown = false }
         AtlasGallery(entries: GalleryFixtures.all)
       }
       .tint(AtlasTokens.colorAccent.color)
+    }
+  }
+
+  /// Shows the journey at an address of the web renderer. iOS hands the app only addresses on its own
+  /// domain; the renderer needs just the path, which names the instance on the app's own engine.
+  private func follow(_ link: URL) {
+    guard link.scheme == "https", let path = URLComponents(url: link, resolvingAgainstBaseURL: false)?.percentEncodedPath else { return }
+    let opened = InvoiceSheet(instance: path, linked: true)
+    if galleryShown {
+      next = opened
+      galleryShown = false
+    } else {
+      sheet = opened
     }
   }
 

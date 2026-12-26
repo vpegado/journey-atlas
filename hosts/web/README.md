@@ -6,9 +6,11 @@ This repository's web front end on the [web renderer library](../../renderers/no
 | --- | --- |
 | [`src/main.ts`](src/main.ts) | The design system as the renderer uses it: its mapping, its built `ds.js` and `tokens.css`, and the `ds-action` event its components fire. Starts the renderer on `PORT` in front of `ENGINE_URL`, with the journey inspector when `INSPECTOR=true`, and its editor when `EDITOR=true` too |
 | [`src/oidc.ts`](src/oidc.ts) | Signing in with OpenID Connect, when `OIDC_ISSUER` is set; see [below](#signing-in-with-openid-connect) |
+| [`src/app-links.ts`](src/app-links.ts) | The files that let the iOS and Android apps open journey addresses; see [below](#opening-journeys-in-the-apps) |
 | [`dev/provider.ts`](dev/provider.ts) | A test provider, to try that on your own computer |
 | [`public/atlas-theme.css`](public/atlas-theme.css) | Sets the renderer's `--atlas-*` page style from the design system's tokens |
 | [`test/e2e.test.ts`](test/e2e.test.ts) | J-014 and J-015 end to end, sessions, signing in with J-015 and out again, and every state of J-014 to J-019 in the inspector, against the Node engine on a throwaway database, and every state of both in the inspector |
+| [`test/app-links.test.ts`](test/app-links.test.ts) | Those files, which addresses they cover, and their settings |
 | [`test/oidc.test.ts`](test/oidc.test.ts) | Signing in with OpenID Connect and out again, end to end against the test provider and the Node engine |
 
 Needs Node 24 (see [`mise.toml`](../../mise.toml)) and a running engine.
@@ -32,12 +34,33 @@ npm test            # end to end against the Node engine; needs it installed (ho
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | none, required | What the provider knows this site as |
 | `PUBLIC_URL` | `http://localhost:<PORT>` | This site's URL as browsers see it |
 | `SESSION_SECRET` | none, required | Shared with the engine's host, which trusts headers signed with it |
+| `IOS_APP_IDS` | none | The iOS apps that [open journey addresses](#opening-journeys-in-the-apps), separated by commas, each as `<team id>.<bundle id>` |
+| `ANDROID_PACKAGE`, `ANDROID_CERT_FINGERPRINTS` | none | The Android app that does, and the SHA-256 fingerprints of the certificates it is signed with, separated by commas |
 | `INSPECTOR` | `false` | `true` serves the [journey inspector](../../renderers/node/README.md#journey-inspector) under `/inspector/`. `npm run dev` sets it |
 | `EDITOR` | `false` | With `INSPECTOR=true`, `true` offers the [journey editor](../../renderers/node/README.md#journey-editor) in the inspector. `npm run dev` sets it |
 
 ## Sessions
 
 The renderer has [`sessions`](../../renderers/node/README.md#sessions) on, with [J-015](../../journeys/J-015.md) to sign in. In front of an engine host with `SESSIONS=tokens`, each browser reaches only its own journeys: open a journey's address in another browser, and it asks you to sign in. In front of one with `SESSIONS=open`, nothing changes.
+
+## Opening journeys in the apps
+
+A journey's address, such as `https://example.com/send-first-invoice/3f2a90c1d4e5b678/set-up` in an email, opens in the app when it is installed, at the instance's current step, and in the browser when it is not. These are Universal Links on iOS and App Links on Android. The site and the app must name each other:
+
+1. **The site** needs a domain of its own over HTTPS. Set `IOS_APP_IDS`, and `ANDROID_PACKAGE` with `ANDROID_CERT_FINGERPRINTS`. It then serves `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json`; a proxy in front must pass both on without a redirect. With Play App Signing, the fingerprint is the one the Play Console shows, not your upload key's.
+2. **The apps** must be built for the domain: see the READMEs of the [iOS](../ios/README.md#opening-links) and [Android](../android/README.md#opening-links) sample apps.
+3. **Check it** once the site is up:
+
+   ```sh
+   curl -i https://example.com/.well-known/apple-app-site-association
+   curl "https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://example.com&relation=delegate_permission/common.handle_all_urls"
+   ```
+
+   iOS fetches the file through Apple's servers, which keep a copy, so a change can take a day to reach phones.
+
+Only journey addresses open in the apps: the start page, the sign-in callback, the inspector and the assets stay in the browser. An address holds no secret: with [sessions](#sessions), someone the instance does not belong to is asked to sign in, in the app as in the browser.
+
+This has not been tried with a real domain yet, since this repository has none.
 
 ## Signing in with OpenID Connect
 

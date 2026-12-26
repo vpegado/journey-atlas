@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,11 +45,11 @@ private enum class Screen { Home, Gallery }
 /**
  * The sample app: send an invoice with J-014 against the engine at [engine], or look through the
  * design system's gallery. Everything a host writes to run journeys is the renderer below and one
- * `Journey` call.
+ * `Journey` call. A [link] to a journey, when it changes, opens that journey in the sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SampleApp(engine: String, gallery: () -> List<GalleryEntry>) {
+fun SampleApp(engine: String, gallery: () -> List<GalleryEntry>, link: JourneyLink? = null) {
     val context = LocalContext.current
     val renderer = remember(engine) {
         JourneyRenderer(engine, atlasRegistry(), client = appClient(context), sessions = KeystoreSessionStore(context), signIn = "J-015")
@@ -58,6 +59,16 @@ fun SampleApp(engine: String, gallery: () -> List<GalleryEntry>) {
     var invoice by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
     var sent by rememberSaveable { mutableStateOf(false) }
+    // The journey a link opened, while its sheet is open. It is not the invoice to continue.
+    var linked by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(link) {
+        if (link != null) {
+            if (sent && linked == null) invoice = null
+            linked = link.path
+            sent = false
+            sheetOpen = true
+        }
+    }
     // Back from the gallery goes home.
     BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
     AtlasTheme {
@@ -77,18 +88,17 @@ fun SampleApp(engine: String, gallery: () -> List<GalleryEntry>) {
         if (sheetOpen) {
             val close = {
                 sheetOpen = false
-                if (sent) {
-                    invoice = null
-                    sent = false
-                }
+                if (sent && linked == null) invoice = null
+                sent = false
+                linked = null
             }
             // The instance it continues, fixed while the sheet is open, so learning the new
             // instance's path does not start the journey again.
-            val opened = remember { invoice }
+            val opened = remember(linked) { linked ?: invoice }
             ModalBottomSheet(onDismissRequest = close, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))) {
                 Column(Modifier.fillMaxSize()) {
                     TextButton(close, Modifier.align(Alignment.End).padding(horizontal = 8.dp)) { Text(if (sent) "Done" else "Close") }
-                    val options = JourneyOptions(onInstance = { invoice = it }, onFinish = { sent = true })
+                    val options = JourneyOptions(onInstance = { if (linked == null) invoice = it }, onFinish = { sent = true })
                     if (opened != null) {
                         Journey(renderer, instance = opened, modifier = Modifier.weight(1f), options = options)
                     } else {

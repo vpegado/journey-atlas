@@ -7,6 +7,9 @@ plugins {
 // Node host listens on 4001 by default. Set another with -Patlas.engine=<url>.
 val engine = providers.gradleProperty("atlas.engine").orElse("http://10.0.2.2:4001/")
 
+// The site whose journey addresses open in the app. Set yours with -Patlas.domain=<host>.
+val domain = providers.gradleProperty("atlas.domain").orElse("atlas.example.com")
+
 android {
     namespace = "journeyatlas.sample"
     compileSdk {
@@ -20,6 +23,8 @@ android {
         versionCode = 1
         versionName = "1.0"
         buildConfigField("String", "ENGINE", "\"${engine.get()}\"")
+        buildConfigField("String", "DOMAIN", "\"${domain.get()}\"")
+        manifestPlaceholders["atlasDomain"] = domain.get()
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

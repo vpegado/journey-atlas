@@ -684,7 +684,7 @@ The transition is still one history entry and one analytics event. Its `to` is t
 
 ### Paths and stages
 
-A journey may have a `path`, such as `"path": "identify-with-bankid"`, which the web renderer shows in its addresses, `/{path}/{instance}/{stage}`. Without one, the journey is found at its id. Wherever a URL takes a journey's `{id}`, the journey's path finds it too: `GET /journeys/identify-with-bankid/instances/3f2a` is the same instance as `GET /journeys/J-015/instances/3f2a`, and an instance is still only found under its own journey. Links and `Location` headers always use the id. An address does not keep a journey's old path, so a path should not change once addresses have been handed out.
+A journey may have a `path`, such as `"path": "identify-with-bankid"`, which the web renderer shows in its addresses, `/{path}/{instance}/{stage}`. Without one, the journey is found at its id. Wherever a URL takes a journey's `{id}`, the journey's path finds it too: `GET /journeys/identify-with-bankid/instances/3f2a` is the same instance as `GET /journeys/J-015/instances/3f2a`, and an instance is still only found under its own journey. Links and `Location` headers always use the id. An instance's id is 16 lower-case hexadecimal digits, by which the apps tell a [journey's address](../hosts/web/README.md#opening-journeys-in-the-apps) from the site's other pages. An address does not keep a journey's old path, so a path should not change once addresses have been handed out.
 
 A journey's `stages` group its states, in order, for people: the flow chart, the inspector and addresses show them. The representation's `stage` is the stage the current state is in, or `null` for a state in none.
 

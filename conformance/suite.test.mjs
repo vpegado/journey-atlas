@@ -1658,6 +1658,10 @@ test('a finished instance that must be kept is erased once its time has passed, 
   await goneWithin(body, 3500);
 });
 
+test('an instance\'s id is 16 hexadecimal digits, by which the apps know a journey\'s address', async () => {
+  for (const id of ['J-900', 'J-014']) assert.match((await start(id)).body.instance, /^[0-9a-f]{16}$/);
+});
+
 // Changing a share is for a host's own code, so J-921 does it from a side effect.
 const release = async (share, by = 'kim', reason = 'A test') => fire((await start('J-921', { journey: 'J-919', share, by, reason })).body, 'release');
 

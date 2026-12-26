@@ -865,12 +865,12 @@ final class Store implements AutoCloseable {
         return with(c -> {
             List<Health.Row> out = new ArrayList<>();
             try (ResultSet rs = c.prepare("""
-                    SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel, i.fallbacks, i.fallback_ms
+                    SELECT i.journey, i.version, i.final, i.outcome, i.created_at, i.updated_at, h.channel, i.fallbacks, i.fallback_ms
                     FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1
-                    UNION ALL SELECT journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms FROM past_instances""").executeQuery()) {
+                    UNION ALL SELECT journey, version, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms FROM past_instances""").executeQuery()) {
                 while (rs.next()) {
                     String channel = rs.getString("channel");
-                    out.add(new Health.Row(rs.getString("journey"), rs.getBoolean("final"), rs.getString("outcome"),
+                    out.add(new Health.Row(rs.getString("journey"), rs.getInt("version"), rs.getBoolean("final"), rs.getString("outcome"),
                             rs.getString("created_at"), rs.getString("updated_at"), channel == null ? "unknown" : channel,
                             rs.getInt("fallbacks"), rs.getLong("fallback_ms")));
                 }

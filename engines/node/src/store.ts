@@ -554,13 +554,14 @@ export class Store {
 
   /** Every instance with the channel that started it, for the health dashboard, also those since removed. */
   async healthRows(): Promise<InstanceRowForHealth[]> {
-    const rows = await this.query<{ journey: string; final: boolean; outcome: string | null; created_at: string; updated_at: string; channel: string | null;
+    const rows = await this.query<{ journey: string; version: number | null; final: boolean; outcome: string | null; created_at: string; updated_at: string; channel: string | null;
       fallbacks: number; fallback_ms: number }>(
-      this.pool, `SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel, i.fallbacks, i.fallback_ms
+      this.pool, `SELECT i.journey, i.version, i.final, i.outcome, i.created_at, i.updated_at, h.channel, i.fallbacks, i.fallback_ms
                   FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1
-                  UNION ALL SELECT journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms FROM past_instances`, []);
+                  UNION ALL SELECT journey, version, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms FROM past_instances`, []);
     return rows.map((r) => ({
       journey: r.journey,
+      version: r.version,
       final: r.final,
       outcome: r.outcome,
       createdAt: r.created_at,

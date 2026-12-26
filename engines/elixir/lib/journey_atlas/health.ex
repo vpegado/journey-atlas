@@ -108,8 +108,11 @@ defmodule JourneyAtlas.Health do
 
   defp edge(_), do: nil
 
-  @doc "The report, as the JSON the contract describes."
-  def report(journeys, rows, coverage, now, days, min_sample) do
+  @doc """
+  The report, as the JSON the contract describes. `released` has each candidate beside its
+  journey's current version, with the share it has had: `{journey, release}`.
+  """
+  def report(journeys, rows, coverage, now, days, min_sample, released \\ []) do
     since = now - round(days * 86_400_000)
 
     in_period =
@@ -121,7 +124,7 @@ defmodule JourneyAtlas.Health do
     report =
       journeys
       |> Enum.sort_by(& &1.id)
-      |> Enum.map(&journey_report(&1, in_period, coverage, min_sample))
+      |> Enum.map(&journey_report(&1, in_period, coverage, min_sample, released))
 
     %{
       "since" => iso(since),
@@ -133,8 +136,35 @@ defmodule JourneyAtlas.Health do
     }
   end
 
-  defp journey_report(journey, rows, coverage, min_sample) do
+  defp journey_report(journey, rows, coverage, min_sample, released) do
     own = Enum.filter(rows, &(&1.journey == journey.id))
+    candidate = Enum.find(released, fn {c, _release} -> c.id == journey.id end)
+
+    Map.merge(measure(journey, own, journey.health, coverage, min_sample), %{
+      "id" => journey.id,
+      "name" => journey.name,
+      "version" => journey.version,
+      "tier" => journey.tier,
+      "release" => candidate && compare(journey, candidate, own, coverage, min_sample)
+    })
+  end
+
+  # The current version and its candidate side by side, over the instances started since the candidate
+  # first got a share, so both are measured over the same time and against the same thresholds.
+  defp compare(current, {candidate, release}, rows, coverage, min_sample) do
+    since = release.changes |> Enum.filter(&(&1.share > 0)) |> List.last() |> then(&(&1 && &1.at))
+    own = if since, do: Enum.filter(rows, &(parse_ms(&1.created_at) >= parse_ms(since))), else: []
+
+    versions =
+      for j <- [current, candidate] do
+        own |> Enum.filter(&(&1.version == j.version)) |> then(&measure(j, &1, current.health, coverage, min_sample)) |> Map.put("version", j.version)
+      end
+
+    %{"candidate" => candidate.version, "share" => release.share, "since" => since, "versions" => versions}
+  end
+
+  # One version's transitions and coverage, and the instances given, rated against the thresholds given.
+  defp measure(journey, own, health, coverage, min_sample) do
     # An instance that ended without success after the app could not draw one of its steps is left
     # behind by the app, not the journey: it is reported apart, and not rated.
     shown = Enum.filter(own, &(&1.fallbacks > 0))
@@ -162,7 +192,7 @@ defmodule JourneyAtlas.Health do
 
     dimensions =
       for dimension <- @dimensions do
-        t = journey.health && journey.health[dimension]
+        t = health && health[dimension]
         better = t && elem(@metrics[t.metric], 1)
         {value, counts, sampled} = measured[dimension]
 
@@ -209,10 +239,6 @@ defmodule JourneyAtlas.Health do
       |> Enum.sort_by(&{-&1["started"], &1["channel"]})
 
     %{
-      "id" => journey.id,
-      "name" => journey.name,
-      "version" => journey.version,
-      "tier" => journey.tier,
       "overall" => overall,
       "rated" => length(ratings),
       "dimensions" => dimensions,
@@ -282,9 +308,21 @@ defmodule JourneyAtlas.Health do
 
   defp journey_rows(j) do
     tier = if j["tier"], do: " · #{esc(j["tier"])}", else: ""
+    release = j["release"]
 
+    versions =
+      for v <- (release && release["versions"]) || [] do
+        what = if v["version"] == release["candidate"], do: "candidate, #{num(release["share"])} % of new instances", else: "current"
+        since = if release["since"], do: ", since #{String.slice(release["since"], 0, 10)}", else: ", not released yet"
+        section("#{esc(j["id"])} v#{v["version"]} <small>#{what}#{since}</small>", v)
+      end
+
+    Enum.join([section("#{esc(j["id"])} #{esc(j["name"])} <small>v#{j["version"]}#{tier}</small>", j) | versions], "\n")
+  end
+
+  defp section(title, j) do
     head =
-      ~s(<tr class="journey"><th scope="rowgroup" colspan="6">#{esc(j["id"])} #{esc(j["name"])} <small>v#{j["version"]}#{tier}</small></th>) <>
+      ~s(<tr class="journey"><th scope="rowgroup" colspan="6">#{title}</th>) <>
         ~s(<td class="#{css(j["overall"])}">#{j["overall"]} <small>\(#{j["rated"]} of 5 rated\)</small></td></tr>)
 
     dims =

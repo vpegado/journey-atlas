@@ -37,6 +37,11 @@ defmodule JourneyAtlas.Router do
             "links" => %{"self" => %{"href" => "#{base()}/journeys/#{&1.id}"}}
           }
         )
+        |> Enum.map(fn j ->
+          rt = Engine.runtime()
+          candidate = rt.candidates[j["id"]]
+          if rt.inspector, do: Map.put(j, "candidate", candidate && candidate.version), else: j
+        end)
 
       send_json(conn, 200, %{"journeys" => journeys})
     end)
@@ -44,8 +49,7 @@ defmodule JourneyAtlas.Router do
 
   get "/journeys/:id" do
     respond(conn, fn ->
-      conn = fetch_query_params(conn)
-      j = Engine.journey_version!(id, version_param(conn.query_params["version"]))
+      j = asked_version!(conn, id)
 
       send_json(conn, 200, %{
         "id" => j.id,
@@ -69,6 +73,9 @@ defmodule JourneyAtlas.Router do
     end)
   end
 
+  # The version of a journey a request asks for with ?version=, or its current one.
+  defp asked_version!(conn, id), do: Engine.journey_version!(id, version_param(fetch_query_params(conn).query_params["version"]))
+
   defp version_param(nil), do: nil
 
   defp version_param(text) do
@@ -80,14 +87,14 @@ defmodule JourneyAtlas.Router do
   get "/journeys/:id/definition" do
     respond(conn, fn ->
       inspector!(conn)
-      send_json(conn, 200, Engine.definition(Engine.journey!(id)))
+      send_json(conn, 200, Engine.definition(asked_version!(conn, id)))
     end)
   end
 
   post "/journeys/:id/states/:state/preview" do
     respond(conn, fn ->
       inspector!(conn)
-      journey = Engine.journey!(id)
+      journey = asked_version!(conn, id)
       {body, conn} = read_json(conn)
       accept_language = conn |> get_req_header("accept-language") |> List.first()
       locale = Copy.negotiate(accept_language, journey.locales, Engine.runtime().default_locale)
@@ -95,7 +102,7 @@ defmodule JourneyAtlas.Router do
       conn
       |> put_resp_header("content-language", locale)
       |> put_resp_header("vary", @vary)
-      |> send_json(200, Engine.preview(id, state, body, locale, channel(conn), components(conn)))
+      |> send_json(200, Engine.preview(journey, state, body, locale, channel(conn), components(conn)))
     end)
   end
 
@@ -211,7 +218,8 @@ defmodule JourneyAtlas.Router do
           JourneyAtlas.Health.coverage_of(rt.coverage.()),
           System.system_time(:millisecond),
           days,
-          min
+          min,
+          for(release <- Engine.releases(), do: {rt.candidates[release.journey], release})
         )
 
       accept = conn |> get_req_header("accept") |> Enum.join(",") |> String.downcase()

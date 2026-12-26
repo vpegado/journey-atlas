@@ -112,7 +112,16 @@ export interface Preview {
 
 /** The parts of the engine's health dashboard the inspector shows. */
 export interface HealthReport {
-  journeys: { id: string; overall: string }[];
+  journeys: { id: string; overall: string; release?: VersionHealth | null }[];
+}
+
+/** A journey's current version and its candidate, measured since the candidate first got a share. */
+export interface VersionHealth {
+  candidate: number;
+  /** In percent of new instances. */
+  share: number;
+  since: string | null;
+  versions: { version: number; overall: string; dimensions: { dimension: string; value: number | null; status: string; counts: Record<string, number> }[] }[];
 }
 
 /** A file as the engine read it: its path from the engine's base folder, and its text. */
@@ -227,9 +236,9 @@ export class EngineClient {
     return Array.isArray(body.stages) ? body.stages : [];
   }
 
-  /** A journey's definition, or null when the engine has none: an unknown journey, or the inspector is off. */
-  async definition(basePath: string, id: string): Promise<JourneyDefinition | null> {
-    const path = `${basePath}/journeys/${encodeURIComponent(id)}/definition`;
+  /** The definition of a journey's current version, or of the one asked for, or null when the engine has none: an unknown journey, or the inspector is off. */
+  async definition(basePath: string, id: string, version?: number): Promise<JourneyDefinition | null> {
+    const path = `${basePath}/journeys/${encodeURIComponent(id)}/definition${version === undefined ? '' : `?version=${version}`}`;
     const res = await this.call('GET', path, {});
     if (res.status === 404) return null;
     if (!res.ok) throw new EngineUnavailable(`GET ${path} answered ${res.status}`);
@@ -243,8 +252,9 @@ export class EngineClient {
     state: string,
     context: { [key: string]: Json },
     acceptLanguage: string | undefined,
+    version?: number,
   ): Promise<{ preview: Preview; locale: string } | null> {
-    const path = `${basePath}/journeys/${encodeURIComponent(id)}/states/${encodeURIComponent(state)}/preview`;
+    const path = `${basePath}/journeys/${encodeURIComponent(id)}/states/${encodeURIComponent(state)}/preview${version === undefined ? '' : `?version=${version}`}`;
     const res = await this.call('POST', path, { acceptLanguage, body: context });
     if (res.status === 404) return null;
     if (!res.ok) throw new EngineUnavailable(`POST ${path} answered ${res.status}`);

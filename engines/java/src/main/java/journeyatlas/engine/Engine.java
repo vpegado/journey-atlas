@@ -916,11 +916,16 @@ final class Engine {
     }
 
     /**
-     * A state of a journey's current version, drawn on the given context without an instance:
+     * A state of a version of a journey, drawn on the given context without an instance:
      * nothing is saved, and no side effect, provider or timer runs. Guards do run, on that context.
      */
-    Map<String, Object> preview(String journeyId, String stateName, Object body, String locale, String channel) {
-        return preview(journeyId, stateName, body, locale, channel, null);
+    Map<String, Object> preview(Journey journey, String stateName, Object body, String locale, String channel, Map<String, Set<Integer>> components) {
+        Map<String, Object> preview = previewJourney(journey, copy, stateName, body, locale, channel, components);
+        if (journey.version() != journey(journey.id()).version()) {
+            String query = "?version=" + journey.version();
+            Json.obj(preview.get("links")).replaceAll((rel, link) -> Map.of("href", Json.obj(link).get("href") + query));
+        }
+        return preview;
     }
 
     // A view fitted to the app's component versions, when it said which it has, with its copy resolved.
@@ -982,10 +987,6 @@ final class Engine {
                     ? Math.min(instance.timerDue(), now + instance.timerLeft()) : null;
             store.endFallback(instance.id(), instance.etag(), instance.fallbackSince(), now, due);
         }
-    }
-
-    Map<String, Object> preview(String journeyId, String stateName, Object body, String locale, String channel, Map<String, Set<Integer>> components) {
-        return previewJourney(journey(journeyId), copy, stateName, body, locale, channel, components);
     }
 
     /** A preview of a state of any compiled journey, such as a draft, with its copy. */

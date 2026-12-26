@@ -180,10 +180,12 @@ The inspector is a workspace, laid out like a component explorer: a sidebar list
 
 | Page | Shows |
 | --- | --- |
-| `/inspector/` | Every journey: version, tier, lifecycle, owner and its health rating from the engine's dashboard |
+| `/inspector/` | Every journey: version, tier, lifecycle, owner and its health rating from the engine's dashboard, with a journey's [candidate](../../engines/README.md#gradual-release) under it |
 | `/inspector/journeys/{id}` | The journey's overview: its record, its flow chart, and its states by stage: kind, view component and where each leads |
 | `/inspector/journeys/{id}/states/{state}` | The state: a preview, its ways out with each guard and whether it holds, its ways in, and every copy key its view uses with the text in each language |
 | `/inspector/journeys/{id}/states/{state}/frame` | The preview alone, which the state page shows in an `<iframe>` |
+
+With `?version=`, each journey and state page shows that version instead of the current one, and its links stay on it. The overview of a journey with a candidate links to the other version and shows the health of the two side by side. The journey editor opens only the current version.
 
 - **Preview.** The frame draws the state's view as a step page would, with the design system's style sheets and scripts, on the context of one of the [examples](../../engines/README.md#examples): the state's own, listed first, or the journey's. The state page's query picks it: `locale`, one of the journey's languages; `example`, an example's name, or empty for an empty context, and without one the state's first example, or else the journey's first; and `width`, `narrow` (the default) or `wide`. The links on the page keep them, so a view can be linked to from a review. A state's own example applies only there: a link to another state, or an action in the preview, leaves it behind for that state's first.
 - **Actions in the preview** post nothing. The frame loads [`public/inspector.js`](public/inspector.js) in place of htmx: an action moves the state page to the state the action leads to, so the preview walks through the journey's views. Every action's element is drawn, including those whose guard does not hold on the example. Actions no person fired, such as a waiting step's check, are ignored.

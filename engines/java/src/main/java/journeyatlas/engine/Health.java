@@ -35,8 +35,8 @@ final class Health {
 
     record Edge(String from, String event, String to) {}
 
-    /** One instance; fallbacks and fallbackMs say how often one of its steps was a fallback, and for how long in ms. */
-    record Row(String journey, boolean fin, String outcome, String createdAt, String updatedAt, String channel, int fallbacks,
+    /** One instance; fallbacks and fallbackMs say how often one of its steps was a fallback, and for how long in ms. Version 0 is unknown. */
+    record Row(String journey, int version, boolean fin, String outcome, String createdAt, String updatedAt, String channel, int fallbacks,
             long fallbackMs) {
         /** Ended without success after a fallback: left behind by the app, not the journey. */
         boolean stranded() {
@@ -151,8 +151,12 @@ final class Health {
         return out;
     }
 
-    /** The report, as the JSON the contract describes. */
-    static Map<String, Object> report(List<Journey> journeys, List<Row> rows, List<Covered> coverage, long now, Number days, int minSample) {
+    /**
+     * The report, as the JSON the contract describes. The candidates, by journey, are shown beside their
+     * journeys' current versions, with the shares they have had.
+     */
+    static Map<String, Object> report(List<Journey> journeys, List<Row> rows, List<Covered> coverage, long now, Number days, int minSample,
+            Map<String, Journey> candidates, List<Release> releases) {
         long since = now - Math.round(days.doubleValue() * 86_400_000);
         List<Row> inPeriod = rows.stream().filter(r -> {
             long at = Instant.parse(r.createdAt()).toEpochMilli();
@@ -166,13 +170,55 @@ final class Health {
         out.put("coverageEvents", coverage.size());
         out.put("journeys", journeys.stream()
                 .sorted(Comparator.comparing(Journey::id))
-                .map(j -> journeyReport(j, inPeriod, coverage, minSample))
+                .map(j -> journeyReport(j, inPeriod, coverage, minSample, candidates.get(j.id()),
+                        releases.stream().filter(r -> r.journey().equals(j.id())).findFirst().orElse(null)))
                 .toList());
         return out;
     }
 
-    private static Map<String, Object> journeyReport(Journey journey, List<Row> rows, List<Covered> coverage, int minSample) {
+    private static Map<String, Object> journeyReport(Journey journey, List<Row> rows, List<Covered> coverage, int minSample,
+            Journey candidate, Release release) {
         List<Row> own = rows.stream().filter(r -> r.journey().equals(journey.id())).toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", journey.id());
+        out.put("name", journey.name());
+        out.put("version", journey.version());
+        out.put("tier", journey.tier());
+        out.putAll(measure(journey, own, journey.health(), coverage, minSample));
+        out.put("release", candidate == null || release == null ? null : compare(journey, candidate, release, own, coverage, minSample));
+        return out;
+    }
+
+    /**
+     * The current version and its candidate side by side, over the instances started since the candidate
+     * first got a share, so both are measured over the same time and against the same thresholds.
+     */
+    private static Map<String, Object> compare(Journey current, Journey candidate, Release release, List<Row> rows, List<Covered> coverage,
+            int minSample) {
+        String since = null;
+        for (Release.Change c : release.changes()) if (c.share() > 0) since = c.at();
+        Instant from = since == null ? null : Instant.parse(since);
+        List<Map<String, Object>> versions = new ArrayList<>();
+        for (Journey j : List.of(current, candidate)) {
+            List<Row> own = rows.stream()
+                    .filter(r -> from != null && r.version() == j.version() && !Instant.parse(r.createdAt()).isBefore(from))
+                    .toList();
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("version", j.version());
+            v.putAll(measure(j, own, current.health(), coverage, minSample));
+            versions.add(v);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("candidate", candidate.version());
+        out.put("share", release.share());
+        out.put("since", since);
+        out.put("versions", versions);
+        return out;
+    }
+
+    /** One version's transitions and coverage, and the instances given, rated against the thresholds given. */
+    private static Map<String, Object> measure(Journey journey, List<Row> own, Map<String, Threshold> health, List<Covered> coverage,
+            int minSample) {
         // An instance that ended without success after the app could not draw one of its steps is
         // left behind by the app, not the journey: it is reported apart, and not rated.
         long shown = own.stream().filter(r -> r.fallbacks() > 0).count();
@@ -206,7 +252,7 @@ final class Health {
         List<Map<String, Object>> dimensions = new ArrayList<>();
         List<String> ratings = new ArrayList<>();
         for (String dimension : DIMENSIONS) {
-            Threshold t = journey.health() == null ? null : journey.health().get(dimension);
+            Threshold t = health == null ? null : health.get(dimension);
             String better = t == null ? null : METRICS.get(t.metric()).better();
             Object[] m = measured.get(dimension);
             Double value = (Double) m[0];
@@ -244,10 +290,6 @@ final class Health {
         }
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("id", journey.id());
-        out.put("name", journey.name());
-        out.put("version", journey.version());
-        out.put("tier", journey.tier());
         out.put("overall", ratings.isEmpty() ? "no data" : RATINGS.get(ratings.stream().mapToInt(RATINGS::indexOf).max().getAsInt()));
         out.put("rated", ratings.size());
         out.put("dimensions", dimensions);
@@ -296,44 +338,15 @@ final class Health {
         for (Object o : (List<Object>) r.get("journeys")) {
             Map<String, Object> j = (Map<String, Object>) o;
             String tier = j.get("tier") == null ? "" : " · " + esc(j.get("tier"));
-            rows.append("<tbody>\n<tr class=\"journey\"><th scope=\"rowgroup\" colspan=\"6\">")
-                    .append(esc(j.get("id"))).append(' ').append(esc(j.get("name")))
-                    .append(" <small>v").append(j.get("version")).append(tier).append("</small></th>")
-                    .append("<td class=\"").append(css(j.get("overall"))).append("\">").append(j.get("overall"))
-                    .append(" <small>(").append(j.get("rated")).append(" of 5 rated)</small></td></tr>\n");
-            List<String> dims = new ArrayList<>();
-            for (Object dobj : (List<Object>) j.get("dimensions")) {
-                Map<String, Object> d = (Map<String, Object>) dobj;
-                String op = "higher".equals(d.get("better")) ? "≥" : "≤";
-                String threshold = d.get("green") == null ? "" : "green " + op + " " + num(d.get("green")) + ", amber " + op + " " + num(d.get("amber"));
-                String counts = ((Map<String, Object>) d.get("counts")).entrySet().stream()
-                        .map(e -> e.getKey() + " " + e.getValue()).collect(Collectors.joining(", "));
-                dims.add("<tr><td></td><td>" + d.get("dimension") + "</td><td><code>" + esc(d.get("metric") == null ? "" : d.get("metric"))
-                        + "</code></td><td class=\"num\">" + (d.get("value") == null ? "–" : num(d.get("value"))) + "</td><td>" + threshold
-                        + "</td><td>" + counts + "</td><td class=\"" + css(d.get("status")) + "\">" + d.get("status") + "</td></tr>");
+            section(rows, esc(j.get("id")) + " " + esc(j.get("name")) + " <small>v" + j.get("version") + tier + "</small>", j);
+            if (!(j.get("release") instanceof Map<?, ?> release)) continue;
+            String since = release.get("since") == null ? ", not released yet" : ", since " + ((String) release.get("since")).substring(0, 10);
+            for (Object vo : (List<Object>) release.get("versions")) {
+                Map<String, Object> v = (Map<String, Object>) vo;
+                String what = v.get("version").equals(release.get("candidate"))
+                        ? "candidate, " + num(release.get("share")) + " % of new instances" : "current";
+                section(rows, esc(j.get("id")) + " v" + v.get("version") + " <small>" + what + since + "</small>", v);
             }
-            rows.append(String.join("\n", dims)).append('\n');
-            List<Object> untested = (List<Object>) j.get("untested");
-            if (!untested.isEmpty()) {
-                rows.append("<tr><td></td><td colspan=\"6\">Untested: ").append(untested.stream().map(u -> {
-                    Map<String, Object> e = (Map<String, Object>) u;
-                    return "<code>" + esc(e.get("from") == null ? "(start)" : e.get("from")) + " —" + esc(e.get("event")) + "→ " + esc(e.get("to")) + "</code>";
-                }).collect(Collectors.joining(", "))).append("</td></tr>");
-            }
-            List<Object> channels = (List<Object>) j.get("channels");
-            if (!channels.isEmpty()) {
-                rows.append("<tr><td></td><td colspan=\"6\">By channel: ").append(channels.stream().map(co -> {
-                    Map<String, Object> c = (Map<String, Object>) co;
-                    return esc(c.get("channel")) + " " + c.get("started") + " started, " + c.get("finished") + " finished, " + c.get("succeeded") + " succeeded";
-                }).collect(Collectors.joining("; "))).append("</td></tr>");
-            }
-            Map<String, Object> fallbacks = (Map<String, Object>) j.get("fallbacks");
-            if ((int) fallbacks.get("instances") > 0) {
-                rows.append("<tr><td></td><td colspan=\"6\">Fallbacks: ").append(fallbacks.get("instances"))
-                        .append(" shown a step the app could not draw, ").append(fallbacks.get("stranded"))
-                        .append(" of them ended without success and are not rated</td></tr>");
-            }
-            rows.append("\n</tbody>\n");
         }
         return """
                 <!doctype html>
@@ -364,6 +377,46 @@ final class Health {
                 + "<thead><tr><th scope=\"col\">Journey</th><th scope=\"col\">Dimension</th><th scope=\"col\">Metric</th><th scope=\"col\" class=\"num\">Value</th>"
                 + "<th scope=\"col\">Thresholds</th><th scope=\"col\">Counts</th><th scope=\"col\">Status</th></tr></thead>\n"
                 + rows + "</table>\n</body>\n</html>\n";
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void section(StringBuilder rows, String title, Map<String, Object> j) {
+        rows.append("<tbody>\n<tr class=\"journey\"><th scope=\"rowgroup\" colspan=\"6\">").append(title).append("</th>")
+                .append("<td class=\"").append(css(j.get("overall"))).append("\">").append(j.get("overall"))
+                .append(" <small>(").append(j.get("rated")).append(" of 5 rated)</small></td></tr>\n");
+        List<String> dims = new ArrayList<>();
+        for (Object dobj : (List<Object>) j.get("dimensions")) {
+            Map<String, Object> d = (Map<String, Object>) dobj;
+            String op = "higher".equals(d.get("better")) ? "≥" : "≤";
+            String threshold = d.get("green") == null ? "" : "green " + op + " " + num(d.get("green")) + ", amber " + op + " " + num(d.get("amber"));
+            String counts = ((Map<String, Object>) d.get("counts")).entrySet().stream()
+                    .map(e -> e.getKey() + " " + e.getValue()).collect(Collectors.joining(", "));
+            dims.add("<tr><td></td><td>" + d.get("dimension") + "</td><td><code>" + esc(d.get("metric") == null ? "" : d.get("metric"))
+                    + "</code></td><td class=\"num\">" + (d.get("value") == null ? "–" : num(d.get("value"))) + "</td><td>" + threshold
+                    + "</td><td>" + counts + "</td><td class=\"" + css(d.get("status")) + "\">" + d.get("status") + "</td></tr>");
+        }
+        rows.append(String.join("\n", dims)).append('\n');
+        List<Object> untested = (List<Object>) j.get("untested");
+        if (!untested.isEmpty()) {
+            rows.append("<tr><td></td><td colspan=\"6\">Untested: ").append(untested.stream().map(u -> {
+                Map<String, Object> e = (Map<String, Object>) u;
+                return "<code>" + esc(e.get("from") == null ? "(start)" : e.get("from")) + " —" + esc(e.get("event")) + "→ " + esc(e.get("to")) + "</code>";
+            }).collect(Collectors.joining(", "))).append("</td></tr>");
+        }
+        List<Object> channels = (List<Object>) j.get("channels");
+        if (!channels.isEmpty()) {
+            rows.append("<tr><td></td><td colspan=\"6\">By channel: ").append(channels.stream().map(co -> {
+                Map<String, Object> c = (Map<String, Object>) co;
+                return esc(c.get("channel")) + " " + c.get("started") + " started, " + c.get("finished") + " finished, " + c.get("succeeded") + " succeeded";
+            }).collect(Collectors.joining("; "))).append("</td></tr>");
+        }
+        Map<String, Object> fallbacks = (Map<String, Object>) j.get("fallbacks");
+        if ((int) fallbacks.get("instances") > 0) {
+            rows.append("<tr><td></td><td colspan=\"6\">Fallbacks: ").append(fallbacks.get("instances"))
+                    .append(" shown a step the app could not draw, ").append(fallbacks.get("stranded"))
+                    .append(" of them ended without success and are not rated</td></tr>");
+        }
+        rows.append("\n</tbody>\n");
     }
 
     private static String css(Object status) {

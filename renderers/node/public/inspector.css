@@ -465,6 +465,7 @@
   font-weight: var(--atlas-font-weight-medium, 500);
 }
 .inspector-rating {
+  white-space: nowrap;
   display: inline-block;
   padding: 0 var(--atlas-space-2, 0.5rem);
   border-radius: var(--atlas-radius-sm, 4px);

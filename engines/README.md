@@ -99,6 +99,7 @@ A candidate gets no new instances until the host's own code gives it a share. Th
 - **`then` and `call`.** The journey that is started chooses its own version, for the same person: by the key the first instance was started with, if any, and otherwise by its session's user. Since any version can then lead to any other, validation checks every combination.
 - **What a client may set** at the start is what the version it gets lists in its [`startContext`](#starting-context). An app that sends a value only the candidate takes is refused with `422 invalid-context` by the current version, so add the path to the current version first.
 - **Retention and erasure** follow the candidate's own `retention` for the instances on it, and the current version's for all others.
+- **How it is doing** is in [`GET /health`](#health-dashboard), which shows the candidate beside the current version, as does the web renderer's journey inspector. The engine never stops a candidate by itself.
 - **Copy** is not versioned with the journey: a changed text reaches everyone at once. To release new copy gradually, give it new keys, and use them in the candidate.
 
 **When it is good enough,** move the file into the place of the current one, unchanged and with the same version number. Its instances run on, and everyone starts on it. When it is not, set its share to 0 and take the file away. Do not use its version number again: a share belongs to a journey and a version, and another file with that number would take over both the share and the running instances.
@@ -483,15 +484,15 @@ On the journey benchmark, with 1 and 16 connections, throughput moved by between
 
 ### Inspector
 
-Two endpoints let a tool such as the web renderer's journey inspector show every state of a journey without starting an instance. They show how journeys work inside, such as guard names, side effects and the context's shape, so they exist only when the host turns them on: the `inspector` option of each engine, `INSPECTOR=true` in the hosts here. Without it, both answer `404 not-found`, like any other unknown path.
+Two endpoints let a tool such as the web renderer's journey inspector show every state of a journey without starting an instance. They show how journeys work inside, such as guard names, side effects and the context's shape, so they exist only when the host turns them on: the `inspector` option of each engine, `INSPECTOR=true` in the hosts here. Without it, both answer `404 not-found`, like any other unknown path. With it, each journey in `GET /journeys` also has `candidate`: the version of its candidate, or `null`.
 
-`GET /journeys/{id}/definition` is the journey file of the current version, as loaded, with every transition in object form: a state name in `on`, `always`, `anyState` or a call's `on` becomes `{ "target": … }`. Everything else is as written, including `examples`, and views keep their copy keys. The order of an object's keys carries no meaning, as everywhere in the API; `machine.initial` and `stages` give the order of states.
+`GET /journeys/{id}/definition` is the journey file of the current version, or with `?version=` of any version that has been loaded, such as a [candidate](#gradual-release), with every transition in object form: a state name in `on`, `always`, `anyState` or a call's `on` becomes `{ "target": … }`. Everything else is as written, including `examples`, and views keep their copy keys. The order of an object's keys carries no meaning, as everywhere in the API; `machine.initial` and `stages` give the order of states.
 
-`POST /journeys/{id}/states/{state}/preview` draws a state of the current version on the context in the body, a JSON object, or `{}` without one. Nothing is saved, and no history entry, analytics event, side effect, provider or timer comes of it. Guards run on the context, and a guard that fails with an error counts as not holding. Copy is resolved for `Accept-Language` and `Journey-Channel`, and the view fitted to `Journey-Components`, as for an instance, and the answer has `Content-Language` and `Vary: Accept-Language, Journey-Components`, but no `ETag`.
+`POST /journeys/{id}/states/{state}/preview` draws a state of the current version, or of the one in `?version=`, on the context in the body, a JSON object, or `{}` without one. Nothing is saved, and no history entry, analytics event, side effect, provider or timer comes of it. Guards run on the context, and a guard that fails with an error counts as not holding. Copy is resolved for `Accept-Language` and `Journey-Channel`, and the view fitted to `Journey-Components`, as for an instance, and the answer has `Content-Language` and `Vary: Accept-Language, Journey-Components`, but no `ETag`.
 
 | Field | Holds |
 | --- | --- |
-| `journey`, `version`, `state` | The journey, its current version and the state |
+| `journey`, `version`, `state` | The journey, the version drawn and the state |
 | `title` | The state's `title`, resolved as copy, or `null` |
 | `outcome` | Only in a final state: its outcome |
 | `view` | The state's view with every copy key resolved, or `null` |
@@ -538,6 +539,7 @@ The metric catalogue:
 | `inclusion` | `max_completion_gap_between_groups` | lower | Not collected: always `null` |
 
 - **Instances** count from the database, across all versions of the journey. Each is grouped by the channel of its `start` history entry.
+- **Versions.** `release` is `null` for a journey without a [candidate](#gradual-release). With one, it has the `candidate`'s version, its `share`, and in `versions` the current version and then the candidate, each with its `version`, `overall`, `rated`, `dimensions`, `untested`, `channels` and `fallbacks`. Both count only their own instances, from those created in the period and since the candidate first got a share above 0 (`since`, or `null` when it never has), and both are rated against the current version's thresholds, so they are compared like for like. Coverage is of each version's own transitions. With few instances a difference is often chance, and if the share has changed meanwhile, more of the candidate's instances are recent: `days` narrows the period.
 - **Fallbacks.** An instance that was shown a [fallback step](#fallback-steps) and then ended without success was left behind by the app, not the journey: it counts as `started` but not as `finished`, here or in `channels`. `fallbacks` counts, among the instances created in the period, those shown a fallback (`instances`) and those left behind (`stranded`).
 - **Transitions** are what analytics records: `(from, event, to)`, where `to` is the state the instance rests in. They are the start, `(null, "start", initial)`, and for every state that is neither final nor a decision state, every event of its `on`, of `anyState` and every timer, to its `target` and its `onError`. A decision state stands for every state its `always` entries can lead to, followed through further decisions, a state with `onLoadError` stands for itself and that state, and a call state for itself and its call's `onError`. A call state has no `anyState` events, but a transition `return:<outcome>` for each outcome in its call's `on`.
 - **Rating.** A value at or better than `green` is green, at or better than `amber` is amber, and otherwise red. A dimension is `"no data"` when its value is `null` or the journey has no `health` block, and `"too few"` when it is effectiveness or efficiency and fewer than `min` instances finished.
@@ -553,7 +555,8 @@ The metric catalogue:
     ],
     "untested": [ { "from": "add-client", "event": "timeout", "to": "abandoned" } ],
     "channels": [ { "channel": "web", "started": 6, "finished": 1, "succeeded": 1 } ],
-    "fallbacks": { "instances": 0, "stranded": 0 } } ] }
+    "fallbacks": { "instances": 0, "stranded": 0 },
+    "release": null } ] }
 ```
 
 Journeys are sorted by id and dimensions are in the order of the table. `untested` is sorted by `from` (the start first), `event` and `to`, and is empty when coverage has no data. `channels` is sorted by `started`, most first, then by name.

@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -92,8 +93,17 @@ class JourneyController {
         checkAccept(req);
         List<Object> list = engine.journeys.values().stream()
                 .sorted((a, b) -> a.id().compareTo(b.id()))
-                .map(j -> (Object) Map.of("id", j.id(), "name", j.name(), "path", j.path(), "version", j.version(),
-                        "links", Map.of("self", Map.of("href", base + "/journeys/" + j.id()))))
+                .map(j -> {
+                    Map<String, Object> entry = new LinkedHashMap<>();
+                    entry.put("id", j.id());
+                    entry.put("name", j.name());
+                    entry.put("path", j.path());
+                    entry.put("version", j.version());
+                    Journey candidate = engine.candidates.get(j.id());
+                    if (inspector) entry.put("candidate", candidate == null ? null : candidate.version());
+                    entry.put("links", Map.of("self", Map.of("href", base + "/journeys/" + j.id())));
+                    return (Object) entry;
+                })
                 .toList();
         sendJson(res, 200, Map.of("journeys", list));
     }
@@ -113,7 +123,7 @@ class JourneyController {
             throw new Problem(400, "bad-request", "Bad request", "days must be above 0, and min a whole number of at least 1");
         }
         Map<String, Object> report = Health.report(List.copyOf(engine.journeys.values()), engine.store.healthRows(),
-                Health.coverageOf(engine.options.coverage().get()), System.currentTimeMillis(), days, min);
+                Health.coverageOf(engine.options.coverage().get()), System.currentTimeMillis(), days, min, engine.candidates, engine.releases());
         String accept = req.getHeader("Accept") == null ? "" : req.getHeader("Accept").toLowerCase();
         boolean json = accept.contains("application/json") && !accept.contains("text/html");
         res.setHeader("Cache-Control", "no-store");
@@ -121,15 +131,20 @@ class JourneyController {
         write(res, 200, json ? "application/json" : "text/html; charset=utf-8", json ? Json.write(report) : Health.html(report));
     }
 
-    @GetMapping("/journeys/{id}")
-    void getJourney(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws Exception {
-        String id = engine.journeyIdFor(idOrPath);
-        checkAccept(req);
+    /** The version of a journey a request asks for with ?version=, or its current one. */
+    private Journey askedVersion(HttpServletRequest req, String id) throws SQLException {
         String version = req.getParameter("version");
         if (version != null && !version.matches("[1-9]\\d{0,8}")) {
             throw new Problem(400, "bad-request", "Bad request", "version must be a whole number above 0");
         }
-        Journey j = engine.journeyVersion(id, version == null ? null : Integer.valueOf(version));
+        return engine.journeyVersion(id, version == null ? null : Integer.valueOf(version));
+    }
+
+    @GetMapping("/journeys/{id}")
+    void getJourney(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws Exception {
+        String id = engine.journeyIdFor(idOrPath);
+        checkAccept(req);
+        Journey j = askedVersion(req, id);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("id", j.id());
         body.put("name", j.name());
@@ -160,25 +175,25 @@ class JourneyController {
     }
 
     @GetMapping("/journeys/{id}/definition")
-    void getDefinition(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws IOException {
+    void getDefinition(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws Exception {
         String id = engine.journeyIdFor(idOrPath);
         if (!inspector) notFound(req, base, false);
         checkAccept(req);
-        sendJson(res, 200, Engine.definition(engine.journey(id)));
+        sendJson(res, 200, Engine.definition(askedVersion(req, id)));
     }
 
     @PostMapping("/journeys/{id}/states/{state}/preview")
     void previewState(@PathVariable("id") String idOrPath, @PathVariable String state, HttpServletRequest req, HttpServletResponse res)
-            throws IOException {
+            throws Exception {
         String id = engine.journeyIdFor(idOrPath);
         if (!inspector) notFound(req, base, false);
         checkAccept(req);
-        Journey journey = engine.journey(id);
+        Journey journey = askedVersion(req, id);
         Object body = readJson(req);
         String locale = Copy.negotiate(req.getHeader("Accept-Language"), journey.locales(), engine.options.defaultLocale());
         res.setHeader("Content-Language", locale);
         res.setHeader("Vary", VARY);
-        sendJson(res, 200, engine.preview(id, state, body, locale, channel(req), components(req)));
+        sendJson(res, 200, engine.preview(journey, state, body, locale, channel(req), components(req)));
     }
 
     @GetMapping("/journeys/{id}/source")

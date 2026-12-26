@@ -52,6 +52,16 @@ const DEFINITION = {
   },
 };
 
+/** A candidate of T-1 with one state more. */
+const CANDIDATE = {
+  ...DEFINITION,
+  version: 4,
+  machine: { ...DEFINITION.machine, states: { ...DEFINITION.machine.states, extra: { on: { save: { target: 'sent' } } } } },
+};
+const measured = (version: number, value: number, status: string) =>
+  ({ version, overall: status, dimensions: [{ dimension: 'effectiveness', value, status, counts: { started: 40, finished: 30 } }] });
+const RELEASE = { candidate: 4, share: 12.5, since: '2026-12-01T08:00:00.000Z', versions: [measured(3, 0.5, 'amber'), measured(4, 0.875, 'green')] };
+
 // t1.sent has no Swedish text: the engine gives the key back.
 const TEXTS: Record<string, Record<string, string>> = {
   en: { 't1.edit.title': 'Who are you?', 'common.save': 'Save', 't1.name': 'Name', 't1.sent': 'Thanks, <b>{name}</b>' },
@@ -73,7 +83,7 @@ interface Call {
 }
 
 /** An engine under /atlas with T-1, its definition and previews; `inspector: false` acts as an engine without them. */
-function fakeEngine(calls: Call[], { inspector = true } = {}): EngineClient {
+function fakeEngine(calls: Call[], { inspector = true, candidate = false } = {}): EngineClient {
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': MEDIA, ...headers } });
   const notFound = () =>
@@ -82,19 +92,22 @@ function fakeEngine(calls: Call[], { inspector = true } = {}): EngineClient {
       headers: { 'Content-Type': 'application/problem+json' },
     });
   return new EngineClient('http://engine.test', async (input, init) => {
-    const path = new URL(String(input)).pathname;
+    const { pathname: path, search } = new URL(String(input));
+    const asked = candidate && search === '?version=4';
+    if (search && !asked) return notFound();
+    const definition = asked ? CANDIDATE : DEFINITION;
     const headers = new Headers(init?.headers);
     const body = init?.body ? (JSON.parse(String(init.body)) as Json) : undefined;
-    calls.push({ method: init?.method ?? 'GET', path, ...(body !== undefined ? { body } : {}), ...(headers.get('accept-language') ? { language: headers.get('accept-language')! } : {}) });
-    if (path === '/atlas/journeys') return json(200, { journeys: [{ id: 'T-1', name: 'Test journey', version: 3 }] });
+    calls.push({ method: init?.method ?? 'GET', path: path + search, ...(body !== undefined ? { body } : {}), ...(headers.get('accept-language') ? { language: headers.get('accept-language')! } : {}) });
+    if (path === '/atlas/journeys') return json(200, { journeys: [{ id: 'T-1', name: 'Test journey', version: 3, candidate: candidate ? 4 : null }] });
     if (path === '/atlas/health') {
       assert.equal(headers.get('accept'), 'application/json');
-      return new Response(JSON.stringify({ journeys: [{ id: 'T-1', overall: 'amber' }] }), { headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ journeys: [{ id: 'T-1', overall: 'amber', release: candidate ? RELEASE : null }] }), { headers: { 'Content-Type': 'application/json' } });
     }
     if (!inspector) return notFound();
-    if (path === '/atlas/journeys/T-1/definition') return json(200, DEFINITION);
+    if (path === '/atlas/journeys/T-1/definition') return json(200, definition);
     const m = /^\/atlas\/journeys\/T-1\/states\/([^/]+)\/preview$/.exec(path);
-    const state = m ? (DEFINITION.machine.states as Record<string, { type?: string; outcome?: string; view?: Json; on?: Record<string, { target: string; guard?: string }>; always?: { target: string; guard?: string }[] }>)[decodeURIComponent(m[1]!)] : undefined;
+    const state = m ? (definition.machine.states as Record<string, { type?: string; outcome?: string; view?: Json; on?: Record<string, { target: string; guard?: string }>; always?: { target: string; guard?: string }[] }>)[decodeURIComponent(m[1]!)] : undefined;
     if (!m || !state || init?.method !== 'POST') return notFound();
     const locale = headers.get('accept-language') === 'sv' ? 'sv' : 'en';
     const context = (body ?? {}) as { [key: string]: Json };
@@ -104,7 +117,7 @@ function fakeEngine(calls: Call[], { inspector = true } = {}): EngineClient {
     const actions = final || state.always ? {} : { ...Object.fromEntries(Object.entries(state.on ?? {}).map(([e, t]) => [e, passes(t)])) };
     return json(200, {
       journey: 'T-1',
-      version: 3,
+      version: definition.version,
       state: decodeURIComponent(m[1]!),
       ...(final ? { outcome: state.outcome } : {}),
       view: state.view ? resolve(state.view, locale) : null,
@@ -115,10 +128,10 @@ function fakeEngine(calls: Call[], { inspector = true } = {}): EngineClient {
   });
 }
 
-async function serve(over: Partial<RendererOptions> & { calls?: Call[]; engineInspector?: boolean } = {}) {
-  const { calls = [], engineInspector = true, ...options } = over;
+async function serve(over: Partial<RendererOptions> & { calls?: Call[]; engineInspector?: boolean; candidate?: boolean } = {}) {
+  const { calls = [], engineInspector = true, candidate = false, ...options } = over;
   const handler = createRenderer({
-    engine: fakeEngine(calls, { inspector: engineInspector }),
+    engine: fakeEngine(calls, { inspector: engineInspector, candidate }),
     designSystem: DESIGN_SYSTEM,
     basePath: '/atlas',
     inspector: true,
@@ -400,6 +413,39 @@ test('the frame draws the view with the design system, and its actions lead to s
       const res = await app.get(`/atlas/assets/renderer/${asset}`);
       assert.equal(res.status, 200, asset);
     }
+  } finally {
+    app.close();
+  }
+});
+
+test('a candidate has its own pages, beside the current version', async () => {
+  const calls: Call[] = [];
+  const app = await serve({ calls, candidate: true, editor: true });
+  try {
+    const list = (await app.get('/atlas/inspector/')).html;
+    assert.ok(list.includes('<a href="/atlas/inspector/journeys/T-1?version=4">Candidate</a> <span class="journey-id">T-1</span></td><td>4</td>'));
+    assert.ok(list.includes('12.5 % of new instances start on the candidate, first released 2026-12-01'));
+    assert.ok(list.includes('data-rating="green"'));
+
+    const current = (await app.get('/atlas/inspector/journeys/T-1')).html;
+    assert.ok(current.includes('<dt>Candidate</dt><dd><a href="/atlas/inspector/journeys/T-1?version=4">4</a></dd>'));
+    assert.ok(current.includes('<h2>The versions side by side</h2>'));
+    assert.ok(current.includes('<td>0.50 <span class="inspector-rating" data-rating="amber">amber</span><br><span class="inspector-muted">started 40, finished 30</span></td><td>0.88 '));
+    assert.ok(!current.includes('/states/extra'));
+
+    const candidate = (await app.get('/atlas/inspector/journeys/T-1?version=4')).html;
+    assert.ok(candidate.includes('<dt>Version</dt><dd>4</dd><dt>Current version</dt><dd><a href="/atlas/inspector/journeys/T-1">3</a></dd>'));
+    // Every link to a state stays on the candidate, and the editor, which opens the current file, is not offered.
+    assert.ok(candidate.includes('/atlas/inspector/journeys/T-1/states/extra?version=4'));
+    assert.ok(!/states\/[a-z]+"/.test(candidate));
+    assert.ok(!candidate.includes('/T-1/edit'));
+
+    const state = (await app.get('/atlas/inspector/journeys/T-1/states/edit?version=4')).html;
+    assert.ok(state.includes('<input type="hidden" name="version" value="4">'));
+    assert.ok(state.includes('/states/edit/frame?version=4&amp;'));
+    assert.equal((await app.get('/atlas/inspector/journeys/T-1/states/edit/frame?version=4')).status, 200);
+    assert.ok(calls.some((c) => c.path === '/atlas/journeys/T-1/states/edit/preview?version=4'));
+    for (const version of ['5', 'x', '']) assert.equal((await app.get(`/atlas/inspector/journeys/T-1?version=${version}`)).status, 404);
   } finally {
     app.close();
   }

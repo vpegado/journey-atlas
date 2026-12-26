@@ -1257,11 +1257,15 @@ defmodule JourneyAtlas.Engine do
   end
 
   @doc """
-  A state of a journey's current version, drawn on the given context without an instance: nothing
+  A state of a version of a journey, drawn on the given context without an instance: nothing
   is saved, and no side effect, provider or timer runs. Guards do run, on that context.
   """
-  def preview(journey_id, state_name, context, locale, channel, components \\ nil) do
-    preview_journey(journey!(journey_id), runtime().catalog, state_name, context, locale, channel, components)
+  def preview(journey, state_name, context, locale, channel, components \\ nil) do
+    preview = preview_journey(journey, runtime().catalog, state_name, context, locale, channel, components)
+
+    if journey.version == journey!(journey.id).version,
+      do: preview,
+      else: Map.update!(preview, "links", &Map.new(&1, fn {rel, l} -> {rel, %{"href" => "#{l["href"]}?version=#{journey.version}"}} end))
   end
 
   @doc "A preview of a state of any compiled journey, such as a draft, with its copy catalog."

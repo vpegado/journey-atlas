@@ -1062,11 +1062,15 @@ export class Engine {
   }
 
   /**
-   * A state of a journey's current version, drawn on the given context without an instance:
+   * A state of a version of a journey, drawn on the given context without an instance:
    * nothing is saved, and no side effect, provider or timer runs. Guards do run, on that context.
    */
-  preview(journeyId: string, stateName: string, context: Json | undefined, options: DrawOptions): Preview {
-    return this.previewJourney(this.journey(journeyId), this.copy, stateName, context, options);
+  preview(journey: Journey, stateName: string, context: Json | undefined, options: DrawOptions): Preview {
+    const preview = this.previewJourney(journey, this.copy, stateName, context, options);
+    if (journey.version === this.journey(journey.id).version) return preview;
+    const query = `?version=${journey.version}`;
+    const { journey: self, definition } = preview.links;
+    return { ...preview, links: { journey: { href: self.href + query }, definition: { href: definition.href + query } } };
   }
 
   /** A preview of a state of any compiled journey, such as a draft, with its copy. */

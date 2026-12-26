@@ -608,14 +608,14 @@ defmodule JourneyAtlas.Store do
   def health_rows do
     rows =
       query(
-        "SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel, i.fallbacks, i.fallback_ms " <>
+        "SELECT i.journey, i.version, i.final, i.outcome, i.created_at, i.updated_at, h.channel, i.fallbacks, i.fallback_ms " <>
           "FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1 " <>
-          "UNION ALL SELECT journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms FROM past_instances",
+          "UNION ALL SELECT journey, version, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms FROM past_instances",
         []
       )
 
-    for [journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms] <- rows do
-      %{journey: journey, final: final, outcome: outcome, created_at: created_at, updated_at: updated_at,
+    for [journey, version, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms] <- rows do
+      %{journey: journey, version: version, final: final, outcome: outcome, created_at: created_at, updated_at: updated_at,
         channel: channel || "unknown", fallbacks: fallbacks, fallback_ms: fallback_ms}
     end
   end

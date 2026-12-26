@@ -141,15 +141,21 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
       name: j.name,
       path: j.path,
       version: j.version,
+      ...(inspector ? { candidate: engine.candidates.get(j.id)?.version ?? null } : {}),
       links: { self: { href: `${basePath}/journeys/${j.id}` } },
     }));
     send(res, 200, { journeys });
   };
 
-  const getJourney: Handler = async (req, res, [id = '']) => {
+  // The version of a journey a request asks for with ?version=, or its current one.
+  const versionOf = async (req: IncomingMessage, id: string) => {
     const version = new URL(req.url!, 'http://localhost').searchParams.get('version');
     if (version !== null && !/^[1-9]\d{0,8}$/.test(version)) throw new Problem(400, 'bad-request', 'Bad request', 'version must be a whole number above 0');
-    const j = await engine.journeyVersion(id, version === null ? null : Number(version));
+    return engine.journeyVersion(id, version === null ? null : Number(version));
+  };
+
+  const getJourney: Handler = async (req, res, [id = '']) => {
+    const j = await versionOf(req, id);
     send(res, 200, {
       id: j.id,
       name: j.name,
@@ -165,13 +171,13 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     });
   };
 
-  const getDefinition: Handler = (_req, res, [id = '']) => send(res, 200, definitionOf(engine.journey(id)));
+  const getDefinition: Handler = async (req, res, [id = '']) => send(res, 200, definitionOf(await versionOf(req, id)));
 
   const previewState: Handler = async (req, res, [id = '', state = '']) => {
-    const journey = engine.journey(id);
+    const journey = await versionOf(req, id);
     const body = await readJson(req);
     const locale = negotiateLocale(req.headers['accept-language'], journey.locales, defaultLocale);
-    send(res, 200, engine.preview(id, state, body, { locale, channel: channelOf(req), components: componentsOf(req) }), { 'Content-Language': locale, Vary: VARY });
+    send(res, 200, engine.preview(journey, state, body, { locale, channel: channelOf(req), components: componentsOf(req) }), { 'Content-Language': locale, Vary: VARY });
   };
 
   const getSource: Handler = (_req, res, [id = '']) => {
@@ -314,7 +320,8 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     if (!(days > 0) || !Number.isInteger(min) || min < 1) {
       throw new Problem(400, 'bad-request', 'Bad request', 'days must be above 0, and min a whole number of at least 1');
     }
-    const report = healthReport([...engine.journeys.values()], await engine.healthRows(), coverageOf(await coverage()), { now: engine.now(), days, minSample: min });
+    const report = healthReport([...engine.journeys.values()], await engine.healthRows(), coverageOf(await coverage()), { now: engine.now(), days, minSample: min },
+      (await engine.releases()).map((release) => ({ journey: engine.candidates.get(release.journey)!, release })));
     const accept = (req.headers.accept ?? '').toLowerCase();
     const json = accept.includes('application/json') && !accept.includes('text/html');
     const body = json ? JSON.stringify(report) : healthHtml(report);

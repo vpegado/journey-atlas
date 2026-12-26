@@ -24,6 +24,33 @@
       ]
     }
   ],
+  "health": {
+    "effectiveness": {
+      "metric": "success_rate",
+      "green": 0.8,
+      "amber": 0.5
+    },
+    "efficiency": {
+      "metric": "median_minutes_to_final",
+      "green": 5,
+      "amber": 10
+    },
+    "satisfaction": {
+      "metric": "task_csat",
+      "green": 4,
+      "amber": 3
+    },
+    "coverage": {
+      "metric": "transitions_tested",
+      "green": 1,
+      "amber": 0.8
+    },
+    "inclusion": {
+      "metric": "max_completion_gap_between_groups",
+      "green": 0.05,
+      "amber": 0.1
+    }
+  },
   "machine": {
     "initial": "ask",
     "states": {

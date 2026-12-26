@@ -1711,6 +1711,62 @@ test('without a session or a key, a share is left to chance', async () => {
   assert.ok(candidates > 10 && candidates < 50, `${candidates} of 60`);
 });
 
+test('health shows a candidate beside the current version, measured since it was first released', async () => {
+  const healthOf = async (id) =>
+    (await call('GET', '/health?min=1', { headers: { Accept: 'application/json' } })).body.journeys.find((j) => j.id === id);
+  await release(100);
+  const before = (await healthOf('J-919')).release;
+  // One finishes on the candidate, and one is left at its extra step.
+  for (const events of [['finish', 'finish'], ['finish']]) {
+    let { body } = await start('J-919');
+    for (const event of events) body = (await fire(body, event)).body;
+  }
+  await release(0);
+  expectState(await fire((await start('J-919')).body, 'finish'), 200, 'done');
+
+  const j = await healthOf('J-919');
+  assert.equal(j.version, 1);
+  const { candidate, share, since, versions } = j.release;
+  assert.deepEqual({ candidate, share, since, versions: versions.map((v) => v.version) }, { candidate: 2, share: 0, since: before.since, versions: [1, 2] });
+  assert.match(since, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+  const added = versions.map((v, i) => {
+    const [now, then] = [v, before.versions[i]].map((x) => x.dimensions[0].counts);
+    return [now.started - then.started, now.finished - then.finished, now.succeeded - then.succeeded];
+  });
+  assert.deepEqual(added, [[1, 1, 1], [2, 1, 1]]);
+  // Both are rated against the current version's thresholds; the candidate's own are lower.
+  for (const v of versions) {
+    assert.deepEqual([v.dimensions[0].green, v.dimensions[0].value, v.dimensions[0].status, v.overall], [0.8, 1, 'green', 'green']);
+    assert.deepEqual(Object.keys(v).sort(), ['channels', 'dimensions', 'fallbacks', 'overall', 'rated', 'untested', 'version']);
+  }
+  // The journey's own figures are over every version, and a journey without a candidate has no comparison.
+  assert.ok(j.dimensions[0].counts.started >= versions[0].dimensions[0].counts.started + versions[1].dimensions[0].counts.started);
+  assert.equal((await healthOf('J-901')).release, null);
+  const html = await (await fetch(`${BASE}/health`)).text();
+  assert.match(html, /J-919 v1 <small>current, since /);
+  assert.match(html, /J-919 v2 <small>candidate, 0 % of new instances, since /);
+});
+
+test('the inspector can show the candidate, or any version by its number', async () => {
+  const list = (await call('GET', '/journeys')).body.journeys;
+  assert.equal(list.find((j) => j.id === 'J-919').candidate, 2);
+  assert.equal(list.find((j) => j.id === 'J-901').candidate, null);
+
+  const states = async (query) => Object.keys((await call('GET', `/journeys/J-919/definition${query}`)).body.machine.states).sort();
+  assert.deepEqual(await states(''), ['ask', 'done']);
+  assert.deepEqual(await states('?version=2'), ['ask', 'check', 'done']);
+  expectProblem(await call('GET', '/journeys/J-919/definition?version=9'), 404, 'not-found');
+  expectProblem(await call('GET', '/journeys/J-919/definition?version=x'), 400, 'bad-request');
+
+  const preview = await call('POST', '/journeys/J-919/states/check/preview?version=2', { body: {} });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.body.version, 2);
+  assert.deepEqual(preview.body.links, {
+    journey: { href: '/journeys/J-919?version=2' }, definition: { href: '/journeys/J-919/definition?version=2' },
+  });
+  expectProblem(await call('POST', '/journeys/J-919/states/check/preview', { body: {} }), 404, 'not-found');
+});
+
 test('a share is a percentage with at most two decimals, and its change needs a name and a reason', async () => {
   for (const [share, by, reason] of [[101], [-1], [0.123], [5, ''], [5, 'kim', ' ']]) {
     expectProblem(await release(share, by, reason), 502, 'invoke-failed');

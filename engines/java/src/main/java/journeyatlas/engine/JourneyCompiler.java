@@ -248,6 +248,7 @@ final class JourneyCompiler {
         List<List<String>> startContext = checkStartContext(raw, err);
         checkExamples(raw, err);
         List<Marks.Mark> marks = Marks.check(raw, err::add);
+        Retention retention = Retention.check(raw, marks, err::add);
 
         if (!errors.isEmpty()) return new Result(null, errors);
         List<String> contextKeys = List.copyOf(Json.objOrEmpty(raw.get("context")).keySet());
@@ -264,6 +265,7 @@ final class JourneyCompiler {
                 startContext,
                 marks,
                 withheld,
+                retention,
                 raw.get("path") instanceof String path ? path : id,
                 stageOf,
                 (String) initial,

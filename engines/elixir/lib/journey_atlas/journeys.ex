@@ -1,6 +1,6 @@
 defmodule JourneyAtlas.Journeys do
   @moduledoc "Compiles journey definitions into the form the interpreter runs, applying every validation rule."
-  alias JourneyAtlas.{Copy, Marks, Schemas, Util}
+  alias JourneyAtlas.{Copy, Marks, Retention, Schemas, Util}
 
   @strict_tiers ["golden", "core"]
 
@@ -277,6 +277,8 @@ defmodule JourneyAtlas.Journeys do
     context_keys = Map.keys(raw["context"] || %{})
     {marks, mark_errors} = Marks.check(Map.get(raw, "data", :none), context_keys)
     errors = Enum.reverse(Enum.map(mark_errors, &"#{id}: #{&1}")) ++ errors
+    {retention, retention_errors} = Retention.check(Map.get(raw, "retention", :none), marks)
+    errors = Enum.reverse(Enum.map(retention_errors, &"#{id}: #{&1}")) ++ errors
 
     errors =
       Enum.reduce(used_keys, errors, fn {key, at}, errors ->
@@ -310,6 +312,7 @@ defmodule JourneyAtlas.Journeys do
          # view does not name, which its answers leave out.
          marks: marks,
          withheld: Map.new(states, fn {name, s} -> {name, Marks.withheld_by(marks, s.view, context_keys)} end),
+         retention: retention,
          path: raw["path"] || raw["id"],
          stage_of: stage_of,
          stages: stages,

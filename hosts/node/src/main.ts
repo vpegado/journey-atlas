@@ -84,6 +84,8 @@ function engineOptions(config: Config, defs: Definitions, tokens: Tokens | null)
     defaultLocale: config.defaultLocale,
     invokeTimeoutMs: config.invokeTimeoutMs,
     fallbackPauseMaxMs: config.fallbackPauseMaxMs,
+    retentionPollMs: config.retentionPollMs,
+    ...(config.sessionKeepMs > 0 ? { sessionKeepMs: config.sessionKeepMs } : {}),
     timerPollMs: config.timerPollMs,
     inspector: config.inspector,
     ...sessionOptions(config, tokens),

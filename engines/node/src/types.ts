@@ -47,6 +47,18 @@ export interface Mark {
   level: 'personal' | 'sensitive';
 }
 
+/** What happens to an instance this many milliseconds after its last event: its marked values are removed, or all of it. */
+export interface RetentionRule {
+  after: number;
+  redact: boolean;
+}
+
+/** Abandoned instances ended in the outcome `abandoned`, or still run with nothing left that would move them on. */
+export interface Retention {
+  finished: RetentionRule;
+  abandoned: RetentionRule;
+}
+
 /** A context path left out of a step's answer, except for the paths inside it that the step names. */
 export interface Withheld {
   path: string;
@@ -111,6 +123,8 @@ export interface Journey {
   marks: Mark[];
   /** For each state, the sensitive values its view does not name, which its answers leave out. */
   withheld: Record<string, Withheld[]>;
+  /** How long instances are kept; null for good. */
+  retention: Retention | null;
   /** Where the journey is found in addresses: its `path`, or its id when it has none. */
   path: string;
   /** The stage each state is in; a state in no stage is left out. */

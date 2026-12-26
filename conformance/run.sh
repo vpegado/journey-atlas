@@ -73,6 +73,7 @@ export TIMER_POLL_MS=200
 export INVOKE_TIMEOUT_MS=300
 # A fallback step pauses a timer for at most 4 s, so the suite can see a pause end.
 export FALLBACK_PAUSE_MAX_MS=4000
+export RETENTION_POLL_MS=200
 export COVERAGE_FILES="conformance/coverage-fixture.ndjson"
 export INSPECTOR=true
 export SESSIONS=open

@@ -343,6 +343,10 @@ defmodule JourneyAtlas.Engine do
       {:error, %Problem{} = p} ->
         raise p
 
+      # Its retention took it since it was read above.
+      {:error, :not_found} ->
+        raise no_instance(journey_id, id)
+
       {:ok, updated, session} ->
         settle_calls(updated)
         # A called journey that ended at once has already moved this instance on.
@@ -410,6 +414,79 @@ defmodule JourneyAtlas.Engine do
         commit(journey, instance, "return:#{called.outcome}", target, context, %{channel: ended["channel"], client: ended["client"], actor: ended["actor"]})
       end
     end
+  end
+
+  @doc "Moves a caller on to its call's onError, inside its own process, when the instance it waits for is gone."
+  def leave_call(instance) do
+    if instance.final or Map.get(instance, :call) == nil or Store.get(instance.call.id) != nil do
+      :noop
+    else
+      journey = definition_for(instance)
+      on_error = journey.states[instance.state].call.on_error
+      commit(journey, instance, "return:removed", on_error, instance.context, %{channel: "system", client: nil, actor: "system"})
+    end
+  end
+
+  ## Retention
+
+  # The most instances of a journey deleted, or redacted, at once.
+  @retention_batch 500
+
+  @doc """
+  Deletes or redacts the instances whose journeys' retention says it is time, a batch of each at a
+  time so timers are not held up, and moves on the callers of those that were still running. True
+  when there may be more to do now. Also removes sessions no instance belongs to, once nothing has
+  happened to them for `session_keep_ms`, unless it is nil.
+  """
+  def retain(session_keep_ms \\ nil) do
+    now = now()
+
+    done =
+      for journey <- Map.values(journeys()), journey.retention != nil, {kind, rule} <- journey.retention do
+        before = iso(now - rule.after)
+        abandoned = kind == :abandoned
+
+        if rule.redact,
+          do: journey.id |> Store.expired(abandoned, before, now, @retention_batch) |> Enum.count(&redact(&1, journey, now)),
+          else: journey.id |> Store.remove(abandoned, before, now, @retention_batch) |> Enum.map(&gone/1) |> length()
+      end
+
+    Enum.each(Store.lost_calls(), &leave_lost_call/1)
+
+    if session_keep_ms, do: Store.remove_sessions(iso(now - session_keep_ms), now - session_keep_ms)
+    @retention_batch in done
+  end
+
+  # One caller that fails is tried again the next time, and does not keep the others waiting.
+  defp leave_lost_call(id) do
+    case Instance.call(id, :leave_call) do
+      {:ok, caller} -> settle_calls(caller)
+      _ -> :ok
+    end
+  catch
+    kind, reason ->
+      require Logger
+      Logger.error("instance #{id} did not go on without the one it called: #{inspect({kind, reason})}")
+  end
+
+  # What the version the instance runs on marks goes, and what the current one does.
+  defp redact(i, journey, now) do
+    context = Marks.redacted(i.context, definition_for(i).marks ++ journey.marks)
+    done = Store.redact(i.id, i.etag, context, iso(now))
+    if done, do: gone({i.id, i.etag})
+    done
+  rescue
+    e ->
+      require Logger
+      Logger.error("instance #{i.id} was not redacted: #{Exception.message(e)}")
+      false
+  end
+
+  # Its process, if it has one here, would go on answering for it. Open streams hear of it as of any
+  # change, and find the instance gone.
+  defp gone({id, etag}) do
+    Instance.forget(id)
+    JourneyAtlas.Changes.announce(id, etag + 1)
   end
 
   ## Transition rules, run inside the instance's process
@@ -698,7 +775,11 @@ defmodule JourneyAtlas.Engine do
         {:ok, updated}
 
       false ->
-        {:precondition_failed, Store.get(instance.id)}
+        case Store.get(instance.id) do
+          # Its retention took it since it was read.
+          nil -> {:error, no_instance(instance.journey, instance.id)}
+          current -> {:precondition_failed, current}
+        end
 
       :session_taken ->
         {:error, no_session()}

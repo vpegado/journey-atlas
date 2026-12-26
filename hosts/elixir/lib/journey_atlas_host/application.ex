@@ -28,6 +28,8 @@ defmodule JourneyAtlasHost.Application do
            coverage: fn -> JourneyAtlas.Files.read_ndjson(config.coverage_files) end,
            invoke_timeout_ms: config.invoke_timeout_ms,
            fallback_pause_max_ms: config.fallback_pause_max_ms,
+           retention_poll_ms: config.retention_poll_ms,
+           session_keep_ms: if(config.session_keep_ms > 0, do: config.session_keep_ms),
            inspector: config.inspector,
            timer_poll_ms: config.timer_poll_ms
          ] ++ session_options(config) ++ editor_options(config)},

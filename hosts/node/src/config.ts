@@ -16,6 +16,9 @@ export interface Config {
   timerPollMs: number;
   invokeTimeoutMs: number;
   fallbackPauseMaxMs: number;
+  retentionPollMs: number;
+  /** 0 keeps sessions for good. */
+  sessionKeepMs: number;
   defaultLocale: string;
   coverageFiles: string[];
   inspector: boolean;
@@ -53,6 +56,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     timerPollMs: Number(env.TIMER_POLL_MS ?? 1000),
     invokeTimeoutMs: Number(env.INVOKE_TIMEOUT_MS ?? 10_000),
     fallbackPauseMaxMs: Number(env.FALLBACK_PAUSE_MAX_MS ?? 30 * 24 * 3600 * 1000),
+    retentionPollMs: Number(env.RETENTION_POLL_MS ?? 3600 * 1000),
+    sessionKeepMs: Number(env.SESSION_KEEP_MS ?? 0),
     defaultLocale: env.DEFAULT_LOCALE ?? 'en',
     coverageFiles: list(env.COVERAGE_FILES ?? 'conformance/coverage.ndjson'),
     inspector: env.INSPECTOR === 'true',

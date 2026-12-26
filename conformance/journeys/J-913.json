@@ -1,0 +1,68 @@
+{
+  "id": "J-913",
+  "name": "Retention fixture",
+  "version": 1,
+  "tier": "supporting",
+  "channels": [
+    "web"
+  ],
+  "locales": [
+    "en"
+  ],
+  "context": {
+    "name": {}
+  },
+  "startContext": [
+    "name"
+  ],
+  "data": {
+    "name": "personal"
+  },
+  "retention": {
+    "finished": {
+      "after": "PT2S",
+      "do": "delete"
+    },
+    "abandoned": {
+      "after": "PT1S",
+      "do": "redact"
+    }
+  },
+  "machine": {
+    "initial": "ask",
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "finish"
+              }
+            }
+          }
+        },
+        "on": {
+          "finish": "done",
+          "quit": "quit"
+        }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success"
+      },
+      "quit": {
+        "type": "final",
+        "outcome": "abandoned"
+      }
+    }
+  }
+}

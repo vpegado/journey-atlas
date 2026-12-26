@@ -1545,6 +1545,70 @@ test('a step the app cannot draw is a fallback, with no actions, and changes not
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const OLD_APP = { headers: { 'Journey-Components': 'Notice@1' } };
 
+// Retention, looked for every 200 ms here. J-913 keeps finished instances for 2 s and abandoned ones for 1 s.
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const goneWithin = async (rep, ms) => {
+  for (const until = Date.now() + ms; Date.now() < until; await pause(100)) {
+    if ((await call('GET', rep.links.self.href)).status === 404) return;
+  }
+  assert.fail(`${rep.links.self.href} was still there after ${ms} ms`);
+};
+const startedOf = async (journey) =>
+  (await call('GET', '/health?days=1', { headers: { Accept: 'application/json' } })).body.journeys.find((j) => j.id === journey).dimensions[0].counts;
+
+test('finished and abandoned instances go when their retention is over, and health still counts them', async () => {
+  const before = await startedOf('J-913');
+  const finished = await fire((await start('J-913', { name: 'Kim' })).body, 'finish');
+  expectState(finished, 200, 'done');
+  const quit = await fire((await start('J-913', { name: 'Kim' })).body, 'quit');
+  const idle = await start('J-913', { name: 'Kim' });
+  await Promise.all([goneWithin(quit.body, 3000), goneWithin(idle.body, 3000)]);
+  // Finished ones are kept for longer than abandoned ones.
+  expectState(await call('GET', finished.body.links.self.href), 200, 'done');
+  await goneWithin(finished.body, 3000);
+  for (const { body } of [finished, idle]) {
+    expectProblem(await call('GET', body.links.history.href), 404, 'not-found');
+    expectProblem(await call('POST', `${body.links.self.href}/events/finish`, { body: {} }), 404, 'not-found');
+  }
+  const after = await startedOf('J-913');
+  assert.deepEqual([after.started - before.started, after.finished - before.finished, after.succeeded - before.succeeded], [3, 2, 1]);
+});
+
+test('an instance whose timer is still to come is not abandoned', async () => {
+  // It times out after 3 s, and is kept for 1 s once nothing more will happen to it.
+  const { body } = await start('J-914');
+  await pause(2200);
+  expectState(await call('GET', body.links.self.href), 200, 'ask');
+  await goneWithin(body, 4500);
+});
+
+test('a caller whose called instance is abandoned goes on by onError', async () => {
+  const waiting = await fire((await start('J-915')).body, 'call');
+  expectState(waiting, 200, 'calling');
+  let current;
+  for (let i = 0; i < 40; i++) {
+    await pause(100);
+    current = await call('GET', waiting.body.links.self.href);
+    if (current.body.state !== 'calling') break;
+  }
+  expectState(current, 200, 'lost');
+  assert.equal(current.body.links.call, undefined);
+  const last = (await call('GET', current.body.links.history.href)).body.entries.at(-1);
+  assert.deepEqual([last.event, last.from, last.to, last.channel, last.actor], ['return:removed', 'calling', 'lost', 'system', 'system']);
+});
+
+test('a change stream hears that its instance is gone', async () => {
+  const { body } = await start('J-913');
+  const stream = await changes(body);
+  try {
+    assert.deepEqual(await stream.next(), { type: 'change', data: { etag: '"v1"' } });
+    assert.deepEqual(await stream.next(5000), { type: 'change', data: { etag: '"v2"' } });
+  } finally {
+    stream.close();
+  }
+  expectProblem(await call('GET', body.links.self.href), 404, 'not-found');
+});
+
 test('a fallback step pauses the timer for at most FALLBACK_PAUSE_MAX_MS', async () => {
   // J-900 expires after 2 s. Paused at once, it would expire 4 s (the suite's limit) plus 2 s later.
   const t0 = Date.now();

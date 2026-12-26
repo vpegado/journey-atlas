@@ -69,6 +69,9 @@ defmodule JourneyAtlas.Marks do
     end)
   end
 
+  @doc "The context without any marked value, as a redacted instance keeps it."
+  def redacted(context, marks), do: withhold(context, for({path, _level} <- marks, do: {path, []}))
+
   # A path that leads into a list or a plain value removes all of it, since the mark is about something in there.
   defp remove(map, [key | rest]) do
     case map do

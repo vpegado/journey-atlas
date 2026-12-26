@@ -5,6 +5,7 @@ import type { Found, Schemas } from './schemas.ts';
 import type { Call, Json, JsonObject, Journey, Registry, Session, Stage, State, TextRef, Timer, Transition, ViewNode } from './types.ts';
 import { checkHealth } from './health.ts';
 import { checkMarks, lostMarks, withheldBy } from './marks.ts';
+import { checkRetention } from './retention.ts';
 import { isPlainObject, parseDuration } from './util.ts';
 
 const STRICT_TIERS = new Set(['golden', 'core']);
@@ -249,6 +250,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
   const health = checkHealth(raw.health, err);
   const startContext = checkStartContext(raw.startContext, contextKeys, err);
   const marks = checkMarks(raw.data, contextKeys, err);
+  const retention = checkRetention(raw.retention, marks, err);
   checkExamples(raw.examples, 'examples', contextKeys, err);
   // A state's own examples sit beside the journey's, so their names must not repeat the journey's.
   const journeyExamples = isPlainObject(raw.examples) ? Object.keys(raw.examples) : [];
@@ -274,6 +276,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     startContext,
     marks,
     withheld: Object.fromEntries(Object.values(states).map((s) => [s.name, withheldBy(marks, s.view, contextKeys)])),
+    retention,
     path: typeof raw.path === 'string' ? raw.path : id,
     stageOf,
     stages,

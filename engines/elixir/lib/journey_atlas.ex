@@ -117,8 +117,12 @@ defmodule JourneyAtlas do
       answer, such as the token that replaces the session's old one. Default none
     * `:invoke_timeout_ms` - how long a side effect or a provider may run. Default 10 000
     * `:fallback_pause_max_ms` - the longest a fallback step pauses an instance's timer. Default 30 days
-    * `:sweep_timers` - whether this node fires due timers. Default true
+    * `:sweep_timers` - whether this node fires due timers and removes what is past its retention. Default true
     * `:timer_poll_ms` - default 1000
+    * `:retention_poll_ms` - how often instances past their journey's retention are looked for. Default one hour
+    * `:session_keep_ms` - how long a session is kept after it started, signed in or ended, whichever
+      is last, once no instance belongs to it. Longer than a session can last, as one that is removed
+      is forgotten. Default nil, for good
     * `:install` - whether to create the tables and store every journey version. Default true
   """
   def start_link(opts) do
@@ -161,7 +165,12 @@ defmodule JourneyAtlas do
         JourneyAtlas.Changes.Announcer,
         {DynamicSupervisor, name: JourneyAtlas.InstanceSupervisor, strategy: :one_for_one},
         Keyword.get(opts, :sweep_timers, true) &&
-          {JourneyAtlas.Timers, Keyword.get(opts, :timer_poll_ms, 1000)}
+          {JourneyAtlas.Timers,
+           %{
+             poll_ms: Keyword.get(opts, :timer_poll_ms, 1000),
+             retention_poll_ms: Keyword.get(opts, :retention_poll_ms, 3_600_000),
+             session_keep_ms: Keyword.get(opts, :session_keep_ms)
+           }}
       ]
       |> Enum.filter(& &1)
 

@@ -65,6 +65,8 @@ public class Application {
                 .coverage(() -> JourneyFiles.readNdjson(CONFIG.coverageFiles()))
                 .invokeTimeout(java.time.Duration.ofMillis(CONFIG.invokeTimeoutMs()))
                 .fallbackPauseMax(java.time.Duration.ofMillis(CONFIG.fallbackPauseMaxMs()))
+                .retentionPoll(java.time.Duration.ofMillis(CONFIG.retentionPollMs()))
+                .sessionKeep(CONFIG.sessionKeepMs() > 0 ? java.time.Duration.ofMillis(CONFIG.sessionKeepMs()) : null)
                 .timerPoll(java.time.Duration.ofMillis(CONFIG.timerPollMs()))
                 .inspector(CONFIG.inspector())
                 .build();

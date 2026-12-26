@@ -18,6 +18,8 @@ record Journey(
         List<Marks.Mark> marks,
         /** For each state, the sensitive values its view does not name, which its answers leave out. */
         Map<String, List<Marks.Withheld>> withheld,
+        /** How long instances are kept; null for good. */
+        Retention retention,
         /** Where the journey is found in addresses: its {@code path}, or its id when it has none. */
         String path,
         /** The stage each state is in; a state in no stage is left out. */

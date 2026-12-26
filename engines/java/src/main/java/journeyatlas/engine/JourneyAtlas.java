@@ -163,6 +163,8 @@ public final class JourneyAtlas implements AutoCloseable {
         private boolean sweepTimers = true;
         private boolean inspector = false;
         private Duration timerPoll = Duration.ofSeconds(1);
+        private Duration retentionPoll = Duration.ofHours(1);
+        private Duration sessionKeep = null;
         private boolean install = true;
         private List<SourceFile> journeySources = List.of();
         private List<SourceFile> copySources = List.of();
@@ -348,7 +350,7 @@ public final class JourneyAtlas implements AutoCloseable {
             return this;
         }
 
-        /** Whether this process fires due timers. With several processes on one database, one is enough. Default true. */
+        /** Whether this process fires due timers and removes what is past its retention. With several processes on one database, one is enough. Default true. */
         public Builder sweepTimers(boolean sweep) {
             sweepTimers = sweep;
             return this;
@@ -357,6 +359,22 @@ public final class JourneyAtlas implements AutoCloseable {
         /** How often due timers are looked for. Default 1 second. */
         public Builder timerPoll(Duration interval) {
             timerPoll = interval;
+            return this;
+        }
+
+        /** How often instances past their journey's retention are looked for. Default one hour. */
+        public Builder retentionPoll(Duration interval) {
+            retentionPoll = interval;
+            return this;
+        }
+
+        /**
+         * How long a session is kept after it started, signed in or ended, whichever is last, once no
+         * instance belongs to it. Longer than a session can last, as one that is removed is forgotten.
+         * Default null, for good.
+         */
+        public Builder sessionKeep(Duration keep) {
+            sessionKeep = keep;
             return this;
         }
 
@@ -458,12 +476,20 @@ public final class JourneyAtlas implements AutoCloseable {
             Changes changes = new Changes(store);
             ScheduledExecutorService sweeper = null;
             if (sweepTimers) {
+                java.util.concurrent.atomic.AtomicLong retainAt = new java.util.concurrent.atomic.AtomicLong();
                 sweeper = Executors.newSingleThreadScheduledExecutor(r -> Thread.ofPlatform().daemon().name("timer-sweeper").unstarted(r));
                 sweeper.scheduleWithFixedDelay(() -> {
                     try {
                         engine.sweep();
                     } catch (Exception e) {
                         log.error("timer sweep failed", e);
+                    }
+                    if (System.currentTimeMillis() < retainAt.get()) return;
+                    retainAt.set(System.currentTimeMillis() + retentionPoll.toMillis());
+                    try {
+                        if (engine.retain(sessionKeep == null ? null : sessionKeep.toMillis())) retainAt.set(0);
+                    } catch (Exception e) {
+                        log.error("removing what is past its retention failed", e);
                     }
                 }, timerPoll.toMillis(), timerPoll.toMillis(), TimeUnit.MILLISECONDS);
             }

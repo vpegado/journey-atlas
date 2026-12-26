@@ -1,0 +1,84 @@
+{
+  "id": "J-915",
+  "name": "Calling a journey with retention fixture",
+  "version": 1,
+  "tier": "supporting",
+  "channels": [
+    "web"
+  ],
+  "locales": [
+    "en"
+  ],
+  "context": {},
+  "startContext": [],
+  "machine": {
+    "initial": "ask",
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j906.ask"
+                },
+                "action": "call"
+              }
+            }
+          }
+        },
+        "on": {
+          "call": "calling",
+          "quit": "quit"
+        }
+      },
+      "calling": {
+        "call": {
+          "journey": "J-913",
+          "on": {
+            "success": "done",
+            "abandoned": "quit"
+          },
+          "onError": "lost"
+        }
+      },
+      "lost": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j906.back"
+                },
+                "action": "back"
+              }
+            }
+          }
+        },
+        "on": {
+          "back": "ask"
+        }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success"
+      },
+      "quit": {
+        "type": "final",
+        "outcome": "abandoned"
+      }
+    }
+  }
+}

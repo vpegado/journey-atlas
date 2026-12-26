@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { transition } from 'xstate';
 import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
-import { withheldBy, withhold } from './marks.ts';
+import { redacted, withheldBy, withhold } from './marks.ts';
 import type { AppComponents, Schemas } from './schemas.ts';
 import { SessionTaken } from './store.ts';
 import type { Save, SessionChange, StoredEntry, StoredSession, Store } from './store.ts';
@@ -72,6 +72,8 @@ export interface FireOptions {
   session?: Session | null;
 }
 
+/** The most instances of a journey deleted, or redacted, at once. */
+const RETENTION_BATCH = 500;
 const SYSTEM: Who = { channel: 'system', client: null, actor: 'system' };
 
 /** The default access rule: an instance is for its own session, and for its user in any session. */
@@ -303,7 +305,7 @@ export class Engine {
   }
 
   // Reads and compiles the stored definition of an instance on an older version, once.
-  private async load(instance: Instance): Promise<Journey> {
+  private async load(instance: Pick<Instance, 'journey' | 'version'>): Promise<Journey> {
     const current = this.journeys.get(instance.journey);
     if (current && current.version === instance.version) return current;
     const key = `${instance.journey}@${instance.version}`;
@@ -755,6 +757,57 @@ export class Engine {
       const called = await this.store.get(id);
       if (called) await this.settleCalls(called);
     }
+  }
+
+  /**
+   * Deletes or redacts the instances whose journeys' retention says it is time, a batch of each at a
+   * time so timers are not held up, and moves on the callers of those that were still running. True
+   * when there may be more to do now. Also removes sessions no instance belongs to, once nothing has
+   * happened to them for sessionKeepMs.
+   */
+  async retain(sessionKeepMs?: number): Promise<boolean> {
+    const now = this.clock();
+    let more = false;
+    for (const journey of this.journeys.values()) {
+      if (!journey.retention) continue;
+      for (const [kind, { after, redact }] of Object.entries(journey.retention)) {
+        const expired = [journey.id, kind === 'abandoned', new Date(now - after).toISOString(), now, RETENTION_BATCH] as const;
+        const done = redact ? await this.redactAll(journey, await this.store.expired(...expired), now) : await this.store.remove(...expired);
+        more ||= done === RETENTION_BATCH;
+      }
+    }
+    for (const id of await this.store.lostCalls()) {
+      await this.leaveCall(id).catch((e: unknown) => this.onError(e, `instance ${id} did not go on without the one it called`));
+    }
+    if (sessionKeepMs !== undefined) await this.store.removeSessions(now - sessionKeepMs);
+    return more;
+  }
+
+  // What the version an instance runs on marks goes, and what the current one does.
+  private async redactAll(journey: Journey, expired: Awaited<ReturnType<Store['expired']>>, now: number): Promise<number> {
+    let done = 0;
+    for (const i of expired) {
+      try {
+        const { marks } = await this.load(i);
+        if (await this.store.redact(i.id, i.etag, redacted(i.context, [...marks, ...journey.marks]), new Date(now).toISOString())) done++;
+      } catch (e) {
+        this.onError(e, `instance ${i.id} was not redacted`);
+      }
+    }
+    return done;
+  }
+
+  // Moves a caller on to its call's onError, when the instance it waits for is gone.
+  private async leaveCall(id: string): Promise<void> {
+    const saved = await this.withLock(id, () =>
+      this.store.locked(id, async (instance, save) => {
+        if (!instance?.call || instance.final || (await this.store.get(instance.call.id))) return null;
+        const journey = await this.load(instance);
+        return this.commit(journey, instance, 'return:removed', journey.states[instance.state]!.call!.onError, instance.context, SYSTEM, save);
+      }));
+    if (!saved) return;
+    this.emit(saved.journey, saved.instance, saved.entry);
+    await this.settleCalls(saved.instance);
   }
 
   private emit(journey: Journey, instance: Instance, entry: HistoryEntry): void {

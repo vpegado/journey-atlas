@@ -67,6 +67,11 @@ export function withhold(context: JsonObject, withheld: Withheld[]): JsonObject 
   return out;
 }
 
+/** The context without any marked value, as a redacted instance keeps it. */
+export function redacted(context: JsonObject, marks: Mark[]): JsonObject {
+  return withhold(context, marks.map(({ path }) => ({ path, except: [] })));
+}
+
 // A path that leads into a list or a plain value removes all of it, since the mark is about something in there.
 function remove(obj: JsonObject, [key, ...rest]: string[]): void {
   const value = obj[key!];

@@ -95,6 +95,11 @@ final class Marks {
         return out;
     }
 
+    /** The context without any marked value, as a redacted instance keeps it. */
+    static Map<String, Object> redacted(Map<String, Object> context, List<Mark> marks) {
+        return withhold(context, marks.stream().map(m -> new Withheld(m.path(), List.of())).toList());
+    }
+
     /** A path that leads into a list or a plain value removes all of it, since the mark is about something in there. */
     private static void remove(Map<String, Object> obj, List<String> path) {
         if (path.size() > 1 && obj.get(path.get(0)) instanceof Map<?, ?> inner) remove(Json.obj(inner), path.subList(1, path.size()));

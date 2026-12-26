@@ -31,6 +31,8 @@ The three hosts in [`hosts/`](../hosts/) read the same environment variables. Pa
 | `TIMER_POLL_MS` | `1000` | How often the timer sweeper looks for due deadlines |
 | `INVOKE_TIMEOUT_MS` | `10000` | How long a side effect or a provider may run. One that has not answered by then has failed |
 | `FALLBACK_PAUSE_MAX_MS` | `2592000000` (30 days) | The longest a [fallback step](#fallback-steps) pauses an instance's timer |
+| `RETENTION_POLL_MS` | `3600000` (1 hour) | How often instances past their journey's [retention](#retention) are looked for |
+| `SESSION_KEEP_MS` | `0` | How long a session no instance belongs to is kept, longer than a session can be used; `0` for good. See [Retention](#retention) |
 | `DEFAULT_LOCALE` | `en` | Product default locale, used when no requested language is supported |
 | `COVERAGE_FILES` | `conformance/coverage.ndjson` | Colon-separated analytics logs from test runs, for the health dashboard's coverage. Missing files are skipped |
 | `INSPECTOR` | `false` | `true` serves the [inspector](#inspector)'s and the [journey editor](#authoring)'s endpoints |
@@ -106,6 +108,28 @@ A mark covers the value at its path and everything inside it. `personal` is anyt
 - **Only answers change.** Guards, side effects and providers get the whole context, and it is stored whole. A [preview](#inspector) returns the context it was given.
 
 A journey without `data` works as before: all of its context is sent. An instance keeps the marks of the version it runs on.
+
+### Retention
+
+A journey says in `retention` how long its instances are kept after their last event, and what happens then:
+
+```json
+"retention": {
+  "finished": { "after": "P90D", "do": "redact" },
+  "abandoned": { "after": "P30D", "do": "delete" }
+}
+```
+
+- **Finished** instances ended in any outcome but `abandoned`. **Abandoned** ones ended in that outcome, or still run with nothing left that would move them on: no timer to come, and no called journey to wait for. Both must be given. `after` is a duration as for a timer, so `P365D` rather than `P1Y`.
+- **`delete`** removes the instance and its history. **`redact`** removes the values [marked](#personal-and-sensitive-data) in `data`, whichever level, the session the instance belonged to, and who acted in its history. The rest of its context, its state, its outcome and its history stay in the database, with a last entry `redacted`. Values that are not marked are kept, so mark everything about a person.
+- **To clients both are gone.** Every request for the instance is `404 not-found`, and an open [change stream](#changes) is sent a new version, so a client that reads it again finds out.
+- **Callers.** When an abandoned instance was [called](#calling-another-journey), its caller goes on to the call's `onError`, recorded as `return:removed`. An ended one is kept until its caller has taken its outcome.
+- **Health** still counts them. For a deleted instance the engine keeps its journey, outcome, times, first channel and fallbacks in the table `past_instances`, without its id. The times are exact, so they could be matched with an analytics log that has the id.
+- **The journey as loaded now decides**, also for instances on older versions, so a new time applies to those already there. Redacting removes what that version marks and what the instance's own does. A journey that is no longer loaded removes nothing: keep its file until its instances are gone.
+
+A journey without `retention` keeps its instances for good, as does an engine that does not sweep timers. The sweeper looks every `RETENTION_POLL_MS`, and takes up to 500 of each kind and journey at a time, between looking for timers. Nothing else is removed: analytics logs, backups and what side effects have sent elsewhere are the host's to clean.
+
+**Sessions** hold user ids. With `SESSION_KEEP_MS`, one that no instance belongs to is removed that long after it started, signed in or ended, whichever is last. It must be longer than a session can be used, since a removed one is forgotten: that it had ended, and who had signed in. Without it, sessions are kept for good.
 
 ### Examples
 

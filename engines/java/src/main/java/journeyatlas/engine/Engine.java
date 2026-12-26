@@ -102,11 +102,15 @@ final class Engine {
 
     /** The definition an instance runs on: the loaded file if the version matches, else the stored copy. */
     Journey definitionFor(Instance instance) {
-        Journey current = journeys.get(instance.journey());
-        if (current != null && current.version() == instance.version()) return current;
-        return pinned.computeIfAbsent(instance.journey() + "@" + instance.version(), key -> {
+        return definitionFor(instance.journey(), instance.version());
+    }
+
+    private Journey definitionFor(String id, int version) {
+        Journey current = journeys.get(id);
+        if (current != null && current.version() == version) return current;
+        return pinned.computeIfAbsent(id + "@" + version, key -> {
             try {
-                String body = store.definitionBody(instance.journey(), instance.version());
+                String body = store.definitionBody(id, version);
                 if (body == null) throw new IllegalStateException("definition " + key + " is missing from the database");
                 JourneyCompiler.Result r = new JourneyCompiler(schemas, copy, registry).compile(Json.parse(body));
                 if (r.journey() == null) {
@@ -458,7 +462,11 @@ final class Engine {
                 instance.etag() + 1, targetState.fin(), targetState.outcome(), timer == null ? null : timer.event(),
                 timer == null ? null : now + timer.after(), null, null, next, call, instance.caller(), instance.session());
         Store.Entry entry = new Store.Entry(event, instance.state(), target, who.channel(), who.client(), who.actor(), at);
-        if (!store.update(updated, instance.etag(), entry, change)) throw new Problem.PreconditionFailed(store.get(instance.id()));
+        if (!store.update(updated, instance.etag(), entry, change)) {
+            Instance current = store.get(instance.id());
+            // Without one, its retention took it since it was read.
+            throw current == null ? noInstance(instance.journey(), instance.id()) : new Problem.PreconditionFailed(current);
+        }
         emit(journey, updated, entry);
         return updated;
     }
@@ -502,6 +510,63 @@ final class Engine {
     private static Journey.Timer timerFor(Journey journey, String stateName) {
         if (journey.states().get(stateName).fin()) return null;
         return journey.timers().stream().min((a, b) -> Long.compare(a.after(), b.after())).orElse(null);
+    }
+
+    /** The most instances of a journey deleted, or redacted, at once. */
+    private static final int RETENTION_BATCH = 500;
+
+    /**
+     * Deletes or redacts the instances whose journeys' retention says it is time, a batch of each at a
+     * time so timers are not held up, and moves on the callers of those that were still running. True
+     * when there may be more to do now. Also removes sessions no instance belongs to, once nothing has
+     * happened to them for sessionKeepMs, unless it is null.
+     */
+    boolean retain(Long sessionKeepMs) throws SQLException {
+        long now = System.currentTimeMillis();
+        boolean more = false;
+        for (Journey journey : journeys.values()) {
+            if (journey.retention() == null) continue;
+            more |= retain(journey, journey.retention().finished(), false, now);
+            more |= retain(journey, journey.retention().abandoned(), true, now);
+        }
+        for (String id : store.lostCalls()) {
+            try {
+                Instance saved = leaveCall(id);
+                if (saved != null) settleCalls(saved);
+            } catch (RuntimeException | SQLException e) {
+                log.error("instance {} did not go on without the one it called: {}", id, e.getMessage());
+            }
+        }
+        if (sessionKeepMs != null) store.removeSessions(now - sessionKeepMs);
+        return more;
+    }
+
+    private boolean retain(Journey journey, Retention.Rule rule, boolean abandoned, long now) throws SQLException {
+        String before = Instant.ofEpochMilli(now - rule.after()).toString();
+        if (!rule.redact()) return store.remove(journey.id(), abandoned, before, now, RETENTION_BATCH) == RETENTION_BATCH;
+        int done = 0;
+        for (Store.Expired i : store.expired(journey.id(), abandoned, before, now, RETENTION_BATCH)) {
+            try {
+                // What the version the instance runs on marks goes, and what the current one does.
+                List<Marks.Mark> marks = new ArrayList<>(definitionFor(journey.id(), i.version()).marks());
+                marks.addAll(journey.marks());
+                if (store.redact(i.id(), i.etag(), Marks.redacted(i.context(), marks), Instant.ofEpochMilli(now).toString())) done++;
+            } catch (RuntimeException e) {
+                log.error("instance {} was not redacted: {}", i.id(), e.getMessage());
+            }
+        }
+        return done == RETENTION_BATCH;
+    }
+
+    /** Moves a caller on to its call's onError when the instance it waits for is gone; null when it is not, or no longer waits. */
+    private Instance leaveCall(String id) throws SQLException {
+        synchronized (lockFor(id)) {
+            Instance instance = store.get(id);
+            if (instance == null || instance.fin() || instance.call() == null || store.get(instance.call().id()) != null) return null;
+            Journey journey = definitionFor(instance);
+            String onError = journey.states().get(instance.state()).call().onError();
+            return commit(journey, instance, "return:removed", onError, instance.context(), SYSTEM, null);
+        }
     }
 
     /** Fires every due timer. Called by the sweeper. */

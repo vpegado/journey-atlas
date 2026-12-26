@@ -155,10 +155,18 @@ export interface EngineOptions extends Definitions {
   copySources?: SourceFile[];
   /** The oldest supported apps, as design-system/supported.json holds them, for the journey editor. Default null. */
   supportedApps?: unknown;
-  /** Whether this process fires due timers. With several processes on one database, one is enough. Default true. */
+  /** Whether this process fires due timers and removes what is past its retention. With several processes on one database, one is enough. Default true. */
   sweepTimers?: boolean;
   /** How often due timers are looked for. Default 1000 ms. */
   timerPollMs?: number;
+  /** How often instances past their journey's retention are looked for. Default one hour. */
+  retentionPollMs?: number;
+  /**
+   * How long a session is kept after it started, signed in or ended, whichever is last, once no
+   * instance belongs to it. Longer than a session can last, as one that is removed is forgotten.
+   * Default for good.
+   */
+  sessionKeepMs?: number;
   /**
    * Whether to create the tables and store every journey version before serving. With several
    * processes, one can do it before the others start. Default true.
@@ -254,6 +262,7 @@ export async function createEngine(options: EngineOptions): Promise<AtlasEngine>
   });
 
   let sweeping = false;
+  let retainAt = 0;
   const sweeper =
     (options.sweepTimers ?? true)
       ? setInterval(async () => {
@@ -261,6 +270,10 @@ export async function createEngine(options: EngineOptions): Promise<AtlasEngine>
           sweeping = true;
           try {
             await engine.sweep();
+            if (Date.now() >= retainAt) {
+              retainAt = Date.now() + (options.retentionPollMs ?? 3_600_000);
+              if (await engine.retain(options.sessionKeepMs)) retainAt = 0;
+            }
           } catch (e) {
             logger.error('timer sweep failed', e);
           } finally {

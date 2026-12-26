@@ -230,6 +230,75 @@ defmodule JourneyAtlas.LibraryTest do
     assert %{"event" => "return:success", "channel" => "ios", "client" => "app/1"} = List.last(Engine.history("T-4", started.id))
   end
 
+  defp sql(text), do: Postgrex.query!(JourneyAtlas.Store, text, []).rows
+
+  defp kept(finished, abandoned) do
+    Map.merge(Fixture.order(), %{
+      "data" => %{"name" => "personal"},
+      "retention" => %{"finished" => %{"after" => "P30D", "do" => finished}, "abandoned" => %{"after" => "P7D", "do" => abandoned}}
+    })
+  end
+
+  # Retention as it is stored. The conformance suite covers what clients see of it.
+  test "an abandoned instance keeps its history, but not its marked values or whose it was", %{state: state} do
+    with_journeys(state, [kept("delete", "redact")], fn ->
+      %{id: id} = Engine.start("T-1", %{"name" => "Kim", "order" => %{"size" => "L"}}, "test", nil, session: "s1")
+      assert Engine.retain() == false
+      assert %{state: "edit"} = JourneyAtlas.Instance.lookup(id)
+
+      sql("UPDATE instances SET updated_at = '2026-01-01T00:00:00.000Z'")
+      Engine.retain()
+      Engine.retain()
+      Process.sleep(50)
+      # Nor does its process go on answering for it.
+      assert_raise Problem, fn -> Engine.get!("T-1", id) end
+      assert sql("SELECT context, state, etag, final, session_id, updated_at FROM instances") ==
+               [[~s({"order":{"size":"L"}}), "edit", 2, false, nil, "2026-01-01T00:00:00.000Z"]]
+
+      assert sql("SELECT seq, event, to_state, actor FROM history ORDER BY seq") == [[1, "start", "edit", nil], [2, "redacted", "edit", "system"]]
+      assert length(JourneyAtlas.Store.health_rows()) == 1
+    end)
+  end
+
+  test "an event on an instance another engine removed finds it gone", %{state: state} do
+    with_journeys(state, [kept("delete", "delete")], fn ->
+      %{id: id} = Engine.start("T-1", %{"name" => "Kim"}, "test")
+      before = JourneyAtlas.Store.health_rows()
+      sql("UPDATE instances SET updated_at = '2026-01-01T00:00:00.000Z'")
+      assert [{^id, 1}] = JourneyAtlas.Store.remove("T-1", true, "2026-02-01T00:00:00.000Z", 0, 10)
+      assert sql("SELECT id FROM instances UNION ALL SELECT instance FROM history") == []
+      assert [%{final: false, channel: "test"}] = JourneyAtlas.Store.health_rows()
+      assert length(before) == 1
+
+      problem = assert_raise Problem, fn -> Engine.fire("T-1", id, "save", %{}, @opts) end
+      assert problem.status == 404
+      Process.sleep(50)
+      assert JourneyAtlas.Instance.lookup(id) == nil
+    end)
+  end
+
+  test "a session is removed once no instance belongs to it and it has been still for long enough", %{state: state} do
+    with_journeys(state, [kept("delete", "delete")], fn ->
+      for id <- ["used", "unused", "ended"], do: Engine.open_session!(%{session: id, user: "kim"})
+      Engine.start("T-1", %{}, "test", nil, session: "used")
+      sql("UPDATE sessions SET created_at = '2026-01-01T00:00:00.000Z'")
+      Engine.sign_out("ended")
+      Engine.sign_in!("recent", %{user: "robin"})
+      sql("UPDATE sessions SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = 'recent'")
+      Engine.retain()
+      assert length(sql("SELECT id FROM sessions")) == 4
+      Engine.retain(60_000)
+      assert sql("SELECT id FROM sessions ORDER BY id") == [["ended"], ["recent"], ["used"]]
+    end)
+  end
+
+  defp with_journeys(state, journeys, fun) do
+    {url, drop} = Fixture.throwaway_database()
+    on_exit(drop)
+    start_supervised!({JourneyAtlas, Keyword.put(definitions(state), :journeys, journeys) ++ [database_url: url, open: true, sweep_timers: false]})
+    fun.()
+  end
+
   # These tests trust plain headers, which a real host must not.
   def identify(conn) do
     case Plug.Conn.get_req_header(conn, "x-session") do

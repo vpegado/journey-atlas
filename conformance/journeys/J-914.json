@@ -1,0 +1,67 @@
+{
+  "id": "J-914",
+  "name": "Retention with a timer fixture",
+  "version": 1,
+  "tier": "supporting",
+  "channels": [
+    "web"
+  ],
+  "locales": [
+    "en"
+  ],
+  "context": {},
+  "startContext": [],
+  "retention": {
+    "finished": {
+      "after": "PT1S",
+      "do": "delete"
+    },
+    "abandoned": {
+      "after": "PT1S",
+      "do": "delete"
+    }
+  },
+  "machine": {
+    "initial": "ask",
+    "anyState": {
+      "timeout": {
+        "after": "PT3S",
+        "target": "quit"
+      }
+    },
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "finish"
+              }
+            }
+          }
+        },
+        "on": {
+          "finish": "done",
+          "quit": "quit"
+        }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success"
+      },
+      "quit": {
+        "type": "final",
+        "outcome": "abandoned"
+      }
+    }
+  }
+}

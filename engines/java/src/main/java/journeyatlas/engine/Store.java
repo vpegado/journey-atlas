@@ -79,7 +79,12 @@ final class Store implements AutoCloseable {
         CREATE TABLE IF NOT EXISTS sessions (
           id text PRIMARY KEY, user_id text, created_at text NOT NULL, ended_at text)""",
         "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS signed_in_at bigint",
-        "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sign_in_level text"
+        "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sign_in_level text",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS redacted_at text",
+        """
+        CREATE TABLE IF NOT EXISTS past_instances (
+          journey text NOT NULL, final boolean NOT NULL, outcome text, created_at text NOT NULL, updated_at text NOT NULL,
+          channel text, fallbacks integer NOT NULL, fallback_ms bigint NOT NULL)"""
     };
 
     /** A connection with its compiled statements, by SQL text, so each is prepared once. Used by one thread at a time. */
@@ -264,7 +269,7 @@ final class Store implements AutoCloseable {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
                     SELECT c.id, c.user_id, c.ended_at, c.signed_in_at, c.sign_in_level, i.journey, i.session_id, o.user_id
-                    FROM (SELECT 1) AS one LEFT JOIN sessions c ON c.id = ? LEFT JOIN instances i ON i.id = ? LEFT JOIN sessions o ON o.id = i.session_id""");
+                    FROM (SELECT 1) AS one LEFT JOIN sessions c ON c.id = ? LEFT JOIN instances i ON i.id = ? AND i.redacted_at IS NULL LEFT JOIN sessions o ON o.id = i.session_id""");
             ps.setString(1, session);
             ps.setString(2, instance);
             try (ResultSet rs = ps.executeQuery()) {
@@ -360,7 +365,7 @@ final class Store implements AutoCloseable {
             PreparedStatement ps = c.prepare("""
                     SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since,
                       next_journey, next_id, call_journey, call_id, caller_journey, caller_id, session_id
-                    FROM instances WHERE id = ?""");
+                    FROM instances WHERE id = ? AND redacted_at IS NULL""");
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) return null;
@@ -515,13 +520,127 @@ final class Store implements AutoCloseable {
         });
     }
 
-    /** Every instance with the channel that started it, for the health dashboard. */
+    // The instances of a journey whose last event was before a time, and that ended in any other
+    // outcome than "abandoned" (false); or that ended in it, or still run with neither a timer to come
+    // after now nor a called journey to wait for (true). One a caller has yet to take the outcome of is left.
+    private static final String EXPIRED = """
+            i.journey = ? AND i.redacted_at IS NULL AND i.updated_at COLLATE "C" < ?
+            AND CASE WHEN i.final THEN (i.outcome IS NOT DISTINCT FROM 'abandoned') = ? AND NOT EXISTS (SELECT 1 FROM instances c WHERE c.call_id = i.id)
+              ELSE ? AND i.call_id IS NULL AND COALESCE(i.timer_due, 0) <= ? END
+            LIMIT ?""";
+
+    private static void setExpired(PreparedStatement ps, String journey, boolean abandoned, String before, long now, int limit) throws SQLException {
+        ps.setString(1, journey);
+        ps.setString(2, before);
+        ps.setBoolean(3, abandoned);
+        ps.setBoolean(4, abandoned);
+        ps.setLong(5, now);
+        ps.setInt(6, limit);
+    }
+
+    /**
+     * Removes up to {@code limit} instances of a journey whose last event was before {@code before}, with
+     * their history, in one statement, and returns how many. What health counts is kept, without anything
+     * that says whose they were. One that is being changed is left for the next time.
+     */
+    int remove(String journey, boolean abandoned, String before, long now, int limit) throws SQLException {
+        return with(c -> {
+            PreparedStatement ps = c.prepare("""
+                    WITH gone AS (
+                      DELETE FROM instances WHERE id = ANY(ARRAY(SELECT i.id FROM instances i WHERE %s FOR UPDATE SKIP LOCKED))
+                      RETURNING id, etag, journey, final, outcome, created_at, updated_at, fallbacks, fallback_ms),
+                    kept AS (
+                      INSERT INTO past_instances (journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)
+                      SELECT g.journey, g.final, g.outcome, g.created_at, g.updated_at, h.channel, g.fallbacks, g.fallback_ms
+                      FROM gone g LEFT JOIN history h ON h.instance = g.id AND h.seq = 1),
+                    entries AS (DELETE FROM history h USING gone g WHERE h.instance = g.id)
+                    SELECT id, etag FROM gone""".formatted(EXPIRED));
+            setExpired(ps, journey, abandoned, before, now, limit);
+            int n = 0;
+            try (ResultSet rs = ps.executeQuery()) {
+                // Open streams hear of it as of any change, and find the instance gone.
+                for (; rs.next(); n++) announcer.announce(rs.getString(1), rs.getInt(2) + 1);
+            }
+            return n;
+        });
+    }
+
+    /** An instance to redact. */
+    record Expired(String id, int version, int etag, Map<String, Object> context) {}
+
+    /** Up to {@code limit} instances that remove would take, with what it takes to redact them instead. */
+    List<Expired> expired(String journey, boolean abandoned, String before, long now, int limit) throws SQLException {
+        return with(c -> {
+            List<Expired> out = new ArrayList<>();
+            PreparedStatement ps = c.prepare("SELECT i.id, i.version, i.etag, i.context FROM instances i WHERE " + EXPIRED);
+            setExpired(ps, journey, abandoned, before, now, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.add(new Expired(rs.getString(1), rs.getInt(2), rs.getInt(3), Json.obj(Json.parse(rs.getString(4)))));
+            }
+            return out;
+        });
+    }
+
+    /**
+     * Leaves an instance only this context, if it is still at etag: false when it is not. It has no
+     * session and no timer then, and its history no longer says who acted. updated_at stays, as health
+     * measures by it.
+     */
+    boolean redact(String id, int etag, Map<String, Object> context, String at) throws SQLException {
+        boolean done = with(c -> {
+            PreparedStatement ps = c.prepare("""
+                    WITH u AS (
+                      UPDATE instances SET context = ?, etag = etag + 1, redacted_at = ?, session_id = NULL, timer_event = NULL, timer_due = NULL, timer_left = NULL
+                      WHERE id = ? AND etag = ? AND redacted_at IS NULL RETURNING id, etag, state),
+                    actors AS (UPDATE history SET actor = NULL WHERE instance IN (SELECT id FROM u) AND actor <> 'system')
+                    INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor)
+                    SELECT id, etag, 'redacted', state, state, 'system', NULL, ?, 'system' FROM u""");
+            ps.setString(1, Json.write(context));
+            ps.setString(2, at);
+            ps.setString(3, id);
+            ps.setInt(4, etag);
+            ps.setString(5, at);
+            return ps.executeUpdate() == 1;
+        });
+        if (done) announcer.announce(id, etag + 1);
+        return done;
+    }
+
+    /** The instances that wait for a journey they called whose instance is gone. */
+    List<String> lostCalls() throws SQLException {
+        return with(c -> {
+            List<String> ids = new ArrayList<>();
+            try (ResultSet rs = c.prepare("""
+                    SELECT c.id FROM instances c WHERE c.call_id IS NOT NULL AND NOT c.final
+                    AND NOT EXISTS (SELECT 1 FROM instances called WHERE called.id = c.call_id AND called.redacted_at IS NULL)""").executeQuery()) {
+                while (rs.next()) ids.add(rs.getString(1));
+            }
+            return ids;
+        });
+    }
+
+    /** Removes the sessions no instance belongs to that started, signed in and ended, if they did, before {@code before}. */
+    void removeSessions(long before) throws SQLException {
+        with(c -> {
+            PreparedStatement ps = c.prepare("""
+                    DELETE FROM sessions s WHERE s.created_at COLLATE "C" < ? AND COALESCE(s.ended_at, '') COLLATE "C" < ? AND COALESCE(s.signed_in_at, 0) < ?
+                    AND NOT EXISTS (SELECT 1 FROM instances i WHERE i.session_id = s.id)""");
+            String at = Instant.ofEpochMilli(before).toString();
+            ps.setString(1, at);
+            ps.setString(2, at);
+            ps.setLong(3, before);
+            return ps.executeUpdate();
+        });
+    }
+
+    /** Every instance with the channel that started it, for the health dashboard, also those since removed. */
     List<Health.Row> healthRows() throws SQLException {
         return with(c -> {
             List<Health.Row> out = new ArrayList<>();
             try (ResultSet rs = c.prepare("""
                     SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel, i.fallbacks, i.fallback_ms
-                    FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1""").executeQuery()) {
+                    FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1
+                    UNION ALL SELECT journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms FROM past_instances""").executeQuery()) {
                 while (rs.next()) {
                     String channel = rs.getString("channel");
                     out.add(new Health.Row(rs.getString("journey"), rs.getBoolean("final"), rs.getString("outcome"),

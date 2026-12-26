@@ -45,6 +45,12 @@ defmodule JourneyAtlas.Instance do
     end
   end
 
+  @doc "Stops the process of an instance that is gone, if it has one on this node, once it is done with what it is doing."
+  def forget(id) do
+    with [{pid, _}] <- Registry.lookup(JourneyAtlas.InstanceRegistry, id), do: :gen_statem.cast(pid, :forget)
+    :ok
+  end
+
   defp ensure_started(id) do
     case Registry.lookup(JourneyAtlas.InstanceRegistry, id) do
       [{pid, _}] ->
@@ -81,7 +87,18 @@ defmodule JourneyAtlas.Instance do
     case Engine.apply_event(instance, event, body, opts) do
       {:ok, updated, session} -> reply(updated, from, {:ok, updated, session}, true)
       {:precondition_failed, current} -> reply(current, from, {:precondition_failed, current})
+      # The instance is gone, so its process stops rather than answer for it.
+      {:error, %{status: 404} = problem} -> {:stop_and_reply, :normal, [{:reply, from, {:error, problem}}]}
       {:error, problem} -> reply(instance, from, {:error, problem})
+    end
+  end
+
+  def handle_event(:cast, :forget, _state, _instance), do: {:stop, :normal}
+
+  def handle_event({:call, from}, :leave_call, _state, instance) do
+    case Engine.leave_call(instance) do
+      {:ok, updated} -> reply(updated, from, {:ok, updated}, true)
+      _ -> reply(instance, from, :noop)
     end
   end
 

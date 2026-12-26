@@ -19,6 +19,9 @@ record Config(
         long timerPollMs,
         long invokeTimeoutMs,
         long fallbackPauseMaxMs,
+        long retentionPollMs,
+        /** 0 keeps sessions for good. */
+        long sessionKeepMs,
         String defaultLocale,
         List<Path> coverageFiles,
         boolean inspector,
@@ -46,6 +49,8 @@ record Config(
                 Long.parseLong(env.getOrDefault("TIMER_POLL_MS", "1000")),
                 Long.parseLong(env.getOrDefault("INVOKE_TIMEOUT_MS", "10000")),
                 Long.parseLong(env.getOrDefault("FALLBACK_PAUSE_MAX_MS", String.valueOf(30L * 24 * 3600 * 1000))),
+                Long.parseLong(env.getOrDefault("RETENTION_POLL_MS", "3600000")),
+                Long.parseLong(env.getOrDefault("SESSION_KEEP_MS", "0")),
                 env.getOrDefault("DEFAULT_LOCALE", "en"),
                 list(root, env.getOrDefault("COVERAGE_FILES", "conformance/coverage.ndjson")),
                 "true".equals(env.get("INSPECTOR")),

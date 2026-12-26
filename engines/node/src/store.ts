@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS sessions (
   id text PRIMARY KEY, user_id text, created_at text NOT NULL, ended_at text);
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS signed_in_at bigint;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sign_in_level text;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS redacted_at text;
+CREATE TABLE IF NOT EXISTS past_instances (
+  journey text NOT NULL, final boolean NOT NULL, outcome text, created_at text NOT NULL, updated_at text NOT NULL,
+  channel text, fallbacks integer NOT NULL, fallback_ms bigint NOT NULL);
 `;
 
 // The instance and its history entry are saved by one statement, so together and in one round
@@ -67,12 +71,12 @@ SELECT id, $5, $10, $11, $12, $13, $15, $14, $21 FROM u`;
 // Announces several saves in one statement; see announcement below.
 const NOTIFY = `SELECT pg_notify('${CHANNEL}', p) FROM unnest($1::text[]) AS p`;
 // Only the columns an instance needs, which makes each read cheaper to decode.
-const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id, call_journey, call_id, caller_journey, caller_id, session_id FROM instances WHERE id = $1';
+const SELECT = 'SELECT journey, version, state, context, etag, final, outcome, timer_event, timer_due, timer_left, fallback_since, next_journey, next_id, call_journey, call_id, caller_journey, caller_id, session_id FROM instances WHERE id = $1 AND redacted_at IS NULL';
 
 // A session, and an instance with the user of the session it belongs to, in one round trip.
 const ACCESS = `
 SELECT c.id AS caller, c.user_id AS caller_user, c.ended_at, c.signed_in_at, c.sign_in_level, i.journey, i.session_id, o.user_id AS owner
-FROM (SELECT 1) AS one LEFT JOIN sessions c ON c.id = $1 LEFT JOIN instances i ON i.id = $2 LEFT JOIN sessions o ON o.id = i.session_id`;
+FROM (SELECT 1) AS one LEFT JOIN sessions c ON c.id = $1 LEFT JOIN instances i ON i.id = $2 AND i.redacted_at IS NULL LEFT JOIN sessions o ON o.id = i.session_id`;
 // A session keeps its first user, and takes none once it has ended.
 const SAVE_SESSION = `
 INSERT INTO sessions (id, user_id, created_at) VALUES ($1, $2, $3)
@@ -86,6 +90,39 @@ WHERE sessions.ended_at IS NULL AND (sessions.user_id IS NULL OR sessions.user_i
 const END_SESSION = `
 INSERT INTO sessions (id, user_id, created_at, ended_at) VALUES ($1, $2, $3, $3)
 ON CONFLICT (id) DO UPDATE SET ended_at = COALESCE(sessions.ended_at, excluded.ended_at)`;
+
+// The instances of journey $1 whose last event was before $2, and that ended in any other outcome
+// than "abandoned" ($3 false); or that ended in it, or still run with neither a timer to come after
+// $4 nor a called journey to wait for ($3 true). One a caller has yet to take the outcome of is left.
+const EXPIRED = `
+i.journey = $1 AND i.redacted_at IS NULL AND i.updated_at COLLATE "C" < $2
+AND CASE WHEN i.final THEN (i.outcome IS NOT DISTINCT FROM 'abandoned') = $3::boolean AND NOT EXISTS (SELECT 1 FROM instances c WHERE c.call_id = i.id)
+  ELSE $3::boolean AND i.call_id IS NULL AND COALESCE(i.timer_due, 0) <= $4::bigint END`;
+// Removes up to $5 of them with their history, in one statement. What health counts is kept, without
+// anything that says whose they were. One that is being changed is left for the next time.
+const REMOVE = `
+WITH gone AS (
+  DELETE FROM instances WHERE id = ANY(ARRAY(SELECT i.id FROM instances i WHERE ${EXPIRED} LIMIT $5 FOR UPDATE SKIP LOCKED))
+  RETURNING id, etag, journey, final, outcome, created_at, updated_at, fallbacks, fallback_ms),
+kept AS (
+  INSERT INTO past_instances (journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)
+  SELECT g.journey, g.final, g.outcome, g.created_at, g.updated_at, h.channel, g.fallbacks, g.fallback_ms
+  FROM gone g LEFT JOIN history h ON h.instance = g.id AND h.seq = 1),
+entries AS (DELETE FROM history h USING gone g WHERE h.instance = g.id)
+SELECT id, etag FROM gone`;
+// A redacted instance has no session and no timer, and its history no longer says who acted.
+// updated_at stays, as health measures by it.
+const REDACT = `
+WITH u AS (
+  UPDATE instances SET context = $3, etag = etag + 1, redacted_at = $4, session_id = NULL, timer_event = NULL, timer_due = NULL, timer_left = NULL
+  WHERE id = $1 AND etag = $2 AND redacted_at IS NULL RETURNING id, etag, state),
+actors AS (UPDATE history SET actor = NULL WHERE instance IN (SELECT id FROM u) AND actor <> 'system')
+INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor)
+SELECT id, etag, 'redacted', state, state, 'system', NULL, $4, 'system' FROM u`;
+// Sessions no instance belongs to, that started, signed in and ended, if they did, before $1, which is $2 in milliseconds.
+const REMOVE_SESSIONS = `
+DELETE FROM sessions s WHERE s.created_at COLLATE "C" < $1 AND COALESCE(s.ended_at, '') COLLATE "C" < $1 AND COALESCE(s.signed_in_at, 0) < $2::bigint
+AND NOT EXISTS (SELECT 1 FROM instances i WHERE i.session_id = s.id)`;
 
 interface InstanceRow {
   journey: string;
@@ -339,12 +376,49 @@ export class Store {
     return rows.map((r) => r.id);
   }
 
-  /** Every instance with the channel that started it, for the health dashboard. */
+  /** Removes up to `limit` instances of a journey whose last event was before `before`; returns how many. */
+  async remove(journey: string, abandoned: boolean, before: string, now: number, limit: number): Promise<number> {
+    const rows = await this.query<{ id: string; etag: number }>(this.pool, REMOVE, [journey, before, abandoned, now, limit]);
+    // Open streams hear of it as of any change, and find the instance gone.
+    for (const r of rows) this.announce(`${r.id} ${r.etag + 1}`);
+    return rows.length;
+  }
+
+  /** Up to `limit` instances that remove would take, with what it takes to redact them instead. */
+  async expired(journey: string, abandoned: boolean, before: string, now: number, limit: number): Promise<{ id: string; journey: string; version: number; etag: number; context: JsonObject }[]> {
+    const rows = await this.query<{ id: string; version: number; etag: number; context: string }>(this.pool,
+      `SELECT i.id, i.version, i.etag, i.context FROM instances i WHERE ${EXPIRED} LIMIT $5`, [journey, before, abandoned, now, limit]);
+    return rows.map((r) => ({ id: r.id, journey, version: r.version, etag: r.etag, context: JSON.parse(r.context) as JsonObject }));
+  }
+
+  /** Leaves an instance only this context, and no one it belongs to, if it is still at `etag`: false when it is not. */
+  async redact(id: string, etag: number, context: JsonObject, at: string): Promise<boolean> {
+    const res = await this.pool.query({ name: statementName(REDACT), text: REDACT, values: [id, etag, JSON.stringify(context), at] });
+    if (res.rowCount !== 1) return false;
+    this.announce(`${id} ${etag + 1}`);
+    return true;
+  }
+
+  /** The instances that wait for a journey they called whose instance is gone. */
+  async lostCalls(): Promise<string[]> {
+    const rows = await this.query<{ id: string }>(this.pool,
+      `SELECT c.id FROM instances c WHERE c.call_id IS NOT NULL AND NOT c.final
+       AND NOT EXISTS (SELECT 1 FROM instances called WHERE called.id = c.call_id AND called.redacted_at IS NULL)`, []);
+    return rows.map((r) => r.id);
+  }
+
+  /** Removes the sessions no instance belongs to that nothing has happened to since `before`. */
+  async removeSessions(before: number): Promise<void> {
+    await this.query(this.pool, REMOVE_SESSIONS, [new Date(before).toISOString(), before]);
+  }
+
+  /** Every instance with the channel that started it, for the health dashboard, also those since removed. */
   async healthRows(): Promise<InstanceRowForHealth[]> {
     const rows = await this.query<{ journey: string; final: boolean; outcome: string | null; created_at: string; updated_at: string; channel: string | null;
       fallbacks: number; fallback_ms: number }>(
       this.pool, `SELECT i.journey, i.final, i.outcome, i.created_at, i.updated_at, h.channel, i.fallbacks, i.fallback_ms
-                  FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1`, []);
+                  FROM instances i LEFT JOIN history h ON h.instance = i.id AND h.seq = 1
+                  UNION ALL SELECT journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms FROM past_instances`, []);
     return rows.map((r) => ({
       journey: r.journey,
       final: r.final,

@@ -57,7 +57,7 @@ test('lists and describes journeys', async () => {
   const j = await call('GET', '/journeys/J-014');
   assert.equal(j.status, 200);
   assert.equal(j.body.id, 'J-014');
-  assert.equal(j.body.version, 11);
+  assert.equal(j.body.version, 12);
   assert.equal(j.body.initial, 'add-client');
   assert.deepEqual([...j.body.states].sort(), ['abandoned', 'add-client', 'confirm-details', 'create-invoice', 'invoice-sent', 'send-failed']);
   assert.deepEqual(j.body.links.instances, { href: '/journeys/J-014/instances', method: 'POST' });
@@ -120,7 +120,7 @@ test('starting an instance returns the initial step', async () => {
   assert.equal(res.headers.get('content-language'), 'en');
   assert.match(res.headers.get('vary'), /Accept-Language/i);
   assert.equal(rep.journey, 'J-014');
-  assert.equal(rep.version, 11);
+  assert.equal(rep.version, 12);
   assert.equal(rep.outcome, undefined);
   assert.deepEqual(rep.context, {});
   assert.equal(rep.view.component, 'Form@3');
@@ -430,7 +430,8 @@ test('BankID on another device: the QR code changes on each poll until the order
   expectState(done, 200, 'identified');
   assert.equal(done.body.outcome, 'success');
   assert.equal(done.body.view.props.message, 'Du är identifierad som Test Testsson');
-  assert.deepEqual(done.body.context.identity, { personalNumber: '190001010000', name: 'Test Testsson', givenName: 'Test', surname: 'Testsson' });
+  // The personal number is sensitive, and no step shows it.
+  assert.deepEqual(done.body.context.identity, { name: 'Test Testsson', givenName: 'Test', surname: 'Testsson' });
 
   // Decision states never show: each poll is one entry, from the waiting step to where it rests.
   const history = await call('GET', done.body.links.history.href);
@@ -459,7 +460,7 @@ test('identifying with BankID goes on to the mailbox, J-018, with who was identi
   expectState(mail, 200, 'inbox');
   assert.equal(mail.body.journey, 'J-018');
   assert.equal(mail.body.view.props.title, 'E-post för Test Testsson');
-  assert.deepEqual(mail.body.context.identity, { personalNumber: '190001010000', name: 'Test Testsson', givenName: 'Test', surname: 'Testsson' });
+  assert.deepEqual(mail.body.context.identity, { name: 'Test Testsson', givenName: 'Test', surname: 'Testsson' });
   assert.equal(mail.body.context.bankid, undefined);
   assert.equal(mail.body.context.mail.signedIn, 'yes');
   assert.equal(mail.body.links.next, undefined);
@@ -473,8 +474,12 @@ test('identifying with BankID goes on to the mailbox, J-018, with who was identi
 
 test('the BankID QR code is signed with the order secret', async () => {
   const { createHmac } = await import('node:crypto');
+  // J-015 keeps the order's reference and token to itself, so J-918, which does not mark them, shows them.
   const w = await toWaiting('other-device');
-  const { orderRef, qrStartToken, qr } = w.body.context.bankid;
+  assert.equal(w.body.context.bankid.orderRef, undefined);
+  assert.equal(w.body.context.bankid.qrStartToken, undefined);
+  const order = await fire((await start('J-918')).body, 'finish');
+  const { orderRef, qrStartToken, qr } = order.body.context.bankid;
   const hmac = (key, text) => createHmac('sha256', key).update(text).digest('hex');
   assert.equal(qr, `bankid.${qrStartToken}.0.${hmac(hmac('journey-atlas-bankid-simulator', orderRef), '0')}`);
 });
@@ -508,7 +513,7 @@ for (const [scenario, message] of [
     const restarted = await fire(again.body, 'this-device');
     expectState(restarted, 200, 'waiting-app');
     assert.equal(restarted.body.context.bankid.polls, 0);
-    assert.notEqual(restarted.body.context.bankid.orderRef, w.body.context.bankid.orderRef);
+    assert.notEqual(restarted.body.context.bankid.qr, w.body.context.bankid.qr);
     assert.equal(restarted.body.context.bankid.scenario, scenario);
   });
 }
@@ -569,7 +574,8 @@ test('customer due diligence: answers that screening clears open the account', a
   const done = await fire(confirm.body, 'submit');
   expectState(done, 200, 'approved');
   assert.equal(done.body.outcome, 'success');
-  assert.equal(done.body.context.screening.status, 'cleared');
+  // What screening found is not sent.
+  assert.equal(done.body.context.screening, undefined);
   const history = await call('GET', done.body.links.history.href);
   assert.deepEqual(history.body.entries.map((e) => e.to), ['about-you', 'usage', 'pep', 'confirm', 'approved']);
 });
@@ -724,7 +730,6 @@ test('mail: deleting moves a message to the trash, and deleting it there removes
   assert.deepEqual(listed(trash), ['m-3', 'm-9']);
   const gone = await fire((await open(trash, 'm-3')).body, 'delete');
   assert.deepEqual(listed(gone), ['m-9']);
-  assert.equal(gone.body.context.mail.messages.length, 8);
 });
 
 test('mail: a message that is not there shows a notice', async () => {
@@ -781,14 +786,16 @@ test('mail: a new message is sent from whoever is identified, and filed in Sent'
   assert.deepEqual(sent.body.context.mail.list[0], {
     id: 'm-10', title: 'ada.lind@example.com', subtitle: 'Re: Lunch on Friday?', date: today, unread: false, text: 'Hi Ada, Friday works. Kim',
   });
-  assert.deepEqual(sent.body.context.mail.messages.at(-1), {
-    id: 'm-10', folder: 'sent', from: 'Test Testsson', to: 'ada.lind@example.com', subject: 'Re: Lunch on Friday?', date: today, unread: false,
+  // The whole mailbox is never sent, only what the step shows.
+  assert.equal(sent.body.context.mail.messages, undefined);
+  assert.deepEqual((await open(sent, 'm-10')).body.context.mail.message, {
+    id: 'm-10', folder: 'sent', from: 'Test Testsson', to: 'ada.lind@example.com', subject: 'Re: Lunch on Friday?', date: today,
     body: 'Hi Ada,\n\nFriday works.\n\nKim',
   });
   assert.equal(sent.body.context.mail.draft, undefined);
   // The next one gets the next number; started on its own, it is from the sample mailbox's owner.
   const again = await follow((await fire((await compose(await start('J-018'))).body, 'send', DRAFT)).body, 'return');
-  assert.equal(again.body.context.mail.messages.at(-1).from, 'Kim Berg');
+  assert.equal((await open(again, 'm-10')).body.context.mail.message.from, 'Kim Berg');
   const third = await follow((await fire((await compose(again)).body, 'send', DRAFT)).body, 'return');
   assert.deepEqual(listed(third).slice(0, 2), ['m-10', 'm-11']);
 });
@@ -1244,10 +1251,10 @@ test('one analytics event per transition', { skip: !process.env.ANALYTICS_FILE &
   assert.deepEqual(
     events.map(({ name, journey, journeyVersion, event, from, to, outcome, channel, client }) => ({ name, journey, journeyVersion, event, from, to, outcome, channel, client })),
     [
-      { name: 'J-014.add-client.start', journey: 'J-014', journeyVersion: 11, event: 'start', from: null, to: 'add-client', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
-      { name: 'J-014.add-client.save', journey: 'J-014', journeyVersion: 11, event: 'save', from: 'add-client', to: 'create-invoice', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
-      { name: 'J-014.create-invoice.next', journey: 'J-014', journeyVersion: 11, event: 'next', from: 'create-invoice', to: 'confirm-details', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
-      { name: 'J-014.confirm-details.send', journey: 'J-014', journeyVersion: 11, event: 'send', from: 'confirm-details', to: 'invoice-sent', outcome: 'success', channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
+      { name: 'J-014.add-client.start', journey: 'J-014', journeyVersion: 12, event: 'start', from: null, to: 'add-client', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
+      { name: 'J-014.add-client.save', journey: 'J-014', journeyVersion: 12, event: 'save', from: 'add-client', to: 'create-invoice', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
+      { name: 'J-014.create-invoice.next', journey: 'J-014', journeyVersion: 12, event: 'next', from: 'create-invoice', to: 'confirm-details', outcome: null, channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
+      { name: 'J-014.confirm-details.send', journey: 'J-014', journeyVersion: 12, event: 'send', from: 'confirm-details', to: 'invoice-sent', outcome: 'success', channel: 'ios', client: 'atlas-sample-ios/1.4.0' },
     ],
   );
   for (const e of events) assert.ok(!Number.isNaN(Date.parse(e.at)), e.at);
@@ -1429,7 +1436,7 @@ test('a preview draws a step on the context given, in the language asked for', a
   assert.equal(res.headers.get('etag'), null);
   const p = res.body;
   assert.equal(p.journey, 'J-014');
-  assert.equal(p.version, 11);
+  assert.equal(p.version, 12);
   assert.equal(p.state, 'confirm-details');
   assert.equal(p.outcome, undefined);
   assert.equal(p.instance, undefined);

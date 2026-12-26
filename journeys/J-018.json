@@ -3,7 +3,7 @@
   "id": "J-018",
   "name": "Mail read and filed",
   "path": "mail",
-  "version": 8,
+  "version": 9,
   "tier": "supporting",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -23,6 +23,16 @@
     "mail": { "$ref": "schemas/context/mail.json" }
   },
   "startContext": ["mail.scenario"],
+  "data": {
+    "identity": "personal",
+    "identity.personalNumber": "sensitive",
+    "mail": "personal",
+    "mail.messages": "sensitive"
+  },
+  "retention": {
+    "finished": { "after": "P1D", "do": "delete" },
+    "abandoned": { "after": "P1D", "do": "delete" }
+  },
   "examples": {
     "inbox": {
       "mail": {
@@ -829,6 +839,12 @@
       "date": "2026-12-24",
       "author": "pm-workspace",
       "reason": "Names what a client may set when it starts the journey"
+    },
+    {
+      "version": 9,
+      "date": "2026-12-26",
+      "author": "pm-workspace",
+      "reason": "Says which values are personal, and how long instances are kept"
     }
   ]
 }

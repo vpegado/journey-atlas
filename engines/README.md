@@ -66,6 +66,7 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - `examples`, of the journey or of a state, when present, is not an object of named contexts, or an example is not an object or has a top-level key the journey's `context` does not declare.
 - `startContext`, when present, is not a list of context paths, or names a path whose first key the journey's `context` does not declare. See [Starting context](#starting-context).
 - `retention`, when present, does not say what happens to both `finished` and `abandoned` instances, has an `after` or a `keepAtLeast.for` that is not a duration above zero, a `do` other than `delete` and `redact`, `redact` without `data`, a `keepAtLeast` without a `reason`, or an `after` shorter than it. See [Retention](#retention) and [Erasure](#erasure).
+- A `golden` journey has no `data` or no `retention`. `"data": {}` says that nothing is about a person. Only the loaded files are checked, so instances on an older version run on.
 - A state's example has the same name as one of the journey's.
 - An `anyState` timer's `after` is not an ISO 8601 duration made of weeks, days, hours, minutes and seconds, or its `pausesOnFallback` is not `true` or `false`.
 - A `health` block, when present, names a dimension other than the five below, a metric that is not in the catalogue or that measures another dimension, has thresholds that are not numbers or are in the wrong order for the metric's direction, or leaves out a dimension.
@@ -163,6 +164,18 @@ The sweeper deletes postponed instances, every `RETENTION_POLL_MS`, and finishes
 The engine cannot erase what it does not know: people named in someone else's instance, such as an invoice's recipient, and, as for retention, analytics logs, backups and other systems. A side effect must not erase its own instance, which would wait for itself.
 
 **Instances in memory.** Elixir answers active instances from memory. Every engine sends `pg_notify('instance_removed', '<instance id>')` when it deletes or redacts one, and an Elixir node always listens to it and drops its copy once the event it is handling, if any, is done. A node that missed it finds out within a minute.
+
+### What is left to the database
+
+The engine stores the context as plain JSON, also what is marked `sensitive`, and does not encrypt it. The host looks after:
+
+- **Encryption at rest**, of the database's disk and its backups, with keys outside them.
+- **Encryption in transit**, by connecting to Postgres with TLS unless it is on the same machine.
+- **Who can read the tables.** `instances` and `history` hold the data, `sessions` the user ids. Give people and reports a role without them: `past_instances` and the [health dashboard](#health-dashboard) have the numbers.
+- **Backups**, which still hold what has since been erased or deleted. Keep them no longer than you can defend, and run the erasures made since again after restoring one.
+- **Analytics logs**, which hold no context but do hold instance ids and times.
+
+An engine option for encrypting marked values with the host's own keys, so that someone who can read the database cannot read them, may come later. Until then, keep a value out of the context if the database must not hold it, and store a reference to it instead.
 
 ### Examples
 

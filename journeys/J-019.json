@@ -3,7 +3,7 @@
   "id": "J-019",
   "name": "Message sent",
   "path": "compose",
-  "version": 1,
+  "version": 2,
   "tier": "supporting",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -21,6 +21,16 @@
   "context": {
     "identity": { "$ref": "schemas/context/identity.json" },
     "mail": { "$ref": "schemas/context/mail.json" }
+  },
+  "data": {
+    "identity": "personal",
+    "identity.personalNumber": "sensitive",
+    "mail": "personal",
+    "mail.messages": "sensitive"
+  },
+  "retention": {
+    "finished": { "after": "P1D", "do": "delete" },
+    "abandoned": { "after": "P1D", "do": "delete" }
   },
   "examples": {
     "empty": {},
@@ -146,6 +156,12 @@
       "date": "2026-12-22",
       "author": "pm-workspace",
       "reason": "Writing a message, from the mailbox, J-018, as a journey of its own"
+    },
+    {
+      "version": 2,
+      "date": "2026-12-26",
+      "author": "pm-workspace",
+      "reason": "Says which values are personal, and how long instances are kept"
     }
   ]
 }

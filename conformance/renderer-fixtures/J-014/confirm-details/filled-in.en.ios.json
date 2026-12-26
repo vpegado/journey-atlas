@@ -52,7 +52,7 @@
       }
     },
     "state": "confirm-details",
-    "version": 11,
+    "version": 12,
     "view": {
       "children": [
         {

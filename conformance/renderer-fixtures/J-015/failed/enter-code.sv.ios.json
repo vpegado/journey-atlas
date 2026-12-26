@@ -32,7 +32,7 @@
       }
     },
     "state": "failed",
-    "version": 5,
+    "version": 6,
     "view": {
       "component": "Notice@1",
       "props": {

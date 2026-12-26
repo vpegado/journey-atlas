@@ -378,6 +378,18 @@ final class JourneyCompiler {
         return stageOf;
     }
 
+    /**
+     * What a journey's tier asks of its file. Not part of compiling it, so a version stored before the
+     * tier asked for it still runs.
+     */
+    static List<String> tierErrors(Journey journey) {
+        List<String> errors = new ArrayList<>();
+        if (!"golden".equals(journey.raw().get("tier"))) return errors;
+        if (!journey.raw().containsKey("data")) errors.add("data is missing: a golden journey must say which values are personal or sensitive, or {} for none");
+        if (!journey.raw().containsKey("retention")) errors.add("retention is missing: a golden journey must say how long its instances are kept");
+        return errors;
+    }
+
     /** A journey's path must not be another journey's path or id, or one of the two would never be found. */
     static List<String> pathErrors(Journey journey, Map<String, Journey> journeys) {
         List<String> errors = new ArrayList<>();

@@ -98,7 +98,7 @@ test('a session that is someone\'s already refuses another person, and says so',
   const refused = await identify(token, 'otherPerson');
   assert.deepEqual([refused.status, refused.body.state, refused.token], [200, 'failed', null]);
   assert.match(refused.body.view.props.message, /already signed in as someone else/);
-  assert.equal(refused.body.context.identity, null);
+  assert.equal(refused.body.context.identity ?? null, null);
   // The same person may sign in again, which replaces the token again.
   const again = await identify(token);
   assert.ok(again.token);

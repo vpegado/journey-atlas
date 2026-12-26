@@ -461,6 +461,18 @@ function buildMachine(journey: Omit<Journey, 'machine'>, registry: Registry): An
 }
 
 /** A journey's path must not be another journey's path or id, or one of the two would never be found. */
+/**
+ * What a journey's tier asks of its file. Not part of compiling it, so a version stored before the
+ * tier asked for it still runs.
+ */
+export function tierErrors({ tier, raw }: Journey): string[] {
+  if (tier !== 'golden') return [];
+  return [
+    ...(raw.data === undefined ? ['data is missing: a golden journey must say which values are personal or sensitive, or {} for none'] : []),
+    ...(raw.retention === undefined ? ['retention is missing: a golden journey must say how long its instances are kept'] : []),
+  ];
+}
+
 export function pathErrors(journey: Journey, journeys: Map<string, Journey>): string[] {
   const errors: string[] = [];
   for (const other of journeys.values()) {

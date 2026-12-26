@@ -10,7 +10,7 @@ import type { CopyCatalog } from './copy.ts';
 import { Engine } from './engine.ts';
 import { createHandler } from './http.ts';
 import type { Identify, JourneyHandler, OnSignIn } from './http.ts';
-import { callErrors, compileJourney, pathErrors, thenErrors } from './journeys.ts';
+import { callErrors, compileJourney, pathErrors, thenErrors, tierErrors } from './journeys.ts';
 import { parseAppComponents, Schemas } from './schemas.ts';
 import { Store } from './store.ts';
 import type { AccessRule, AnalyticsEvent, Guard, Journey, Json, Provider, Registry, Service } from './types.ts';
@@ -85,7 +85,7 @@ export function compile(definitions: Definitions, { defaultLocale = 'en' }: { de
     }
   }
   for (const journey of journeys.values()) {
-    errors.push(...[...pathErrors(journey, journeys), ...thenErrors(journey, journeys), ...callErrors(journey, journeys)].map((e) => `${journey.id}: ${e}`));
+    errors.push(...[...tierErrors(journey), ...pathErrors(journey, journeys), ...thenErrors(journey, journeys), ...callErrors(journey, journeys)].map((e) => `${journey.id}: ${e}`));
   }
   return { journeys, schemas, copy, registry, errors };
 }

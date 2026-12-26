@@ -3,7 +3,7 @@
   "id": "J-014",
   "name": "First invoice sent",
   "path": "send-first-invoice",
-  "version": 11,
+  "version": 12,
   "tier": "golden",
   "lifecycle": "operate",
   "persona": "freelancer",
@@ -21,6 +21,11 @@
   "context": {
     "client": { "$ref": "schemas/context/client.json" },
     "invoice": { "$ref": "schemas/context/invoice.json" }
+  },
+  "data": { "client": "personal" },
+  "retention": {
+    "finished": { "after": "P90D", "do": "redact" },
+    "abandoned": { "after": "P30D", "do": "delete" }
   },
   "examples": {
     "filled-in": {
@@ -254,6 +259,12 @@
     "dashboard": "dashboards/J-014"
   },
   "history": [
+    {
+      "version": 12,
+      "date": "2026-12-26",
+      "author": "pm-invoicing",
+      "reason": "Says which values are personal, and how long instances are kept"
+    },
     {
       "version": 11,
       "date": "2026-12-18",

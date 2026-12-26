@@ -394,10 +394,10 @@ test('the editor: J-014 with a changed title validates, previews with the new te
   const lines = [...decode(asked.html).matchAll(/data-diff="(?:add|remove)">([^<]*)/g)].map((m) => m[1]!.replace(/^([-+])\s+/, '$1 '));
   // The journey file: the version and a history entry, and nothing else. The catalog: the one title.
   assert.deepEqual(lines, [
-    '- "version": 11,',
-    '+ "version": 12,',
+    '- "version": 12,',
+    '+ "version": 13,',
     '+ {',
-    '+ "version": 12,',
+    '+ "version": 13,',
     `+ "date": "${new Date().toISOString().slice(0, 10)}",`,
     '+ "author": "designer-invoicing",',
     '+ "reason": "A friendlier title"',

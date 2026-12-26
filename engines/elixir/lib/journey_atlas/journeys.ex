@@ -642,6 +642,21 @@ defmodule JourneyAtlas.Journeys do
     end
   end
 
+  @doc """
+  What a journey's tier asks of its file. Not part of compiling it, so a version stored before the
+  tier asked for it still runs.
+  """
+  def tier_errors(%{raw: %{"tier" => "golden"} = raw}) do
+    for {key, error} <- [
+          {"data", "data is missing: a golden journey must say which values are personal or sensitive, or {} for none"},
+          {"retention", "retention is missing: a golden journey must say how long its instances are kept"}
+        ],
+        not is_map_key(raw, key),
+        do: error
+  end
+
+  def tier_errors(_journey), do: []
+
   @doc "A journey's path must not be another journey's path or id, or one of the two would never be found."
   def path_errors(journey, journeys) do
     for {_, other} <- Enum.sort(journeys), other.id != journey.id, reduce: [] do

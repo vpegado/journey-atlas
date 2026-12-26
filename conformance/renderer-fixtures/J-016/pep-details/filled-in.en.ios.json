@@ -46,7 +46,7 @@
       }
     },
     "state": "pep-details",
-    "version": 3,
+    "version": 4,
     "view": {
       "children": [
         {

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import { createEngine } from '../src/index.ts';
+import { compile, createEngine } from '../src/index.ts';
 import type { AtlasEngine, EngineOptions } from '../src/index.ts';
 import { caller, components, copy, order, queue, throwawayDatabase } from './fixture.ts';
 
@@ -157,5 +157,19 @@ test('a session is removed once no instance belongs to it and it has been still 
     later(DAY);
     await engine.retain(DAY);
     assert.deepEqual(await ids(), ['used']);
+  });
+});
+
+test('a golden journey must have data and retention, but an instance on a version from before still runs', async () => {
+  const golden = { ...kept('delete', 'delete'), tier: 'golden', version: 2 };
+  const { data: _data, retention: _retention, ...before } = golden;
+  assert.deepEqual(compile({ journeys: [before], components, copy, services: { 'orders.place': async () => undefined }, providers: { 'profile.lookup': async () => undefined } }).errors, [
+    'T-1: data is missing: a golden journey must say which values are personal or sensitive, or {} for none',
+    'T-1: retention is missing: a golden journey must say how long its instances are kept',
+  ]);
+  await withEngine({ journeys: [golden] }, async ({ engine }, _later, sql) => {
+    const { id } = await engine.start('T-1', { name: 'Kim' }, 'test');
+    await sql(`INSERT INTO definitions VALUES ('T-1', 1, '${JSON.stringify({ ...before, version: 1 })}'); UPDATE instances SET version = 1`);
+    assert.equal((await engine.fire('T-1', id, 'save', {}, opts)).state, 'review');
   });
 });

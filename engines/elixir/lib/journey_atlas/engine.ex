@@ -53,7 +53,7 @@ defmodule JourneyAtlas.Engine do
     errors =
       errors ++
         for {_, j} <- Enum.sort(journeys),
-            e <- Journeys.path_errors(j, journeys) ++ Journeys.then_errors(j, journeys) ++ Journeys.call_errors(j, journeys),
+            e <- Journeys.tier_errors(j) ++ Journeys.path_errors(j, journeys) ++ Journeys.then_errors(j, journeys) ++ Journeys.call_errors(j, journeys),
             do: "#{j.id}: #{e}"
 
     options = %{
@@ -1294,7 +1294,7 @@ defmodule JourneyAtlas.Engine do
     # A draft may go on to a loaded journey, or to itself, and its path must not be another journey's.
     then_errors = fn journey ->
       journeys = Map.put(journeys(), journey.id, journey)
-      Journeys.path_errors(journey, journeys) ++ Journeys.then_errors(journey, journeys) ++ Journeys.call_errors(journey, journeys)
+      Journeys.tier_errors(journey) ++ Journeys.path_errors(journey, journeys) ++ Journeys.then_errors(journey, journeys) ++ Journeys.call_errors(journey, journeys)
     end
 
     case {copy_errors, Journeys.compile(raw, rt.schemas, catalog, rt.registry)} do

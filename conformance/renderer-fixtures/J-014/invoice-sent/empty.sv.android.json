@@ -21,7 +21,7 @@
     },
     "outcome": "success",
     "state": "invoice-sent",
-    "version": 11,
+    "version": 12,
     "view": {
       "component": "Confirmation@1",
       "props": {

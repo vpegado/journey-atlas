@@ -3,7 +3,7 @@
   "id": "J-015",
   "name": "Identified with BankID",
   "path": "identify-with-bankid",
-  "version": 5,
+  "version": 6,
   "tier": "core",
   "lifecycle": "onboard",
   "persona": "freelancer",
@@ -23,6 +23,16 @@
     "identity": { "$ref": "schemas/context/identity.json" }
   },
   "startContext": ["bankid.scenario"],
+  "data": {
+    "identity": "personal",
+    "identity.personalNumber": "sensitive",
+    "bankid.orderRef": "sensitive",
+    "bankid.qrStartToken": "sensitive"
+  },
+  "retention": {
+    "finished": { "after": "P1D", "do": "delete" },
+    "abandoned": { "after": "P1D", "do": "delete" }
+  },
   "examples": {
     "scan-qr": {
       "bankid": {
@@ -88,6 +98,12 @@
       "date": "2026-12-24",
       "author": "design-system",
       "reason": "Signs the session in as the person identified, and says so when it is someone else's"
+    },
+    {
+      "version": 6,
+      "date": "2026-12-26",
+      "author": "design-system",
+      "reason": "Says which values are personal, and how long instances are kept"
     }
   ],
   "machine": {

@@ -44,7 +44,7 @@
       }
     },
     "state": "create-invoice",
-    "version": 11,
+    "version": 12,
     "view": {
       "children": [
         {

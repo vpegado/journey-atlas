@@ -3,7 +3,7 @@
   "id": "J-016",
   "name": "Business account opened",
   "path": "open-business-account",
-  "version": 3,
+  "version": 4,
   "tier": "core",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -24,6 +24,23 @@
     "screening": { "$ref": "schemas/context/screening.json" }
   },
   "startContext": ["screening.scenario"],
+  "data": {
+    "identity": "personal",
+    "identity.personalNumber": "sensitive",
+    "customer": "personal",
+    "customer.monthlyIncoming": "sensitive",
+    "customer.sourceOfFunds": "sensitive",
+    "customer.pepRole": "sensitive",
+    "screening": "sensitive"
+  },
+  "retention": {
+    "finished": { "after": "P1825D", "do": "delete" },
+    "abandoned": { "after": "P1825D", "do": "delete" },
+    "keepAtLeast": {
+      "for": "P1825D",
+      "reason": "Anti-money-laundering rules: customer due diligence is kept for five years"
+    }
+  },
   "examples": {
     "filled-in": {
       "identity": {
@@ -391,6 +408,12 @@
       "date": "2026-12-24",
       "author": "pm-onboarding",
       "reason": "Names what a client may set when it starts the journey"
+    },
+    {
+      "version": 4,
+      "date": "2026-12-26",
+      "author": "pm-onboarding",
+      "reason": "Says which values are personal, and how long instances are kept"
     }
   ]
 }

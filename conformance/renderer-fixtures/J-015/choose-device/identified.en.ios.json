@@ -42,7 +42,7 @@
       }
     },
     "state": "choose-device",
-    "version": 5,
+    "version": 6,
     "view": {
       "component": "Form@3",
       "props": {

@@ -29,7 +29,7 @@
     },
     "outcome": "abandoned",
     "state": "cancelled",
-    "version": 1,
+    "version": 2,
     "view": {
       "component": "Confirmation@1",
       "props": {

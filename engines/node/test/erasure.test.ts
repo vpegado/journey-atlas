@@ -10,7 +10,10 @@ const DAY = 24 * 3600 * 1000;
 const opts = { channel: 'test' };
 const keeping = {
   ...order,
-  retention: { finished: { after: 'P90D', do: 'delete' }, abandoned: { after: 'P90D', do: 'delete' }, keepAtLeast: { for: 'P60D', reason: 'Accounting law' } },
+  retention: {
+    finished: { after: 'P90D', do: 'delete', keepAtLeast: { for: 'P60D', reason: 'Accounting law' } },
+    abandoned: { after: 'P7D', do: 'delete' },
+  },
 };
 const definitions = {
   components, copy,
@@ -74,18 +77,21 @@ test('an instance goes with those linked to it, from either end', async () => {
   });
 });
 
-test('an instance that must be kept goes on, and is erased once the time has passed since its last event', async () => {
+test('a finished instance that must be kept is erased once the time has passed since its last event', async () => {
   await withEngine({ journeys: [keeping] }, async ({ engine }, later, sql) => {
     await engine.openSession({ session: 's1', user: 'kim' });
-    const { id } = await engine.start('T-1', { name: 'Kim' }, 'test', null, { session: 's1' });
-    const until = (days: number) => ({ erased: 0, postponed: [{ journey: 'T-1', instance: id, until: new Date(Date.parse('2026-01-01') + days * DAY).toISOString(), reason: 'Accounting law' }] });
-    assert.deepEqual(await engine.erase({ user: 'kim' }), until(60));
-    later(10 * DAY);
+    const [{ id }, running] = [await engine.start('T-1', { name: 'Kim' }, 'test', null, { session: 's1' }), await engine.start('T-1', {}, 'test', null, { session: 's1' })];
     await engine.fire('T-1', id, 'save', {}, opts);
-    assert.deepEqual(await engine.erase({ user: 'kim' }), until(70));
+    await engine.fire('T-1', id, 'send', {}, opts);
+    const until = new Date(Date.parse('2026-01-01') + 60 * DAY).toISOString();
+    const postponed = [{ journey: 'T-1', instance: id, until, reason: 'Accounting law' }];
+    // The one still running is not finished, so it goes at once.
+    assert.deepEqual(await engine.erase({ user: 'kim' }), { erased: 1, postponed });
+    await assert.rejects(engine.get('T-1', running.id), { status: 404 });
     later(59 * DAY);
+    assert.deepEqual(await engine.erase({ user: 'kim' }), { erased: 0, postponed });
     await engine.retain();
-    assert.equal((await engine.get('T-1', id)).state, 'review');
+    assert.equal((await engine.get('T-1', id)).state, 'done');
     assert.deepEqual(await sql('SELECT user_id, ended_at FROM sessions'), [{ user_id: 'kim', ended_at: null }]);
     later(2 * DAY);
     await engine.retain();
@@ -95,14 +101,11 @@ test('an instance that must be kept goes on, and is erased once the time has pas
   });
 });
 
-test('a caller that must be kept goes on by onError when the instance it called is erased', async () => {
-  const kept = { ...caller, retention: keeping.retention };
-  await withEngine({ journeys: [order, kept] }, async ({ engine }) => {
-    const { id } = await engine.start('T-4', undefined, 'test');
-    const { call } = await engine.fire('T-4', id, 'order', {}, opts);
-    const { erased, postponed } = await engine.erase({ instance: call!.id });
-    assert.deepEqual([erased, postponed.map((p) => p.instance)], [1, [id]]);
-    assert.equal((await engine.get('T-4', id)).state, 'over');
+test('an instance abandoned by its outcome is not kept', async () => {
+  await withEngine({ journeys: [keeping] }, async ({ engine }, _later, sql) => {
+    const { id } = await engine.start('T-1', {}, 'test');
+    await sql("UPDATE instances SET final = true, outcome = 'abandoned'");
+    assert.deepEqual(await engine.erase({ instance: id }), { erased: 1, postponed: [] });
   });
 });
 
@@ -146,9 +149,9 @@ test('erasing needs one target', async () => {
 });
 
 test('keepAtLeast is validated', () => {
-  const errors = (keepAtLeast: unknown) => compile({ ...definitions, journeys: [{ ...keeping, retention: { ...keeping.retention, keepAtLeast } }] }).errors.join('\n');
-  assert.equal(errors(keeping.retention.keepAtLeast), '');
-  assert.match(errors({ for: 'P5Y', reason: 'x' }), /retention.keepAtLeast.for: "P5Y" is not a supported/);
-  assert.match(errors({ for: 'P60D' }), /retention.keepAtLeast.reason: must say why, as text/);
-  assert.match(errors({ for: 'P91D', reason: 'x' }), /retention.finished.after: is shorter than retention.keepAtLeast.for/);
+  const errors = (keepAtLeast: unknown) => compile({ ...definitions, journeys: [{ ...keeping, retention: { ...keeping.retention, finished: { after: 'P90D', do: 'delete', keepAtLeast } } }] }).errors.join('\n');
+  assert.equal(errors(keeping.retention.finished.keepAtLeast), '');
+  assert.match(errors({ for: 'P5Y', reason: 'x' }), /retention.finished.keepAtLeast.for: "P5Y" is not a supported/);
+  assert.match(errors({ for: 'P60D' }), /retention.finished.keepAtLeast.reason: must say why, as text/);
+  assert.match(errors({ for: 'P91D', reason: 'x' }), /retention.finished.after: is shorter than retention.finished.keepAtLeast.for/);
 });

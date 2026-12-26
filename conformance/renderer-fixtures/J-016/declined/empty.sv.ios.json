@@ -21,7 +21,7 @@
     },
     "outcome": "declined",
     "state": "declined",
-    "version": 4,
+    "version": 5,
     "view": {
       "component": "Notice@1",
       "props": {

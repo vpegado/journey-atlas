@@ -636,7 +636,7 @@ final class Store implements AutoCloseable {
     }
 
     /** An instance to erase, once the time its journey must keep it has passed. */
-    record ToErase(String id, String journey, int version, String updatedAt) {}
+    record ToErase(String id, String journey, int version, String updatedAt, boolean finished) {}
 
     /** Whose instances to erase: exactly one is not null. */
     record ErasureTarget(String instance, String session, String user) {}
@@ -644,7 +644,7 @@ final class Store implements AutoCloseable {
     private static List<ToErase> toErase(PreparedStatement ps) throws SQLException {
         List<ToErase> out = new ArrayList<>();
         try (ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) out.add(new ToErase(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4)));
+            while (rs.next()) out.add(new ToErase(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4), rs.getBoolean(5)));
         }
         return out;
     }
@@ -678,7 +678,7 @@ final class Store implements AutoCloseable {
                         UNION ALL SELECT b.id FROM instances b WHERE b.call_id = f.id
                         UNION ALL SELECT b.id FROM instances b WHERE b.caller_id = f.id) l WHERE l.id IS NOT NULL)
                     UPDATE instances SET erase_requested_at = COALESCE(erase_requested_at, ?) WHERE id IN (SELECT id FROM found)
-                    RETURNING id, journey, version, updated_at""");
+                    RETURNING id, journey, version, updated_at, final AND outcome IS DISTINCT FROM 'abandoned'""");
             ps.setString(1, target.instance());
             ps.setString(2, target.session());
             ps.setString(3, target.user());
@@ -690,15 +690,15 @@ final class Store implements AutoCloseable {
     /** One instance of each journey and version that still has instances to erase. */
     List<ToErase> erasureJourneys() throws SQLException {
         return with(c -> toErase(c.prepare(
-                "SELECT DISTINCT ON (journey, version) id, journey, version, updated_at FROM instances WHERE erase_requested_at IS NOT NULL")));
+                "SELECT DISTINCT ON (journey, version) id, journey, version, updated_at, final AND outcome IS DISTINCT FROM 'abandoned' FROM instances WHERE erase_requested_at IS NOT NULL")));
     }
 
-    /** Up to {@code limit} instances to erase of one's journey and version, whose last event was before {@code before} unless it is null. */
+    /** Up to {@code limit} instances to erase of one's journey and version. Unless {@code before} is null, the finished ones only if their last event was before it. */
     List<ToErase> dueErasures(ToErase of, String before, int limit) throws SQLException {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
-                    SELECT id, journey, version, updated_at FROM instances
-                    WHERE erase_requested_at IS NOT NULL AND journey = ? AND version = ? AND (?::text IS NULL OR updated_at COLLATE "C" < ?) LIMIT ?""");
+                    SELECT id, journey, version, updated_at, final AND outcome IS DISTINCT FROM 'abandoned' FROM instances
+                    WHERE erase_requested_at IS NOT NULL AND journey = ? AND version = ? AND (?::text IS NULL OR updated_at COLLATE "C" < ? OR NOT (final AND outcome IS DISTINCT FROM 'abandoned')) LIMIT ?""");
             ps.setString(1, of.journey());
             ps.setInt(2, of.version());
             ps.setString(3, before);
@@ -712,15 +712,15 @@ final class Store implements AutoCloseable {
     record Erased(int count, List<String> linked) {}
 
     /**
-     * Deletes instances whose last event was before {@code before}, or all of them when it is null, with
-     * their history. It waits for a step being saved. One that still ran counts as started but not
+     * Deletes instances with their history. Unless {@code before} is null, it takes the finished ones only
+     * if their last event was before it. It waits for a step being saved. One that still ran counts as started but not
      * finished, with the outcome "erased", so it does not weigh on its journey's health.
      */
     Erased erase(List<String> ids, String before, String at) throws SQLException {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
                     WITH gone AS (
-                      DELETE FROM instances WHERE id = ANY(?::text[]) AND (?::text IS NULL OR updated_at COLLATE "C" < ?)
+                      DELETE FROM instances WHERE id = ANY(?::text[]) AND (?::text IS NULL OR updated_at COLLATE "C" < ? OR NOT (final AND outcome IS DISTINCT FROM 'abandoned'))
                       RETURNING id, etag, journey, final, outcome, created_at, updated_at, fallbacks, fallback_ms, redacted_at, next_id, call_id),
                     kept AS (
                       INSERT INTO past_instances (journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)

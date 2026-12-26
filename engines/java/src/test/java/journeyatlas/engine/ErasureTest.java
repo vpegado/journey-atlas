@@ -60,19 +60,23 @@ class ErasureTest {
     }
 
     @Test
-    void anInstanceThatMustBeKeptGoesOnAndIsErasedOnceTheTimeHasPassed() throws Exception {
+    void aFinishedInstanceThatMustBeKeptIsErasedOnceTheTimeHasPassed() throws Exception {
         Map<String, Object> order = Fixture.order();
         Map<String, Object> rule = Map.of("after", "P90D", "do", "delete");
-        order.put("retention", Map.of("finished", rule, "abandoned", rule, "keepAtLeast", Map.of("for", "P60D", "reason", "Accounting law")));
+        order.put("retention", Map.of("abandoned", rule, "finished",
+                Map.of("after", "P90D", "do", "delete", "keepAtLeast", Map.of("for", "P60D", "reason", "Accounting law"))));
         with(List.of(order), ctx -> Map.of(), (atlas, db) -> {
             String id = atlas.start("T-1", Map.of("name", "Kim"), "test", new Caller("s1", "kim")).id();
+            // One still running is not finished, so it goes at once.
+            atlas.start("T-1", Map.of(), "test", new Caller("s1", "kim"));
+            for (String event : List.of("save", "send")) atlas.engine().fire("T-1", id, event, Map.of(), null, "test");
             Erasure asked = atlas.eraseUser("kim");
-            assertEquals(0, asked.erased());
+            assertEquals(1, asked.erased());
             Erasure.Postponed kept = asked.postponed().getFirst();
             assertEquals(List.of("T-1", id, "Accounting law"), List.of(kept.journey(), kept.instance(), kept.reason()));
             assertTrue(java.time.Duration.between(java.time.Instant.now(), java.time.Instant.parse(kept.until())).toDays() >= 59);
             atlas.engine().retain(null);
-            assertEquals("edit", atlas.engine().get("T-1", id).state());
+            assertEquals("done", atlas.engine().get("T-1", id).state());
             assertEquals(List.of("kim|null"), rows(db, "SELECT user_id, ended_at FROM sessions"));
 
             try (Statement st = db.createStatement()) {

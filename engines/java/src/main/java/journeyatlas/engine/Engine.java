@@ -611,7 +611,7 @@ final class Engine {
         List<String> due = new ArrayList<>();
         for (Store.ToErase i : group) {
             long until = Instant.parse(i.updatedAt()).toEpochMilli() + (keep == null ? 0 : keep.ms());
-            if (keep == null || until < now) due.add(i.id());
+            if (keep == null || !i.finished() || until < now) due.add(i.id());
             else postponed.put(i.id(), new Erasure.Postponed(i.journey(), i.id(), Instant.ofEpochMilli(until).toString(), keep.reason()));
         }
         if (due.isEmpty()) return new Store.Erased(0, List.of());

@@ -785,8 +785,8 @@ export class Engine {
 
   /**
    * Erases a person's data on request: deletes their instances with their history, and every instance
-   * linked to them by `then` or `call`, and ends and forgets their sessions. An instance that a
-   * journey's `keepAtLeast` still protects goes on as before, and is deleted by the sweeper once that
+   * linked to them by `then` or `call`, and ends and forgets their sessions. A finished instance that
+   * its journey's `keepAtLeast` still protects stays as it is, and is deleted by the sweeper once that
    * time has passed. Asking again is safe, and says what is still to come. Not for a side effect to
    * call about its own instance, which it would wait for.
    */
@@ -828,7 +828,7 @@ export class Engine {
   private async eraseGroup(group: ToErase[], now: number): Promise<{ erased: number; linked: string[]; kept: Erasure['postponed'] }> {
     const keep = await this.keepOf(group[0]!);
     const until = (i: ToErase) => Date.parse(i.updatedAt) + (keep?.ms ?? 0);
-    const due = group.filter((i) => !keep || until(i) < now);
+    const due = group.filter((i) => !keep || !i.finished || until(i) < now);
     const done = due.length ? await this.store.erase(due.map((i) => i.id), keep && new Date(now - keep.ms).toISOString(), new Date(now).toISOString()) : { erased: 0, linked: [] };
     const kept = group.filter((i) => !due.includes(i)).map((i) => ({ journey: i.journey, instance: i.id, until: new Date(until(i)).toISOString(), reason: keep!.reason }));
     return { ...done, kept };

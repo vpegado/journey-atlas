@@ -29,7 +29,7 @@
       }
     },
     "state": "payment",
-    "version": 4,
+    "version": 5,
     "view": {
       "children": [
         {

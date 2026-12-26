@@ -458,7 +458,7 @@ defmodule JourneyAtlas.Store do
             UNION ALL SELECT b.id FROM instances b WHERE b.call_id = f.id
             UNION ALL SELECT b.id FROM instances b WHERE b.caller_id = f.id) l WHERE l.id IS NOT NULL)
         UPDATE instances SET erase_requested_at = COALESCE(erase_requested_at, $4) WHERE id IN (SELECT id FROM found)
-        RETURNING id, journey, version, updated_at
+        RETURNING id, journey, version, updated_at, final AND outcome IS DISTINCT FROM 'abandoned'
         """,
         [target[:instance], target[:session], target[:user], at]
       )
@@ -466,7 +466,8 @@ defmodule JourneyAtlas.Store do
     Enum.map(rows, &to_erase/1)
   end
 
-  defp to_erase([id, journey, version, updated_at]), do: %{id: id, journey: journey, version: version, updated_at: updated_at}
+  defp to_erase([id, journey, version, updated_at, finished]),
+    do: %{id: id, journey: journey, version: version, updated_at: updated_at, finished: finished}
 
   @doc "The journeys and versions of the instances still to be erased."
   def erasure_journeys do
@@ -474,13 +475,13 @@ defmodule JourneyAtlas.Store do
         do: %{journey: journey, version: version}
   end
 
-  @doc "Up to `limit` of those of one, whose last event was before `before` unless it is nil."
+  @doc "Up to `limit` of those of one. Unless `before` is nil, the finished ones only if their last event was before it."
   def due_erasures(%{journey: journey, version: version}, before, limit) do
     rows =
       query(
         """
-        SELECT id, journey, version, updated_at FROM instances
-        WHERE erase_requested_at IS NOT NULL AND journey = $1 AND version = $2 AND ($3::text IS NULL OR updated_at COLLATE "C" < $3) LIMIT $4
+        SELECT id, journey, version, updated_at, final AND outcome IS DISTINCT FROM 'abandoned' FROM instances
+        WHERE erase_requested_at IS NOT NULL AND journey = $1 AND version = $2 AND ($3::text IS NULL OR updated_at COLLATE "C" < $3 OR NOT (final AND outcome IS DISTINCT FROM 'abandoned')) LIMIT $4
         """,
         [journey, version, before, limit]
       )
@@ -489,8 +490,8 @@ defmodule JourneyAtlas.Store do
   end
 
   @doc """
-  Deletes those of `ids` whose last event was before `before`, or all of them when it is nil, with
-  their history. It waits for a step being saved, and returns them as `{id, etag}`, and the ids of the
+  Deletes those of `ids` with their history. Unless `before` is nil, it takes the finished ones only
+  if their last event was before it. It waits for a step being saved, and returns them as `{id, etag}`, and the ids of the
   instances they had started. One that still ran counts as started but not finished, with the outcome
   "erased", so it does not weigh on its journey's health.
   """
@@ -499,7 +500,7 @@ defmodule JourneyAtlas.Store do
       query(
         """
         WITH gone AS (
-          DELETE FROM instances WHERE id = ANY($1::text[]) AND ($2::text IS NULL OR updated_at COLLATE "C" < $2)
+          DELETE FROM instances WHERE id = ANY($1::text[]) AND ($2::text IS NULL OR updated_at COLLATE "C" < $2 OR NOT (final AND outcome IS DISTINCT FROM 'abandoned'))
           RETURNING id, etag, journey, final, outcome, created_at, updated_at, fallbacks, fallback_ms, redacted_at, next_id, call_id),
         kept AS (
           INSERT INTO past_instances (journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)

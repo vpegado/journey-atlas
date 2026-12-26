@@ -13,15 +13,15 @@
   "retention": {
     "finished": {
       "after": "P30D",
-      "do": "delete"
+      "do": "delete",
+      "keepAtLeast": {
+        "for": "P5Y",
+        "reason": "Accounting law"
+      }
     },
     "abandoned": {
       "after": "P30D",
       "do": "delete"
-    },
-    "keepAtLeast": {
-      "for": "P5Y",
-      "reason": "Accounting law"
     }
   },
   "machine": {
@@ -57,5 +57,5 @@
       }
     }
   },
-  "$expect": "retention.keepAtLeast.for: \"P5Y\" is not a supported ISO 8601 duration above zero"
+  "$expect": "retention.finished.keepAtLeast.for: \"P5Y\" is not a supported ISO 8601 duration above zero"
 }

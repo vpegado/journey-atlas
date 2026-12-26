@@ -462,9 +462,9 @@ defmodule JourneyAtlas.Engine do
   @doc """
   Erases a person's data on request, given as `user: id`, by the user id of their sessions,
   `session: id` or `instance: id`: deletes their instances with their history, and every instance
-  linked to them by `then` or `call`, and ends and forgets their sessions. An instance that a
-  journey's `keepAtLeast` still protects goes on as before, and is deleted by the sweeper once that
-  time has passed.
+  linked to them by `then` or `call`, and ends and forgets their sessions. A finished instance
+  that its journey's `keepAtLeast` still protects stays as it is, and is deleted by the sweeper once
+  that time has passed.
 
   Returns `%{erased: count, postponed: [%{journey, instance, until, reason}]}`, where `until` is nil
   when it is not known. Asking again is safe, and says what is still to come. Not for a side effect
@@ -508,7 +508,7 @@ defmodule JourneyAtlas.Engine do
   defp erase_group(group, now) do
     keep = keep_of(hd(group))
     before = keep && iso(now - keep.ms)
-    {due, kept} = Enum.split_with(group, &(keep == nil or &1.updated_at < before))
+    {due, kept} = Enum.split_with(group, &(keep == nil or not &1.finished or &1.updated_at < before))
     {gone, linked} = if due == [], do: {[], []}, else: Store.erase(Enum.map(due, & &1.id), before, iso(now))
 
     kept =

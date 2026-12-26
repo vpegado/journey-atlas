@@ -25,7 +25,7 @@
       }
     },
     "state": "confirm",
-    "version": 4,
+    "version": 5,
     "view": {
       "children": [
         {

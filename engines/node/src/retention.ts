@@ -6,7 +6,7 @@ import { isPlainObject, parseDuration } from './util.ts';
 /** A journey's retention; null when it has none, and its instances are kept for good. */
 export function checkRetention(raw: Json | undefined, marks: Mark[], err: (msg: string) => void): Retention | null {
   if (raw === undefined) return null;
-  if (!isPlainObject(raw) || Object.keys(raw).filter((k) => k !== 'keepAtLeast').sort().join() !== 'abandoned,finished') {
+  if (!isPlainObject(raw) || Object.keys(raw).sort().join() !== 'abandoned,finished') {
     err('retention must say what happens to "finished" and to "abandoned" instances');
     return null;
   }
@@ -20,16 +20,16 @@ export function checkRetention(raw: Json | undefined, marks: Mark[], err: (msg: 
   };
   const finished = rule('finished');
   const abandoned = rule('abandoned');
+  const { finished: f, abandoned: a } = raw as Record<string, Json>;
+  if (isPlainObject(a) && a.keepAtLeast !== undefined) err('retention.abandoned.keepAtLeast: only finished instances can be kept from erasure');
   let keep: Retention['keep'] = null;
-  if (raw.keepAtLeast !== undefined) {
-    const k = isPlainObject(raw.keepAtLeast) ? raw.keepAtLeast : {};
+  if (isPlainObject(f) && f.keepAtLeast !== undefined) {
+    const k = isPlainObject(f.keepAtLeast) ? f.keepAtLeast : {};
     const ms = parseDuration(k.for);
-    if (!ms) err(`retention.keepAtLeast.for: "${String(k.for)}" is not a supported ISO 8601 duration above zero`);
-    if (typeof k.reason !== 'string' || !k.reason.trim()) err('retention.keepAtLeast.reason: must say why, as text');
+    if (!ms) err(`retention.finished.keepAtLeast.for: "${String(k.for)}" is not a supported ISO 8601 duration above zero`);
+    if (typeof k.reason !== 'string' || !k.reason.trim()) err('retention.finished.keepAtLeast.reason: must say why, as text');
     keep = { ms: ms ?? 0, reason: String(k.reason) };
-    for (const [kind, { after }] of Object.entries({ finished, abandoned })) {
-      if (after && after < keep.ms) err(`retention.${kind}.after: is shorter than retention.keepAtLeast.for`);
-    }
+    if (finished.after && finished.after < keep.ms) err('retention.finished.after: is shorter than retention.finished.keepAtLeast.for');
   }
   return { finished, abandoned, keep };
 }

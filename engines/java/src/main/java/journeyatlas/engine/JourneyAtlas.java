@@ -121,8 +121,8 @@ public final class JourneyAtlas implements AutoCloseable {
     /**
      * Erases a person's data on request: deletes the instances of every session with this user id, with
      * their history, and every instance linked to them by {@code then} or {@code call}, and ends and
-     * forgets those sessions. An instance that a journey's {@code keepAtLeast} still protects goes on as
-     * before, and is deleted by the sweeper once that time has passed. Asking again is safe, and says
+     * forgets those sessions. A finished instance that its journey's {@code keepAtLeast} still protects
+     * stays as it is, and is deleted by the sweeper once that time has passed. Asking again is safe, and says
      * what is still to come. Not for a side effect to call about its own instance.
      */
     public Erasure eraseUser(String user) throws SQLException {

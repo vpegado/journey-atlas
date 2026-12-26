@@ -10,7 +10,7 @@ import java.util.List;
  */
 public record Erasure(int erased, List<Postponed> postponed) {
     /**
-     * An instance its journey's {@code keepAtLeast} protects.
+     * A finished instance its journey's {@code keepAtLeast} protects.
      *
      * @param until when it can be deleted, as history has times; null when that is not known
      */

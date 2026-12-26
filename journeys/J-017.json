@@ -3,7 +3,7 @@
   "id": "J-017",
   "name": "Source of funds explained",
   "path": "explain-source-of-funds",
-  "version": 4,
+  "version": 5,
   "tier": "core",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -30,12 +30,15 @@
   "startContext": ["transfer", "amlCase.scenario"],
   "data": { "transfer": "sensitive", "explanation": "sensitive", "amlCase": "personal" },
   "retention": {
-    "finished": { "after": "P1825D", "do": "delete" },
-    "abandoned": { "after": "P1825D", "do": "delete" },
-    "keepAtLeast": {
-      "for": "P1825D",
-      "reason": "Anti-money-laundering rules: customer due diligence is kept for five years"
-    }
+    "finished": {
+      "after": "P1825D",
+      "do": "delete",
+      "keepAtLeast": {
+        "for": "P1825D",
+        "reason": "Anti-money-laundering rules: customer due diligence is kept for five years"
+      }
+    },
+    "abandoned": { "after": "P30D", "do": "delete" }
   },
   "examples": {
     "filled-in": {
@@ -280,6 +283,12 @@
       "date": "2026-12-26",
       "author": "pm-financial-crime",
       "reason": "Says which values are personal, and how long instances are kept"
+    },
+    {
+      "version": 5,
+      "date": "2026-12-26",
+      "author": "pm-financial-crime",
+      "reason": "Keeps only finished instances for five years"
     }
   ]
 }

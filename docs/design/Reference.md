@@ -161,7 +161,7 @@ The copy catalog entries this journey uses, shortened:
 | `context` | Data the journey carries, by schema reference | Engineering lead | Runtime, validation |
 | `startContext` | The context paths a client may set when it starts the journey, optional; none without it | Engineering lead | Runtime, validation |
 | `data` | The context paths that hold `personal` or `sensitive` data, required for golden journeys; steps are sent only the sensitive values they show | Journey owner, engineering lead | Runtime, validation |
-| `retention` | How long finished and abandoned instances are kept, and whether they are then deleted or redacted, required for golden journeys; kept for good without it. How long they must be kept even when a person asks for erasure, and why | Journey owner, legal | Runtime, validation |
+| `retention` | How long finished and abandoned instances are kept, and whether they are then deleted or redacted, required for golden journeys; kept for good without it. How long finished ones must be kept even when a person asks for erasure, and why | Journey owner, legal | Runtime, validation |
 | `examples` | Named example contexts, optional, for previews of each step | Content designer, engineering lead | Previews, journey inspector |
 | `examples` per state | Named example contexts, optional, that only that state needs | Content designer, engineering lead | Previews, journey inspector |
 | `stages` | Grouping of states for maps and reporting | UX lead | Atlas view, analytics |

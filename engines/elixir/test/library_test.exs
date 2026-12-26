@@ -312,21 +312,23 @@ defmodule JourneyAtlas.LibraryTest do
     end)
   end
 
-  test "an instance that must be kept goes on, and is erased once the time has passed since its last event", %{state: state} do
+  test "a finished instance that must be kept is erased once the time has passed since its last event", %{state: state} do
     retention = %{
-      "finished" => %{"after" => "P90D", "do" => "delete"},
-      "abandoned" => %{"after" => "P90D", "do" => "delete"},
-      "keepAtLeast" => %{"for" => "P60D", "reason" => "Accounting law"}
+      "finished" => %{"after" => "P90D", "do" => "delete", "keepAtLeast" => %{"for" => "P60D", "reason" => "Accounting law"}},
+      "abandoned" => %{"after" => "P90D", "do" => "delete"}
     }
 
     with_journeys(state, [Map.put(Fixture.order(), "retention", retention)], fn ->
       Engine.open_session!(%{session: "s1", user: "kim"})
       %{id: id} = Engine.start("T-1", %{"name" => "Kim"}, "test", nil, session: "s1")
-      assert %{erased: 0, postponed: [%{journey: "T-1", instance: ^id, until: until, reason: "Accounting law"}]} = Engine.erase(user: "kim")
+      # One still running is not finished, so it goes at once.
+      Engine.start("T-1", %{}, "test", nil, session: "s1")
+      for event <- ["save", "send"], do: Engine.fire("T-1", id, event, %{}, @opts)
+      assert %{erased: 1, postponed: [%{journey: "T-1", instance: ^id, until: until, reason: "Accounting law"}]} = Engine.erase(user: "kim")
       assert {:ok, until, _} = DateTime.from_iso8601(until)
       assert DateTime.diff(until, DateTime.utc_now(), :day) in 59..60
       Engine.retain()
-      assert Engine.get!("T-1", id).state == "edit"
+      assert Engine.get!("T-1", id).state == "done"
       assert sql("SELECT user_id, ended_at FROM sessions") == [["kim", nil]]
 
       sql("UPDATE instances SET updated_at = '2026-01-01T00:00:00.000Z'")

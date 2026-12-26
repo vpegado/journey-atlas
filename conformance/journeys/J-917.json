@@ -18,15 +18,15 @@
   "retention": {
     "finished": {
       "after": "PT1H",
-      "do": "delete"
+      "do": "delete",
+      "keepAtLeast": {
+        "for": "PT3S",
+        "reason": "Accounting law"
+      }
     },
     "abandoned": {
       "after": "PT1H",
       "do": "delete"
-    },
-    "keepAtLeast": {
-      "for": "PT3S",
-      "reason": "Accounting law"
     }
   },
   "machine": {

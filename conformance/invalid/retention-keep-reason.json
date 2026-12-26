@@ -13,14 +13,14 @@
   "retention": {
     "finished": {
       "after": "P30D",
-      "do": "delete"
+      "do": "delete",
+      "keepAtLeast": {
+        "for": "P30D"
+      }
     },
     "abandoned": {
       "after": "P30D",
       "do": "delete"
-    },
-    "keepAtLeast": {
-      "for": "P30D"
     }
   },
   "machine": {
@@ -56,5 +56,5 @@
       }
     }
   },
-  "$expect": "retention.keepAtLeast.reason: must say why, as text"
+  "$expect": "retention.finished.keepAtLeast.reason: must say why, as text"
 }

@@ -8,22 +8,22 @@ defmodule JourneyAtlas.Retention do
   @doc """
   A journey's retention and its errors: nil when it has none, and its instances are kept for good,
   or `%{finished: rule, abandoned: rule, keep: keep}`. A rule has `after` in milliseconds and
-  `redact`. `keep` is how long an instance must be kept after its last event, whoever asks for it to
+  `redact`. `keep` is how long a finished instance must be kept after its last event, whoever asks for it to
   be erased, as `%{ms: ms, reason: text}`, or nil.
   """
   def check(:none, _marks), do: {nil, []}
 
-  def check(%{"finished" => finished, "abandoned" => abandoned} = raw, marks)
-      when map_size(raw) == 2 or (map_size(raw) == 3 and is_map_key(raw, "keepAtLeast")) do
+  def check(%{"finished" => finished, "abandoned" => abandoned} = raw, marks) when map_size(raw) == 2 do
     {finished, finished_errors} = rule("finished", finished, marks)
     {abandoned, abandoned_errors} = rule("abandoned", abandoned, marks)
-    {keep, keep_errors} = keep(Map.get(raw, "keepAtLeast", :none))
+    {keep, keep_errors} = keep(raw["finished"])
+    short = keep && finished.after not in [nil, 0] && finished.after < (keep.ms || 0)
 
-    short =
-      for {kind, %{after: ms}} <- [{"finished", finished}, {"abandoned", abandoned}], keep && ms not in [nil, 0] && ms < (keep.ms || 0),
-        do: "retention.#{kind}.after: is shorter than retention.keepAtLeast.for"
+    keep_errors =
+      if(is_map(raw["abandoned"]) and is_map_key(raw["abandoned"], "keepAtLeast"), do: ["retention.abandoned.keepAtLeast: only finished instances can be kept from erasure"], else: []) ++
+        keep_errors ++ if(short, do: ["retention.finished.after: is shorter than retention.finished.keepAtLeast.for"], else: [])
 
-    {%{finished: finished, abandoned: abandoned, keep: keep}, finished_errors ++ abandoned_errors ++ keep_errors ++ short}
+    {%{finished: finished, abandoned: abandoned, keep: keep}, finished_errors ++ abandoned_errors ++ keep_errors}
   end
 
   def check(_raw, _marks), do: {nil, ["retention must say what happens to \"finished\" and to \"abandoned\" instances"]}
@@ -43,22 +43,22 @@ defmodule JourneyAtlas.Retention do
     {%{after: ms, redact: raw["do"] == "redact"}, errors}
   end
 
-  defp keep(:none), do: {nil, []}
-
-  defp keep(raw) do
+  defp keep(%{"keepAtLeast" => raw}) do
     raw = if is_map(raw), do: raw, else: %{}
     ms = Util.parse_duration(raw["for"])
     reason = raw["reason"]
 
     errors =
       [
-        ms in [nil, 0] && "retention.keepAtLeast.for: \"#{shown(raw["for"])}\" is not a supported ISO 8601 duration above zero",
-        not (is_binary(reason) and String.trim(reason) != "") && "retention.keepAtLeast.reason: must say why, as text"
+        ms in [nil, 0] && "retention.finished.keepAtLeast.for: \"#{shown(raw["for"])}\" is not a supported ISO 8601 duration above zero",
+        not (is_binary(reason) and String.trim(reason) != "") && "retention.finished.keepAtLeast.reason: must say why, as text"
       ]
       |> Enum.filter(& &1)
 
     {%{ms: ms, reason: reason}, errors}
   end
+
+  defp keep(_finished), do: {nil, []}
 
   defp shown(value), do: if(is_binary(value), do: value, else: inspect(value))
 end

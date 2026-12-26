@@ -57,7 +57,7 @@ export interface RetentionRule {
 export interface Retention {
   finished: RetentionRule;
   abandoned: RetentionRule;
-  /** How long an instance must be kept after its last event, whoever asks for it to be erased, and why; null when it need not be. */
+  /** How long a finished instance must be kept after its last event, whoever asks for it to be erased, and why; null when it need not be. */
   keep: { ms: number; reason: string } | null;
 }
 

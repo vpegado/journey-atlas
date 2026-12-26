@@ -1641,19 +1641,21 @@ test('an erased instance goes at once, with those linked to it by call and then'
   assert.deepEqual(await erase(called.instance), { erased: 0, postponed: [] });
 });
 
-test('an instance that must be kept goes on, and is erased once its time has passed', async () => {
+test('a finished instance that must be kept is erased once its time has passed, and an unfinished one at once', async () => {
+  const running = (await start('J-917', { name: 'Kim' })).body;
+  assert.deepEqual(await erase(running.instance), { erased: 1, postponed: [] });
+  expectProblem(await call('GET', running.links.self.href), 404, 'not-found');
+
   const { body } = await start('J-917', { name: 'Kim' });
+  expectState(await fire(body, 'finish'), 200, 'done');
   const { erased, postponed } = await erase(body.instance);
   assert.equal(erased, 0);
   assert.deepEqual(postponed.map(({ until: _until, ...p }) => p), [{ journey: 'J-917', instance: body.instance, reason: 'Accounting law' }]);
   const left = Date.parse(postponed[0].until) - Date.now();
   assert.ok(left > 0 && left <= 3000, postponed[0].until);
   await pause(1500);
-  // The time runs from the last event.
-  expectState(await fire(body, 'again'), 200, 'ask');
-  await pause(2000);
-  expectState(await call('GET', body.links.self.href), 200, 'ask');
-  await goneWithin(body, 3000);
+  expectState(await call('GET', body.links.self.href), 200, 'done');
+  await goneWithin(body, 3500);
 });
 
 test('a fallback step pauses the timer for at most FALLBACK_PAUSE_MAX_MS', async () => {

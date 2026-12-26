@@ -3,7 +3,7 @@
   "id": "J-016",
   "name": "Business account opened",
   "path": "open-business-account",
-  "version": 4,
+  "version": 5,
   "tier": "core",
   "lifecycle": "build",
   "persona": "freelancer",
@@ -34,12 +34,15 @@
     "screening": "sensitive"
   },
   "retention": {
-    "finished": { "after": "P1825D", "do": "delete" },
-    "abandoned": { "after": "P1825D", "do": "delete" },
-    "keepAtLeast": {
-      "for": "P1825D",
-      "reason": "Anti-money-laundering rules: customer due diligence is kept for five years"
-    }
+    "finished": {
+      "after": "P1825D",
+      "do": "delete",
+      "keepAtLeast": {
+        "for": "P1825D",
+        "reason": "Anti-money-laundering rules: customer due diligence is kept for five years"
+      }
+    },
+    "abandoned": { "after": "P30D", "do": "delete" }
   },
   "examples": {
     "filled-in": {
@@ -414,6 +417,12 @@
       "date": "2026-12-26",
       "author": "pm-onboarding",
       "reason": "Says which values are personal, and how long instances are kept"
+    },
+    {
+      "version": 5,
+      "date": "2026-12-26",
+      "author": "pm-onboarding",
+      "reason": "Keeps only finished instances for five years"
     }
   ]
 }

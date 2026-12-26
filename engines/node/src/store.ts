@@ -146,13 +146,13 @@ WITH RECURSIVE found(id) AS (
     UNION ALL SELECT b.id FROM instances b WHERE b.call_id = f.id
     UNION ALL SELECT b.id FROM instances b WHERE b.caller_id = f.id) l WHERE l.id IS NOT NULL)
 UPDATE instances SET erase_requested_at = COALESCE(erase_requested_at, $4) WHERE id IN (SELECT id FROM found)
-RETURNING id, journey, version, updated_at`;
-// Deletes those of $1 whose last event was before $2, or all of them without it, at $3. It waits for a step
+RETURNING id, journey, version, updated_at, final AND outcome IS DISTINCT FROM 'abandoned' AS finished`;
+// Deletes those of $1, at $3. With $2, the finished ones only if their last event was before it. It waits for a step
 // being saved, and returns the instances that step may have started. One that still ran counts as started
 // but not finished, with the outcome "erased", so it does not weigh on its journey's health.
 const ERASE = `
 WITH gone AS (
-  DELETE FROM instances WHERE id = ANY($1::text[]) AND ($2::text IS NULL OR updated_at COLLATE "C" < $2)
+  DELETE FROM instances WHERE id = ANY($1::text[]) AND ($2::text IS NULL OR updated_at COLLATE "C" < $2 OR NOT (final AND outcome IS DISTINCT FROM 'abandoned'))
   RETURNING id, etag, journey, final, outcome, created_at, updated_at, fallbacks, fallback_ms, redacted_at, next_id, call_id),
 kept AS (
   INSERT INTO past_instances (journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)
@@ -173,6 +173,8 @@ export interface ToErase {
   journey: string;
   version: number;
   updatedAt: string;
+  /** Whether it ended in any other outcome than `abandoned`. */
+  finished: boolean;
 }
 
 interface InstanceRow {
@@ -474,11 +476,11 @@ export class Store {
     return this.query(this.pool, 'SELECT DISTINCT journey, version FROM instances WHERE erase_requested_at IS NOT NULL', []);
   }
 
-  /** Up to `limit` of those of one, whose last event was before `before` if given. */
+  /** Up to `limit` of those of one. With `before`, the finished ones only if their last event was before it. */
   async dueErasures(journey: string, version: number, before: string | null, limit: number): Promise<ToErase[]> {
     return (await this.query<ToEraseRow>(this.pool,
-      `SELECT id, journey, version, updated_at FROM instances
-       WHERE erase_requested_at IS NOT NULL AND journey = $1 AND version = $2 AND ($3::text IS NULL OR updated_at COLLATE "C" < $3) LIMIT $4`,
+      `SELECT id, journey, version, updated_at, final AND outcome IS DISTINCT FROM 'abandoned' AS finished FROM instances
+       WHERE erase_requested_at IS NOT NULL AND journey = $1 AND version = $2 AND ($3::text IS NULL OR updated_at COLLATE "C" < $3 OR NOT (final AND outcome IS DISTINCT FROM 'abandoned')) LIMIT $4`,
       [journey, version, before, limit])).map(toErase);
   }
 
@@ -564,8 +566,9 @@ interface ToEraseRow {
   journey: string;
   version: number;
   updated_at: string;
+  finished: boolean;
 }
-const toErase = (r: ToEraseRow): ToErase => ({ id: r.id, journey: r.journey, version: r.version, updatedAt: r.updated_at });
+const toErase = (r: ToEraseRow): ToErase => ({ id: r.id, journey: r.journey, version: r.version, updatedAt: r.updated_at, finished: r.finished });
 
 function fromRow(id: string, r: InstanceRow): Instance {
   return {

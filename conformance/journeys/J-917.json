@@ -1,0 +1,65 @@
+{
+  "id": "J-917",
+  "name": "Kept from erasure fixture",
+  "version": 1,
+  "tier": "supporting",
+  "channels": [
+    "web"
+  ],
+  "locales": [
+    "en"
+  ],
+  "context": {
+    "name": {}
+  },
+  "startContext": [
+    "name"
+  ],
+  "retention": {
+    "finished": {
+      "after": "PT1H",
+      "do": "delete"
+    },
+    "abandoned": {
+      "after": "PT1H",
+      "do": "delete"
+    },
+    "keepAtLeast": {
+      "for": "PT3S",
+      "reason": "Accounting law"
+    }
+  },
+  "machine": {
+    "initial": "ask",
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "again"
+              }
+            }
+          }
+        },
+        "on": {
+          "again": "ask",
+          "finish": "done"
+        }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success"
+      }
+    }
+  }
+}

@@ -1609,6 +1609,46 @@ test('a change stream hears that its instance is gone', async () => {
   expectProblem(await call('GET', body.links.self.href), 404, 'not-found');
 });
 
+// Erasure is for a host's own code, so J-916 erases the instance its context names from a side effect.
+const erase = async (instance) => {
+  const res = await fire((await start('J-916', { instance })).body, 'erase');
+  expectState(res, 200, 'ask');
+  return res.body.context.result;
+};
+
+test('an erased instance goes at once, with those linked to it by call and then', async () => {
+  const before = await startedOf('J-906');
+  const calling = (await fire((await start('J-906', { name: 'Kim' })).body, 'ask')).body;
+  const called = (await call('GET', calling.links.call.href)).body;
+  const other = (await start('J-906')).body;
+  assert.deepEqual(await erase(called.instance), { erased: 2, postponed: [] });
+  for (const rep of [calling, called]) {
+    expectProblem(await call('GET', rep.links.self.href), 404, 'not-found');
+    expectProblem(await call('GET', rep.links.history.href), 404, 'not-found');
+    expectProblem(await call('POST', `${rep.links.self.href}/events/finish`, { body: {} }), 404, 'not-found');
+  }
+  expectState(await call('GET', other.links.self.href), 200, 'start');
+  // One that had not ended counts as started, not as finished without success.
+  const after = await startedOf('J-906');
+  assert.deepEqual([after.started - before.started, after.finished - before.finished], [2, 0]);
+  assert.deepEqual(await erase(called.instance), { erased: 0, postponed: [] });
+});
+
+test('an instance that must be kept goes on, and is erased once its time has passed', async () => {
+  const { body } = await start('J-917', { name: 'Kim' });
+  const { erased, postponed } = await erase(body.instance);
+  assert.equal(erased, 0);
+  assert.deepEqual(postponed.map(({ until: _until, ...p }) => p), [{ journey: 'J-917', instance: body.instance, reason: 'Accounting law' }]);
+  const left = Date.parse(postponed[0].until) - Date.now();
+  assert.ok(left > 0 && left <= 3000, postponed[0].until);
+  await pause(1500);
+  // The time runs from the last event.
+  expectState(await fire(body, 'again'), 200, 'ask');
+  await pause(2000);
+  expectState(await call('GET', body.links.self.href), 200, 'ask');
+  await goneWithin(body, 3000);
+});
+
 test('a fallback step pauses the timer for at most FALLBACK_PAUSE_MAX_MS', async () => {
   // J-900 expires after 2 s. Paused at once, it would expire 4 s (the suite's limit) plus 2 s later.
   const t0 = Date.now();

@@ -16,7 +16,9 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.util.regex.Pattern;
 import journeyatlas.engine.ActingSession;
+import journeyatlas.engine.Erasure;
 import journeyatlas.engine.Guard;
+import journeyatlas.engine.JourneyAtlas;
 import journeyatlas.engine.Json;
 import journeyatlas.engine.Provider;
 import journeyatlas.engine.Service;
@@ -136,8 +138,17 @@ final class Handlers {
             },
             "mail.discard", ctx -> map("mail", map("draft", null)));
 
+    /** Set once the engine has started, which is after its handlers are made, for conformance.erase. */
+    static volatile JourneyAtlas engine;
+
     /** The conformance suite's J-910: signs in whoever the form names, which only a test may do. */
     private static final Map<String, Service> CONFORMANCE_SERVICES = Map.of(
+            // J-916: erases whoever its context names, which only a test may do.
+            "conformance.erase", ctx -> {
+                Erasure done = ctx.get("user") instanceof String user ? engine.eraseUser(user) : engine.eraseInstance((String) ctx.get("instance"));
+                return map("result", map("erased", done.erased(), "postponed", done.postponed().stream()
+                        .map(p -> map("journey", p.journey(), "instance", p.instance(), "until", p.until(), "reason", p.reason())).toList()));
+            },
             "conformance.signIn", (SessionService) (ctx, session) -> {
                 if (session == null) throw new ServiceException("sessions are off");
                 session.signIn((String) ctx.get("who"), (String) ctx.get("level"));

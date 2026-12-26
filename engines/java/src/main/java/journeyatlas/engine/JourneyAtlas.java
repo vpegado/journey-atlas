@@ -119,6 +119,27 @@ public final class JourneyAtlas implements AutoCloseable {
     }
 
     /**
+     * Erases a person's data on request: deletes the instances of every session with this user id, with
+     * their history, and every instance linked to them by {@code then} or {@code call}, and ends and
+     * forgets those sessions. An instance that a journey's {@code keepAtLeast} still protects goes on as
+     * before, and is deleted by the sweeper once that time has passed. Asking again is safe, and says
+     * what is still to come. Not for a side effect to call about its own instance.
+     */
+    public Erasure eraseUser(String user) throws SQLException {
+        return engine.erase(new Store.ErasureTarget(null, null, user));
+    }
+
+    /** As eraseUser, for one session, such as that of someone who never signed in. */
+    public Erasure eraseSession(String session) throws SQLException {
+        return engine.erase(new Store.ErasureTarget(null, session, null));
+    }
+
+    /** As eraseUser, for one instance and those linked to it. Its session stays as it is. */
+    public Erasure eraseInstance(String instance) throws SQLException {
+        return engine.erase(new Store.ErasureTarget(instance, null, null));
+    }
+
+    /**
      * A connection of the host's own to the database at a postgres:// URL, made as the engine makes
      * its own, so also through a Unix socket file. The host closes it.
      */

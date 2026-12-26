@@ -80,6 +80,13 @@ defmodule JourneyAtlasHost.Handlers do
           else: {:error, "sessions are off"}
       end,
       "conformance.signOut" => fn _ctx, session -> if session, do: {:ok, %{}, sign_out: true}, else: {:ok, %{}} end,
+      # The conformance suite's J-916: erases whoever its context names, which only a test may do.
+      "conformance.erase" => fn ctx ->
+        target = if ctx["user"], do: [user: ctx["user"]], else: [instance: ctx["instance"]]
+        %{erased: erased, postponed: postponed} = JourneyAtlas.Engine.erase(target)
+        kept = for p <- postponed, do: Map.new(p, fn {k, v} -> {to_string(k), v} end)
+        {:ok, %{"result" => %{"erased" => erased, "postponed" => kept}}}
+      end,
       # Stand-in for the invoicing service.
       "invoices.send" => fn ctx ->
         email = to_string(Util.get_path(ctx, "client.email") || "")

@@ -310,6 +310,19 @@ test('signing out ends the session and its streams at once, and its user keeps t
   await expectAccess(other, kim);
 });
 
+test("erasing a person takes the instances of all their sessions, which end, and nobody else's", async () => {
+  const user = randomUUID();
+  const [web, app, other, staff] = [person(user), person(user), person(randomUUID()), person()];
+  const mine = [await start('J-900', web), await start('J-900', app)];
+  const kept = await start('J-900', other);
+  const erasing = await start('J-916', staff, { user });
+  const res = await fire(erasing, 'erase', staff);
+  assert.deepEqual(res.body.context.result, { erased: 2, postponed: [] });
+  for (const rep of mine) expectProblem(await call('GET', rep.links.self.href, person(user)), 404, 'not-found');
+  for (const who of [web, app]) expectProblem(await call('POST', '/journeys/J-900/instances', who, { body: {} }), 401, 'no-session');
+  await expectAccess(kept, other);
+});
+
 test('what one person sees is not kept for the next', async () => {
   const me = person();
   const rep = await start('J-014', me);

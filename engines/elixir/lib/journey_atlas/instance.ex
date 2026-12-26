@@ -51,6 +51,9 @@ defmodule JourneyAtlas.Instance do
     :ok
   end
 
+  @doc "The ids of the instances that have a process on this node."
+  def running, do: Registry.select(JourneyAtlas.InstanceRegistry, [{{:"$1", :_, :_}, [], [:"$1"]}])
+
   defp ensure_started(id) do
     case Registry.lookup(JourneyAtlas.InstanceRegistry, id) do
       [{pid, _}] ->

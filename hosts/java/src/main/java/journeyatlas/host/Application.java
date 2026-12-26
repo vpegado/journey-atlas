@@ -59,7 +59,7 @@ public class Application {
         } else {
             builder.open();
         }
-        return builder
+        JourneyAtlas atlas = builder
                 .databaseUrl(CONFIG.databaseUrl())
                 .analytics(JourneyFiles.ndjsonSink(CONFIG.analyticsLog()))
                 .coverage(() -> JourneyFiles.readNdjson(CONFIG.coverageFiles()))
@@ -70,6 +70,8 @@ public class Application {
                 .timerPoll(java.time.Duration.ofMillis(CONFIG.timerPollMs()))
                 .inspector(CONFIG.inspector())
                 .build();
+        Handlers.engine = atlas;
+        return atlas;
     }
 
     public static void main(String[] args) {

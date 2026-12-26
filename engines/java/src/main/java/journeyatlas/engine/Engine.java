@@ -464,8 +464,11 @@ final class Engine {
         Store.Entry entry = new Store.Entry(event, instance.state(), target, who.channel(), who.client(), who.actor(), at);
         if (!store.update(updated, instance.etag(), entry, change)) {
             Instance current = store.get(instance.id());
-            // Without one, its retention took it since it was read.
-            throw current == null ? noInstance(instance.journey(), instance.id()) : new Problem.PreconditionFailed(current);
+            if (current != null) throw new Problem.PreconditionFailed(current);
+            // It was erased, or its retention took it, since it was read. What this step started goes too.
+            if (call != null) erase(new Store.ErasureTarget(call.id(), null, null));
+            if (next != null && next != instance.next()) erase(new Store.ErasureTarget(next.id(), null, null));
+            throw noInstance(instance.journey(), instance.id());
         }
         emit(journey, updated, entry);
         return updated;
@@ -529,14 +532,8 @@ final class Engine {
             more |= retain(journey, journey.retention().finished(), false, now);
             more |= retain(journey, journey.retention().abandoned(), true, now);
         }
-        for (String id : store.lostCalls()) {
-            try {
-                Instance saved = leaveCall(id);
-                if (saved != null) settleCalls(saved);
-            } catch (RuntimeException | SQLException e) {
-                log.error("instance {} did not go on without the one it called: {}", id, e.getMessage());
-            }
-        }
+        more |= eraseDue(now);
+        leaveLostCalls();
         if (sessionKeepMs != null) store.removeSessions(now - sessionKeepMs);
         return more;
     }
@@ -556,6 +553,99 @@ final class Engine {
             }
         }
         return done == RETENTION_BATCH;
+    }
+
+    // One caller that fails is tried again the next time, and does not keep the others waiting.
+    private void leaveLostCalls() throws SQLException {
+        for (String id : store.lostCalls()) {
+            try {
+                Instance saved = leaveCall(id);
+                if (saved != null) settleCalls(saved);
+            } catch (RuntimeException | SQLException e) {
+                log.error("instance {} did not go on without the one it called: {}", id, e.getMessage());
+            }
+        }
+    }
+
+    /** Erases a person's data on request: see JourneyAtlas.eraseUser. */
+    Erasure erase(Store.ErasureTarget target) throws SQLException {
+        String given = target.user() != null ? target.user() : target.session() != null ? target.session() : target.instance();
+        if (given == null || given.isEmpty()) throw new IllegalArgumentException("erasing takes a user, a session or an instance");
+        long now = System.currentTimeMillis();
+        String at = Instant.ofEpochMilli(now).toString();
+        if (target.instance() == null) store.requestSessionErasure(target.session(), target.user(), at);
+        Erasure report = eraseLinked(List.of(target), now);
+        store.forgetSessions(at);
+        leaveLostCalls();
+        return report;
+    }
+
+    // Looks again after each round, for what was started or moved on in the meantime.
+    private Erasure eraseLinked(List<Store.ErasureTarget> first, long now) throws SQLException {
+        int erased = 0;
+        Map<String, Erasure.Postponed> postponed = new LinkedHashMap<>();
+        var targets = new java.util.ArrayDeque<>(first);
+        while (!targets.isEmpty()) {
+            Map<String, List<Store.ToErase>> found = new LinkedHashMap<>();
+            for (Store.ToErase i : store.requestErasure(targets.peek(), Instant.ofEpochMilli(now).toString())) {
+                if (!postponed.containsKey(i.id())) found.computeIfAbsent(i.journey() + "@" + i.version(), k -> new ArrayList<>()).add(i);
+            }
+            if (found.isEmpty()) targets.remove();
+            for (List<Store.ToErase> group : found.values()) {
+                try {
+                    Store.Erased done = eraseGroup(group, now, postponed);
+                    erased += done.count();
+                    for (String id : done.linked()) targets.add(new Store.ErasureTarget(id, null, null));
+                } catch (RuntimeException e) {
+                    logNotErased(group.getFirst(), e);
+                    for (Store.ToErase i : group) postponed.put(i.id(), new Erasure.Postponed(i.journey(), i.id(), null, "the journey could not be read"));
+                }
+            }
+        }
+        return new Erasure(erased, List.copyOf(postponed.values()));
+    }
+
+    // Instances of one journey and version: those that need not be kept any more go, and the others are added to postponed.
+    private Store.Erased eraseGroup(List<Store.ToErase> group, long now, Map<String, Erasure.Postponed> postponed) throws SQLException {
+        Retention.Keep keep = keepOf(group.getFirst());
+        List<String> due = new ArrayList<>();
+        for (Store.ToErase i : group) {
+            long until = Instant.parse(i.updatedAt()).toEpochMilli() + (keep == null ? 0 : keep.ms());
+            if (keep == null || until < now) due.add(i.id());
+            else postponed.put(i.id(), new Erasure.Postponed(i.journey(), i.id(), Instant.ofEpochMilli(until).toString(), keep.reason()));
+        }
+        if (due.isEmpty()) return new Store.Erased(0, List.of());
+        return store.erase(due, keep == null ? null : Instant.ofEpochMilli(now - keep.ms()).toString(), Instant.ofEpochMilli(now).toString());
+    }
+
+    // As for the rest of retention, the journey as loaded now decides; one no longer loaded still does for its own.
+    private Retention.Keep keepOf(Store.ToErase i) {
+        Journey current = journeys.get(i.journey());
+        Retention retention = (current != null ? current : definitionFor(i.journey(), i.version())).retention();
+        return retention == null ? null : retention.keep();
+    }
+
+    // The erasures that were postponed, or cut short, and can be done now. True when there may be more.
+    private boolean eraseDue(long now) throws SQLException {
+        boolean more = false;
+        for (Store.ToErase of : store.erasureJourneys()) {
+            try {
+                Retention.Keep keep = keepOf(of);
+                List<Store.ToErase> due = store.dueErasures(of, keep == null ? null : Instant.ofEpochMilli(now - keep.ms()).toString(), RETENTION_BATCH);
+                if (due.isEmpty()) continue;
+                List<String> linked = eraseGroup(due, now, new LinkedHashMap<>()).linked();
+                eraseLinked(linked.stream().map(id -> new Store.ErasureTarget(id, null, null)).toList(), now);
+                more |= due.size() == RETENTION_BATCH;
+            } catch (RuntimeException e) {
+                logNotErased(of, e);
+            }
+        }
+        store.forgetSessions(Instant.ofEpochMilli(now).toString());
+        return more;
+    }
+
+    private static void logNotErased(Store.ToErase of, Exception e) {
+        log.error("instances of {}@{} were not erased: {}", of.journey(), of.version(), e.getMessage());
     }
 
     /** Moves a caller on to its call's onError when the instance it waits for is gone; null when it is not, or no longer waits. */

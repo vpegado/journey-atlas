@@ -6,15 +6,19 @@ defmodule JourneyAtlas.Changes do
   `{:instance_changed, id, etag}`. It passes on `session_ended`, sent when a session ends, as
   `:session_ended` to the streams of that session. See "Changes" in engines/README.md.
 
-  The listener listens only while a stream is open, as Postgres delivers every notification to
-  every listening connection.
+  The listener listens to those only while a stream is open, as Postgres delivers every notification
+  to every listening connection. It always listens to `instance_removed`, sent when an instance is
+  deleted or redacted, and stops the process that has the instance in memory. In case one was missed,
+  as while the connection was down, it asks the database once a minute.
   """
 
   @channel "instance_changes"
   @ended_channel "session_ended"
+  @removed_channel "instance_removed"
 
   def channel, do: @channel
   def ended_channel, do: @ended_channel
+  def removed_channel, do: @removed_channel
 
   @doc """
   Subscribes the calling process to changes of an instance, and to the end of the session that
@@ -70,13 +74,17 @@ defmodule JourneyAtlas.Changes do
   defmodule Listener do
     @moduledoc "One connection that listens on the channel while streams are open, and reconnects when it breaks."
     use GenServer
-    alias JourneyAtlas.Changes
+    alias JourneyAtlas.{Changes, Instance, Store}
+
+    @check_ms 60_000
 
     def start_link(url), do: GenServer.start_link(__MODULE__, url, name: __MODULE__)
 
     @impl true
     def init(url) do
       {:ok, conn} = Postgrex.Notifications.start_link(JourneyAtlas.Store.connect_opts(url) ++ [auto_reconnect: true])
+      {_, _ref} = Postgrex.Notifications.listen(conn, Changes.removed_channel())
+      Process.send_after(self(), :check, @check_ms)
       {:ok, %{conn: conn, refs: nil, watched: %{}}}
     end
 
@@ -102,6 +110,17 @@ defmodule JourneyAtlas.Changes do
       {:noreply, state}
     end
 
+    def handle_info({:notification, _pid, _ref, "instance_removed", id}, state) do
+      Instance.forget(id)
+      {:noreply, state}
+    end
+
+    def handle_info(:check, state) do
+      Process.send_after(self(), :check, @check_ms)
+      forget_gone()
+      {:noreply, state}
+    end
+
     # The payload is "<instance id> <etag>".
     def handle_info({:notification, _pid, _ref, _channel, payload}, state) do
       with [id, text] <- String.split(payload, " ", parts: 2),
@@ -116,6 +135,14 @@ defmodule JourneyAtlas.Changes do
 
     def handle_info({:DOWN, _monitor, :process, pid, _reason}, state),
       do: {:noreply, unlisten(%{state | watched: Map.delete(state.watched, pid)})}
+
+    defp forget_gone do
+      with [_ | _] = ids <- Instance.running(), do: Enum.each(Store.gone(ids), &Instance.forget/1)
+    rescue
+      e ->
+        require Logger
+        Logger.error("could not look for instances that are gone: #{Exception.message(e)}")
+    end
 
     # {:eventually, ref} while the connection is down: it listens once it is back, and streams
     # catch up on what they missed at their next keep-alive.

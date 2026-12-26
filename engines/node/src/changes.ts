@@ -7,6 +7,8 @@ import pg from 'pg';
 export const CHANNEL = 'instance_changes';
 /** Told the id of each session that ends, so its open streams end too. */
 export const ENDED_CHANNEL = 'session_ended';
+/** Tells engines that keep instances in memory, as Elixir's does, that one is gone. */
+export const REMOVED_CHANNEL = 'instance_removed';
 
 /** How often a stream sends a keep-alive comment and reads the instance's version again. */
 export const KEEP_ALIVE_MS = 15_000;

@@ -442,19 +442,116 @@ defmodule JourneyAtlas.Engine do
     now = now()
 
     done =
-      for journey <- Map.values(journeys()), journey.retention != nil, {kind, rule} <- journey.retention do
+      for journey <- Map.values(journeys()), journey.retention != nil, kind <- [:finished, :abandoned] do
+        rule = journey.retention[kind]
         before = iso(now - rule.after)
         abandoned = kind == :abandoned
 
         if rule.redact,
           do: journey.id |> Store.expired(abandoned, before, now, @retention_batch) |> Enum.count(&redact(&1, journey, now)),
-          else: journey.id |> Store.remove(abandoned, before, now, @retention_batch) |> Enum.map(&gone/1) |> length()
+          else: journey.id |> Store.remove(abandoned, before, now, @retention_batch) |> gone()
       end
 
+    more = erase_due(now)
     Enum.each(Store.lost_calls(), &leave_lost_call/1)
 
     if session_keep_ms, do: Store.remove_sessions(iso(now - session_keep_ms), now - session_keep_ms)
-    @retention_batch in done
+    more or @retention_batch in done
+  end
+
+  @doc """
+  Erases a person's data on request, given as `user: id`, by the user id of their sessions,
+  `session: id` or `instance: id`: deletes their instances with their history, and every instance
+  linked to them by `then` or `call`, and ends and forgets their sessions. An instance that a
+  journey's `keepAtLeast` still protects goes on as before, and is deleted by the sweeper once that
+  time has passed.
+
+  Returns `%{erased: count, postponed: [%{journey, instance, until, reason}]}`, where `until` is nil
+  when it is not known. Asking again is safe, and says what is still to come. Not for a side effect
+  to call about its own instance.
+  """
+  def erase([{kind, id}] = target) when kind in [:user, :session, :instance] and is_binary(id) and id != "" do
+    now = now()
+    if kind != :instance, do: Store.request_session_erasure(target[:session], target[:user], iso(now))
+    report = erase_linked([target], now, 0, %{})
+    forget_sessions(now)
+    Enum.each(Store.lost_calls(), &leave_lost_call/1)
+    report
+  end
+
+  # Looks again after each round, for what was started or moved on in the meantime.
+  defp erase_linked([], _now, erased, postponed), do: %{erased: erased, postponed: Map.values(postponed)}
+
+  defp erase_linked([target | rest] = targets, now, erased, postponed) do
+    case Enum.reject(Store.request_erasure(target, iso(now)), &is_map_key(postponed, &1.id)) do
+      [] ->
+        erase_linked(rest, now, erased, postponed)
+
+      found ->
+        done = found |> Enum.group_by(&{&1.journey, &1.version}) |> Map.values() |> Enum.map(&erase_group_or_keep(&1, now))
+        linked = for d <- done, id <- d.linked, do: [instance: id]
+        kept = for d <- done, k <- d.kept, into: postponed, do: {k.instance, k}
+        erase_linked(targets ++ linked, now, erased + Enum.sum_by(done, & &1.erased), kept)
+    end
+  end
+
+  defp erase_group_or_keep(group, now) do
+    erase_group(group, now)
+  rescue
+    e ->
+      log_not_erased(hd(group), e)
+      kept = for i <- group, do: %{journey: i.journey, instance: i.id, until: nil, reason: "the journey could not be read"}
+      %{erased: 0, linked: [], kept: kept}
+  end
+
+  # Instances of one journey and version: those that need not be kept any more go.
+  defp erase_group(group, now) do
+    keep = keep_of(hd(group))
+    before = keep && iso(now - keep.ms)
+    {due, kept} = Enum.split_with(group, &(keep == nil or &1.updated_at < before))
+    {gone, linked} = if due == [], do: {[], []}, else: Store.erase(Enum.map(due, & &1.id), before, iso(now))
+
+    kept =
+      for i <- kept do
+        {:ok, last, _} = DateTime.from_iso8601(i.updated_at)
+        %{journey: i.journey, instance: i.id, until: iso(DateTime.to_unix(last, :millisecond) + keep.ms), reason: keep.reason}
+      end
+
+    %{erased: gone(gone), linked: linked, kept: kept}
+  end
+
+  # As for the rest of retention, the journey as loaded now decides; one no longer loaded still does
+  # for its own.
+  defp keep_of(i) do
+    journey = journeys()[i.journey] || definition_for(i)
+    journey.retention && journey.retention.keep
+  end
+
+  # The erasures that were postponed, or cut short, and can be done now. True when there may be more.
+  defp erase_due(now) do
+    more =
+      for of <- Store.erasure_journeys() do
+        try do
+          keep = keep_of(of)
+          due = Store.due_erasures(of, keep && iso(now - keep.ms), @retention_batch)
+          if due != [], do: erase_linked(for(id <- erase_group(due, now).linked, do: [instance: id]), now, 0, %{})
+          length(due) == @retention_batch
+        rescue
+          e ->
+            log_not_erased(of, e)
+            false
+        end
+      end
+
+    forget_sessions(now)
+    true in more
+  end
+
+  defp forget_sessions(now), do: Enum.each(Store.forget_sessions(iso(now)), &Store.announce_ended/1)
+
+  defp log_not_erased(of, e) do
+    require Logger
+    Logger.error("instances of #{of.journey}@#{of.version} were not erased: #{Exception.message(e)}")
   end
 
   # One caller that fails is tried again the next time, and does not keep the others waiting.
@@ -473,7 +570,7 @@ defmodule JourneyAtlas.Engine do
   defp redact(i, journey, now) do
     context = Marks.redacted(i.context, definition_for(i).marks ++ journey.marks)
     done = Store.redact(i.id, i.etag, context, iso(now))
-    if done, do: gone({i.id, i.etag})
+    if done, do: gone([{i.id, i.etag}])
     done
   rescue
     e ->
@@ -482,11 +579,16 @@ defmodule JourneyAtlas.Engine do
       false
   end
 
-  # Its process, if it has one here, would go on answering for it. Open streams hear of it as of any
-  # change, and find the instance gone.
-  defp gone({id, etag}) do
-    Instance.forget(id)
-    JourneyAtlas.Changes.announce(id, etag + 1)
+  # Their processes, here or in other engines on the database, would go on answering for them. Open
+  # streams hear of it as of any change, and find the instance gone. Returns how many there are.
+  defp gone(instances) do
+    for {id, etag} <- instances do
+      Instance.forget(id)
+      JourneyAtlas.Changes.announce(id, etag + 1)
+    end
+
+    Store.announce_removed(for {id, _} <- instances, do: id)
+    length(instances)
   end
 
   ## Transition rules, run inside the instance's process
@@ -776,8 +878,11 @@ defmodule JourneyAtlas.Engine do
 
       false ->
         case Store.get(instance.id) do
-          # Its retention took it since it was read.
-          nil -> {:error, no_instance(instance.journey, instance.id)}
+          # It was erased, or its retention took it, since it was read. What this step started goes too.
+          nil ->
+            for %{id: id} <- [call, next != Map.get(instance, :next) && next], do: erase(instance: id)
+            {:error, no_instance(instance.journey, instance.id)}
+
           current -> {:precondition_failed, current}
         end
 

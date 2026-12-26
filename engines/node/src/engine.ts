@@ -5,8 +5,8 @@ import { compileJourney } from './journeys.ts';
 import { redacted, withheldBy, withhold } from './marks.ts';
 import type { AppComponents, Schemas } from './schemas.ts';
 import { SessionTaken } from './store.ts';
-import type { Save, SessionChange, StoredEntry, StoredSession, Store } from './store.ts';
-import type { AccessRequest, AccessRule, ActingSession, AnalyticsEvent, Call, Caller, FallbackEvent, HistoryEntry, Instance, InstanceRef, Journey, Json, JsonObject, Provider, Registry, Session, SignIn, Then, Transition, ViewNode } from './types.ts';
+import type { Save, SessionChange, StoredEntry, StoredSession, Store, ToErase } from './store.ts';
+import type { AccessRequest, AccessRule, ActingSession, AnalyticsEvent, Call, Caller, Erasure, ErasureTarget, FallbackEvent, HistoryEntry, Instance, InstanceRef, Journey, Json, JsonObject, Provider, Registry, Retention, Session, SignIn, Then, Transition, ViewNode } from './types.ts';
 import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
 
 
@@ -770,17 +770,99 @@ export class Engine {
     let more = false;
     for (const journey of this.journeys.values()) {
       if (!journey.retention) continue;
-      for (const [kind, { after, redact }] of Object.entries(journey.retention)) {
+      for (const kind of ['finished', 'abandoned'] as const) {
+        const { after, redact } = journey.retention[kind];
         const expired = [journey.id, kind === 'abandoned', new Date(now - after).toISOString(), now, RETENTION_BATCH] as const;
         const done = redact ? await this.redactAll(journey, await this.store.expired(...expired), now) : await this.store.remove(...expired);
         more ||= done === RETENTION_BATCH;
       }
     }
+    if (await this.eraseDue(now)) more = true;
+    await this.leaveLostCalls();
+    if (sessionKeepMs !== undefined) await this.store.removeSessions(now - sessionKeepMs);
+    return more;
+  }
+
+  /**
+   * Erases a person's data on request: deletes their instances with their history, and every instance
+   * linked to them by `then` or `call`, and ends and forgets their sessions. An instance that a
+   * journey's `keepAtLeast` still protects goes on as before, and is deleted by the sweeper once that
+   * time has passed. Asking again is safe, and says what is still to come. Not for a side effect to
+   * call about its own instance, which it would wait for.
+   */
+  async erase(target: ErasureTarget): Promise<Erasure> {
+    const { user = null, session = null, instance = null } = target as { user?: string; session?: string; instance?: string };
+    const given = [user, session, instance].filter((v) => v !== null);
+    if (given.length !== 1 || typeof given[0] !== 'string' || !given[0]) throw new TypeError('erase takes a user, a session or an instance');
+    const now = this.clock();
+    const at = new Date(now).toISOString();
+    if (instance === null) await this.store.requestSessionErasure(session, user, at);
+    const report = await this.eraseLinked({ user, session, instance }, now);
+    await this.store.forgetSessions(at);
+    await this.leaveLostCalls();
+    return report;
+  }
+
+  // Looks again after each round, for what was started or moved on in the meantime.
+  private async eraseLinked(target: { user?: string | null; session?: string | null; instance?: string | null }, now: number): Promise<Erasure> {
+    let erased = 0;
+    const postponed = new Map<string, Erasure['postponed'][number]>();
+    const targets = [target];
+    for (let at = targets[0]; at; at = targets[0]) {
+      const found = (await this.store.requestErasure(at, new Date(now).toISOString())).filter((i) => !postponed.has(i.id));
+      if (!found.length) targets.shift();
+      for (const [key, group] of Map.groupBy(found, (i) => `${i.journey}@${i.version}`)) {
+        const done = await this.eraseGroup(group, now).catch((e: unknown) => {
+          this.onError(e, `instances of ${key} were not erased`);
+          return { erased: 0, linked: [], kept: group.map((i) => ({ journey: i.journey, instance: i.id, until: null, reason: 'the journey could not be read' })) };
+        });
+        erased += done.erased;
+        for (const k of done.kept) postponed.set(k.instance, k);
+        targets.push(...done.linked.map((id) => ({ instance: id })));
+      }
+    }
+    return { erased, postponed: [...postponed.values()] };
+  }
+
+  // Instances of one journey and version: those that need not be kept any more go.
+  private async eraseGroup(group: ToErase[], now: number): Promise<{ erased: number; linked: string[]; kept: Erasure['postponed'] }> {
+    const keep = await this.keepOf(group[0]!);
+    const until = (i: ToErase) => Date.parse(i.updatedAt) + (keep?.ms ?? 0);
+    const due = group.filter((i) => !keep || until(i) < now);
+    const done = due.length ? await this.store.erase(due.map((i) => i.id), keep && new Date(now - keep.ms).toISOString(), new Date(now).toISOString()) : { erased: 0, linked: [] };
+    const kept = group.filter((i) => !due.includes(i)).map((i) => ({ journey: i.journey, instance: i.id, until: new Date(until(i)).toISOString(), reason: keep!.reason }));
+    return { ...done, kept };
+  }
+
+  // As for the rest of retention, the journey as loaded now decides; one no longer loaded still does for its own.
+  private async keepOf(i: Pick<Instance, 'journey' | 'version'>): Promise<Retention['keep']> {
+    return (this.journeys.get(i.journey) ?? (await this.load(i))).retention?.keep ?? null;
+  }
+
+  // The erasures that were postponed, or cut short, and can be done now. True when there may be more.
+  private async eraseDue(now: number): Promise<boolean> {
+    let more = false;
+    for (const of of await this.store.erasureJourneys()) {
+      try {
+        const keep = await this.keepOf(of);
+        const due = await this.store.dueErasures(of.journey, of.version, keep && new Date(now - keep.ms).toISOString(), RETENTION_BATCH);
+        if (!due.length) continue;
+        const { linked } = await this.eraseGroup(due, now);
+        for (const id of linked) await this.eraseLinked({ instance: id }, now);
+        more ||= due.length === RETENTION_BATCH;
+      } catch (e) {
+        this.onError(e, `instances of ${of.journey}@${of.version} were not erased`);
+      }
+    }
+    await this.store.forgetSessions(new Date(now).toISOString());
+    return more;
+  }
+
+  // One caller that fails is tried again the next time, and does not keep the others waiting.
+  private async leaveLostCalls(): Promise<void> {
     for (const id of await this.store.lostCalls()) {
       await this.leaveCall(id).catch((e: unknown) => this.onError(e, `instance ${id} did not go on without the one it called`));
     }
-    if (sessionKeepMs !== undefined) await this.store.removeSessions(now - sessionKeepMs);
-    return more;
   }
 
   // What the version an instance runs on marks goes, and what the current one does.

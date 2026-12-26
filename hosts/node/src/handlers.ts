@@ -2,7 +2,7 @@
 // name; validation fails on a name that is missing here. Guards only read the context, and the session.
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { getPath } from '@journey-atlas/engine';
-import type { Guard, JsonObject, Provider, Service } from '@journey-atlas/engine';
+import type { Engine, Guard, JsonObject, Provider, Service } from '@journey-atlas/engine';
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 // Above this many kronor a month, the simulated screening asks for a person to look.
@@ -138,6 +138,10 @@ const unreadByFolder = (messages: Message[]): JsonObject =>
 
 export class ServiceError extends Error {}
 
+let eraser: Engine['erase'] | null = null;
+/** Lets conformance.erase reach the engine, which starts after its handlers are made. */
+export const eraseWith = (engine: Engine): void => void (eraser = (target) => engine.erase(target));
+
 export const services: Record<string, Service> = {
   // The conformance suite's J-910: signs in whoever the form names, which only a test may do.
   'conformance.signIn': async (ctx, _signal, session) => {
@@ -150,6 +154,12 @@ export const services: Record<string, Service> = {
   'conformance.signOut': async (_ctx, _signal, session) => {
     session?.signOut();
     return undefined;
+  },
+  // The conformance suite's J-916: erases whoever its context names, which only a test may do.
+  'conformance.erase': async (ctx) => {
+    if (!eraser) throw new ServiceError('the engine has not started');
+    const target = typeof ctx.user === 'string' ? { user: ctx.user } : { instance: String(ctx.instance ?? '') };
+    return { result: (await eraser(target)) as unknown as JsonObject };
   },
   // Stand-in for the invoicing service.
   'invoices.send': async (ctx: JsonObject) => {

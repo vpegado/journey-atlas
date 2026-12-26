@@ -10,7 +10,10 @@ import java.util.function.Consumer;
  * ones ended in the outcome {@code abandoned}, or still run with nothing left that would move them on.
  * See "Retention" in engines/README.md.
  */
-record Retention(Rule finished, Rule abandoned) {
+record Retention(Rule finished, Rule abandoned, Keep keep) {
+    /** How long an instance must be kept after its last event, whoever asks for it to be erased, and why; null when it need not be. */
+    record Keep(long ms, String reason) {}
+
     /** What happens this many milliseconds after the last event: the marked values are removed, or all of the instance. */
     record Rule(long after, boolean redact) {}
 
@@ -18,11 +21,24 @@ record Retention(Rule finished, Rule abandoned) {
     static Retention check(Map<String, Object> raw, List<Marks.Mark> marks, Consumer<String> err) {
         if (!raw.containsKey("retention")) return null;
         Map<String, Object> r = Json.objOrEmpty(raw.get("retention"));
-        if (!r.keySet().equals(Set.of("finished", "abandoned"))) {
+        Set<String> kinds = new java.util.HashSet<>(r.keySet());
+        kinds.remove("keepAtLeast");
+        if (!kinds.equals(Set.of("finished", "abandoned"))) {
             err.accept("retention must say what happens to \"finished\" and to \"abandoned\" instances");
             return null;
         }
-        return new Retention(rule("finished", r, marks, err), rule("abandoned", r, marks, err));
+        Rule finished = rule("finished", r, marks, err);
+        Rule abandoned = rule("abandoned", r, marks, err);
+        if (!r.containsKey("keepAtLeast")) return new Retention(finished, abandoned, null);
+        Map<String, Object> k = Json.objOrEmpty(r.get("keepAtLeast"));
+        Long ms = Durations.parse(k.get("for"));
+        if (ms == null || ms == 0) err.accept("retention.keepAtLeast.for: \"" + k.get("for") + "\" is not a supported ISO 8601 duration above zero");
+        String reason = k.get("reason") instanceof String s ? s : "";
+        if (reason.isBlank()) err.accept("retention.keepAtLeast.reason: must say why, as text");
+        Keep keep = new Keep(ms == null ? 0 : ms, reason);
+        if (finished.after() > 0 && finished.after() < keep.ms()) err.accept("retention.finished.after: is shorter than retention.keepAtLeast.for");
+        if (abandoned.after() > 0 && abandoned.after() < keep.ms()) err.accept("retention.abandoned.after: is shorter than retention.keepAtLeast.for");
+        return new Retention(finished, abandoned, keep);
     }
 
     private static Rule rule(String kind, Map<String, Object> retention, List<Marks.Mark> marks, Consumer<String> err) {

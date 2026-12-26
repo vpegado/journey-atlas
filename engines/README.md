@@ -65,6 +65,7 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - A copy key is missing from the catalog, or, for `golden` and `core` journeys, is missing in any of the journey's locales.
 - `examples`, of the journey or of a state, when present, is not an object of named contexts, or an example is not an object or has a top-level key the journey's `context` does not declare.
 - `startContext`, when present, is not a list of context paths, or names a path whose first key the journey's `context` does not declare. See [Starting context](#starting-context).
+- `retention`, when present, does not say what happens to both `finished` and `abandoned` instances, has an `after` or a `keepAtLeast.for` that is not a duration above zero, a `do` other than `delete` and `redact`, `redact` without `data`, a `keepAtLeast` without a `reason`, or an `after` shorter than it. See [Retention](#retention) and [Erasure](#erasure).
 - A state's example has the same name as one of the journey's.
 - An `anyState` timer's `after` is not an ISO 8601 duration made of weeks, days, hours, minutes and seconds, or its `pausesOnFallback` is not `true` or `false`.
 - A `health` block, when present, names a dimension other than the five below, a metric that is not in the catalogue or that measures another dimension, has thresholds that are not numbers or are in the wrong order for the metric's direction, or leaves out a dimension.
@@ -130,6 +131,38 @@ A journey says in `retention` how long its instances are kept after their last e
 A journey without `retention` keeps its instances for good, as does an engine that does not sweep timers. The sweeper looks every `RETENTION_POLL_MS`, and takes up to 500 of each kind and journey at a time, between looking for timers. Nothing else is removed: analytics logs, backups and what side effects have sent elsewhere are the host's to clean.
 
 **Sessions** hold user ids. With `SESSION_KEEP_MS`, one that no instance belongs to is removed that long after it started, signed in or ended, whichever is last. It must be longer than a session can be used, since a removed one is forgotten: that it had ended, and who had signed in. Without it, sessions are kept for good.
+
+### Erasure
+
+When someone asks for their data to be erased, the host's own code tells the engine. There is no endpoint for it: who may ask, and for whom, is the host's to decide.
+
+| Engine | Call |
+| --- | --- |
+| Node | `await atlas.engine.erase({ user: 'u-1' })`, or `{ session }` or `{ instance }` |
+| Elixir | `JourneyAtlas.Engine.erase(user: "u-1")`, or `session:` or `instance:` |
+| Java | `atlas.eraseUser("u-1")`, or `eraseSession` or `eraseInstance` |
+
+- **What goes.** The instances of every session with that user id, and every instance linked to them by `then` or `call`, in either direction, each with its history. A link through an instance that is already deleted is not found. Someone who never signed in has no user id, so the host names the session or an instance.
+- **Running instances** end there. Timers stop, no `then` is followed, and the instance is `404 not-found` from then on. Health counts it as started but not finished, with the outcome `erased` in `past_instances`. A step being saved as it is erased is waited for, or is answered `404`, and what it started goes too.
+- **Sessions** erased by user or session end, and the engine forgets their user. The id stays, so that the session stays ended: whoever issues sessions must give the person a new one. Erasing by instance leaves the session as it is.
+- **What must be kept.** Some records must be kept by law whoever asks. Their journey says how long after the last event, and why:
+
+  ```json
+  "retention": {
+    "finished": { "after": "P1825D", "do": "delete" },
+    "abandoned": { "after": "P1825D", "do": "delete" },
+    "keepAtLeast": { "for": "P1825D", "reason": "Money laundering act" }
+  }
+  ```
+
+  Such an instance goes on as before, and so does its session, and it is deleted once that time has passed. Neither `after` may be shorter. The journey as loaded now decides, as for retention.
+- **The answer** has how many instances were `erased`, and those `postponed`, each with its `journey`, `instance`, `until` and `reason`, to tell the person. `until` moves if the instance does. Asking again is safe, and gives those still to come.
+
+The sweeper deletes postponed instances, every `RETENTION_POLL_MS`, and finishes an erasure that was cut short, so at least one engine process must sweep timers.
+
+The engine cannot erase what it does not know: people named in someone else's instance, such as an invoice's recipient, and, as for retention, analytics logs, backups and other systems. A side effect must not erase its own instance, which would wait for itself.
+
+**Instances in memory.** Elixir answers active instances from memory. Every engine sends `pg_notify('instance_removed', '<instance id>')` when it deletes or redacts one, and an Elixir node always listens to it and drops its copy once the event it is handling, if any, is done. A node that missed it finds out within a minute.
 
 ### Examples
 
@@ -680,6 +713,10 @@ J-910 and J-911, in [`conformance/journeys`](../conformance/journeys), check sig
 | `conformance.signOut` | Signs the session out, if there is one |
 | `signedInRecently` | The session signed in less than 3 s ago |
 | `signedInStrongly` | The session's level is `strong` |
+
+### Side effect for J-916
+
+J-916, in [`conformance/journeys`](../conformance/journeys/J-916.json), checks [erasure](#erasure), only in the conformance suite: `conformance.erase` erases the user in `user`, or without one the instance in `instance`, whoever asks, and returns `{ "result": <the answer> }`.
 
 ### Guards and side effects for J-014
 

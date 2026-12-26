@@ -292,10 +292,94 @@ defmodule JourneyAtlas.LibraryTest do
     end)
   end
 
-  defp with_journeys(state, journeys, fun) do
+  # Erasure as it is stored, as in Node's erasure.test.ts.
+  test "a person's instances go from all their sessions, which end and forget them", %{state: state} do
+    with_journeys(state, [Fixture.order()], fn ->
+      for {session, user} <- [{"s1", "kim"}, {"s2", "kim"}, {"s3", "robin"}] do
+        Engine.open_session!(%{session: session, user: user})
+        Engine.start("T-1", %{"name" => user}, "test", nil, session: session)
+      end
+
+      [[other]] = sql("SELECT id FROM instances WHERE session_id = 's3'")
+      assert Engine.erase(user: "kim") == %{erased: 2, postponed: []}
+      assert sql("SELECT id FROM instances UNION SELECT instance FROM history") == [[other]]
+
+      assert sql("SELECT id, user_id, ended_at IS NOT NULL, erase_requested_at FROM sessions ORDER BY id") ==
+               [["s1", nil, true, nil], ["s2", nil, true, nil], ["s3", "robin", false, nil]]
+
+      assert sql("SELECT final, outcome, channel FROM past_instances") == [[false, "erased", "test"], [false, "erased", "test"]]
+      assert_raise FunctionClauseError, fn -> Engine.erase(user: "") end
+    end)
+  end
+
+  test "an instance that must be kept goes on, and is erased once the time has passed since its last event", %{state: state} do
+    retention = %{
+      "finished" => %{"after" => "P90D", "do" => "delete"},
+      "abandoned" => %{"after" => "P90D", "do" => "delete"},
+      "keepAtLeast" => %{"for" => "P60D", "reason" => "Accounting law"}
+    }
+
+    with_journeys(state, [Map.put(Fixture.order(), "retention", retention)], fn ->
+      Engine.open_session!(%{session: "s1", user: "kim"})
+      %{id: id} = Engine.start("T-1", %{"name" => "Kim"}, "test", nil, session: "s1")
+      assert %{erased: 0, postponed: [%{journey: "T-1", instance: ^id, until: until, reason: "Accounting law"}]} = Engine.erase(user: "kim")
+      assert {:ok, until, _} = DateTime.from_iso8601(until)
+      assert DateTime.diff(until, DateTime.utc_now(), :day) in 59..60
+      Engine.retain()
+      assert Engine.get!("T-1", id).state == "edit"
+      assert sql("SELECT user_id, ended_at FROM sessions") == [["kim", nil]]
+
+      sql("UPDATE instances SET updated_at = '2026-01-01T00:00:00.000Z'")
+      Engine.retain()
+      assert sql("SELECT id FROM instances") == []
+      assert sql("SELECT user_id, ended_at IS NOT NULL FROM sessions") == [[nil, true]]
+    end)
+  end
+
+  test "what a step being saved starts is erased too", %{state: state} do
+    next = put_in(Fixture.order(), ["machine", "states", "done", "then"], %{"journey" => "T-1", "context" => %{"name" => "name"}}) |> Map.put("id", "T-5")
+    test = self()
+
+    slow = fn _ctx ->
+      send(test, {:running, self()})
+      receive do: (:go -> {:ok, %{}})
+    end
+
+    with_journeys(state, [Fixture.order(), next], [services: %{"orders.place" => slow}], fn ->
+      %{id: id} = Engine.start("T-5", %{"name" => "Kim"}, "test")
+      Engine.fire("T-5", id, "save", %{}, @opts)
+      step = Task.async(fn -> assert_raise Problem, fn -> Engine.fire("T-5", id, "send", %{}, @opts) end end)
+      assert_receive {:running, service}, 2000
+      assert Engine.erase(instance: id).erased == 1
+      send(service, :go)
+      assert Task.await(step).status == 404
+      assert sql("SELECT id FROM instances UNION SELECT instance FROM history") == []
+    end)
+  end
+
+  test "an instance another engine erased is dropped from memory", %{state: state} do
+    with_journeys(state, [Fixture.order()], fn ->
+      %{id: id} = Engine.start("T-1", %{"name" => "Kim"}, "test")
+      assert JourneyAtlas.Instance.lookup(id)
+      sql("DELETE FROM instances")
+      assert JourneyAtlas.Store.gone([id]) == [id]
+      JourneyAtlas.Store.announce_removed([id])
+      Process.sleep(200)
+      assert JourneyAtlas.Instance.lookup(id) == nil
+
+      # One it missed is found by asking.
+      %{id: id} = Engine.start("T-1", %{"name" => "Kim"}, "test")
+      sql("DELETE FROM instances")
+      send(JourneyAtlas.Changes.Listener, :check)
+      Process.sleep(200)
+      assert JourneyAtlas.Instance.lookup(id) == nil
+    end)
+  end
+
+  defp with_journeys(state, journeys, more \\ [], fun) do
     {url, drop} = Fixture.throwaway_database()
     on_exit(drop)
-    start_supervised!({JourneyAtlas, Keyword.put(definitions(state), :journeys, journeys) ++ [database_url: url, open: true, sweep_timers: false]})
+    start_supervised!({JourneyAtlas, Keyword.merge(definitions(state), [journeys: journeys] ++ more) ++ [database_url: url, open: true, sweep_timers: false]})
     fun.()
   end
 

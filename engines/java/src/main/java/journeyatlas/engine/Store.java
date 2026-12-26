@@ -84,7 +84,15 @@ final class Store implements AutoCloseable {
         """
         CREATE TABLE IF NOT EXISTS past_instances (
           journey text NOT NULL, final boolean NOT NULL, outcome text, created_at text NOT NULL, updated_at text NOT NULL,
-          channel text, fallbacks integer NOT NULL, fallback_ms bigint NOT NULL)"""
+          channel text, fallbacks integer NOT NULL, fallback_ms bigint NOT NULL)""",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS erase_requested_at text",
+        "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS erase_requested_at text",
+        "CREATE INDEX IF NOT EXISTS instances_next_id ON instances (next_id) WHERE next_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS instances_caller_id ON instances (caller_id) WHERE caller_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS instances_session_id ON instances (session_id) WHERE session_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS instances_erase_requested_at ON instances (erase_requested_at) WHERE erase_requested_at IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS sessions_user_id ON sessions (user_id) WHERE user_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS sessions_erase_requested_at ON sessions (erase_requested_at) WHERE erase_requested_at IS NOT NULL"
     };
 
     /** A connection with its compiled statements, by SQL text, so each is prepared once. Used by one thread at a time. */
@@ -556,12 +564,12 @@ final class Store implements AutoCloseable {
                     entries AS (DELETE FROM history h USING gone g WHERE h.instance = g.id)
                     SELECT id, etag FROM gone""".formatted(EXPIRED));
             setExpired(ps, journey, abandoned, before, now, limit);
-            int n = 0;
+            List<String> ids = new ArrayList<>();
             try (ResultSet rs = ps.executeQuery()) {
-                // Open streams hear of it as of any change, and find the instance gone.
-                for (; rs.next(); n++) announcer.announce(rs.getString(1), rs.getInt(2) + 1);
+                while (rs.next()) gone(rs, ids);
             }
-            return n;
+            announceRemoved(c, ids);
+            return ids.size();
         });
     }
 
@@ -600,10 +608,162 @@ final class Store implements AutoCloseable {
             ps.setString(3, id);
             ps.setInt(4, etag);
             ps.setString(5, at);
-            return ps.executeUpdate() == 1;
+            if (ps.executeUpdate() != 1) return false;
+            announceRemoved(c, List.of(id));
+            return true;
         });
         if (done) announcer.announce(id, etag + 1);
         return done;
+    }
+
+    // Open streams hear of it as of any change, and find the instance gone.
+    private void gone(ResultSet rs, List<String> ids) throws SQLException {
+        announcer.announce(rs.getString(1), rs.getInt(2) + 1);
+        ids.add(rs.getString(1));
+    }
+
+    // An engine that does not hear it finds out by itself within a minute.
+    private static void announceRemoved(Conn c, List<String> ids) {
+        if (ids.isEmpty()) return;
+        try {
+            PreparedStatement ps = c.prepare("SELECT pg_notify(?, p) FROM unnest(?::text[]) AS p");
+            ps.setString(1, Changes.REMOVED_CHANNEL);
+            ps.setArray(2, ps.getConnection().createArrayOf("text", ids.toArray()));
+            ps.executeQuery().close();
+        } catch (SQLException e) {
+            org.slf4j.LoggerFactory.getLogger(Store.class).error("could not announce that instances are gone: {}", e.getMessage());
+        }
+    }
+
+    /** An instance to erase, once the time its journey must keep it has passed. */
+    record ToErase(String id, String journey, int version, String updatedAt) {}
+
+    /** Whose instances to erase: exactly one is not null. */
+    record ErasureTarget(String instance, String session, String user) {}
+
+    private static List<ToErase> toErase(PreparedStatement ps) throws SQLException {
+        List<ToErase> out = new ArrayList<>();
+        try (ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) out.add(new ToErase(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4)));
+        }
+        return out;
+    }
+
+    /** Records that a session, or a user's sessions, are to be erased. */
+    void requestSessionErasure(String session, String user, String at) throws SQLException {
+        with(c -> {
+            PreparedStatement ps = c.prepare("UPDATE sessions SET erase_requested_at = ? WHERE id = ?::text OR user_id = ?::text");
+            ps.setString(1, at);
+            ps.setString(2, session);
+            ps.setString(3, user);
+            return ps.executeUpdate();
+        });
+    }
+
+    /**
+     * Records that an instance, or those of a session or of a user's sessions, are to be erased, with every
+     * instance linked to them by then or call, either way. Returns them all, also those asked for before.
+     */
+    List<ToErase> requestErasure(ErasureTarget target, String at) throws SQLException {
+        return with(c -> {
+            PreparedStatement ps = c.prepare("""
+                    WITH RECURSIVE found(id) AS (
+                      (SELECT id FROM instances WHERE id = ?::text
+                       UNION ALL SELECT id FROM instances WHERE session_id = ?::text
+                       UNION ALL SELECT i.id FROM sessions s JOIN instances i ON i.session_id = s.id WHERE s.user_id = ?::text)
+                      UNION
+                      SELECT l.id FROM found f CROSS JOIN LATERAL (
+                        SELECT unnest(ARRAY[a.next_id, a.call_id, a.caller_id]) AS id FROM instances a WHERE a.id = f.id
+                        UNION ALL SELECT b.id FROM instances b WHERE b.next_id = f.id
+                        UNION ALL SELECT b.id FROM instances b WHERE b.call_id = f.id
+                        UNION ALL SELECT b.id FROM instances b WHERE b.caller_id = f.id) l WHERE l.id IS NOT NULL)
+                    UPDATE instances SET erase_requested_at = COALESCE(erase_requested_at, ?) WHERE id IN (SELECT id FROM found)
+                    RETURNING id, journey, version, updated_at""");
+            ps.setString(1, target.instance());
+            ps.setString(2, target.session());
+            ps.setString(3, target.user());
+            ps.setString(4, at);
+            return toErase(ps);
+        });
+    }
+
+    /** One instance of each journey and version that still has instances to erase. */
+    List<ToErase> erasureJourneys() throws SQLException {
+        return with(c -> toErase(c.prepare(
+                "SELECT DISTINCT ON (journey, version) id, journey, version, updated_at FROM instances WHERE erase_requested_at IS NOT NULL")));
+    }
+
+    /** Up to {@code limit} instances to erase of one's journey and version, whose last event was before {@code before} unless it is null. */
+    List<ToErase> dueErasures(ToErase of, String before, int limit) throws SQLException {
+        return with(c -> {
+            PreparedStatement ps = c.prepare("""
+                    SELECT id, journey, version, updated_at FROM instances
+                    WHERE erase_requested_at IS NOT NULL AND journey = ? AND version = ? AND (?::text IS NULL OR updated_at COLLATE "C" < ?) LIMIT ?""");
+            ps.setString(1, of.journey());
+            ps.setInt(2, of.version());
+            ps.setString(3, before);
+            ps.setString(4, before);
+            ps.setInt(5, limit);
+            return toErase(ps);
+        });
+    }
+
+    /** How many instances were deleted, and the ids of those they had started. */
+    record Erased(int count, List<String> linked) {}
+
+    /**
+     * Deletes instances whose last event was before {@code before}, or all of them when it is null, with
+     * their history. It waits for a step being saved. One that still ran counts as started but not
+     * finished, with the outcome "erased", so it does not weigh on its journey's health.
+     */
+    Erased erase(List<String> ids, String before, String at) throws SQLException {
+        return with(c -> {
+            PreparedStatement ps = c.prepare("""
+                    WITH gone AS (
+                      DELETE FROM instances WHERE id = ANY(?::text[]) AND (?::text IS NULL OR updated_at COLLATE "C" < ?)
+                      RETURNING id, etag, journey, final, outcome, created_at, updated_at, fallbacks, fallback_ms, redacted_at, next_id, call_id),
+                    kept AS (
+                      INSERT INTO past_instances (journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)
+                      SELECT g.journey, g.final, CASE WHEN g.final OR g.redacted_at IS NOT NULL THEN g.outcome ELSE 'erased' END, g.created_at,
+                        CASE WHEN g.final OR g.redacted_at IS NOT NULL THEN g.updated_at ELSE ? END, h.channel, g.fallbacks, g.fallback_ms
+                      FROM gone g LEFT JOIN history h ON h.instance = g.id AND h.seq = 1),
+                    entries AS (DELETE FROM history h USING gone g WHERE h.instance = g.id)
+                    SELECT id, etag, next_id, call_id FROM gone""");
+            ps.setArray(1, ps.getConnection().createArrayOf("text", ids.toArray()));
+            ps.setString(2, before);
+            ps.setString(3, before);
+            ps.setString(4, at);
+            List<String> gone = new ArrayList<>();
+            List<String> linked = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    gone(rs, gone);
+                    if (rs.getString(3) != null) linked.add(rs.getString(3));
+                    if (rs.getString(4) != null) linked.add(rs.getString(4));
+                }
+            }
+            announceRemoved(c, gone);
+            return new Erased(gone.size(), linked);
+        });
+    }
+
+    /**
+     * Ends the sessions to be erased that no instance belongs to any more, and forgets whose they were.
+     * Their ids stay, so that they stay ended.
+     */
+    void forgetSessions(String at) throws SQLException {
+        List<String> ended = with(c -> {
+            PreparedStatement ps = c.prepare("""
+                    UPDATE sessions s SET user_id = NULL, signed_in_at = NULL, sign_in_level = NULL, ended_at = COALESCE(s.ended_at, ?), erase_requested_at = NULL
+                    WHERE s.erase_requested_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM instances i WHERE i.session_id = s.id) RETURNING s.id""");
+            ps.setString(1, at);
+            List<String> ids = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) ids.add(rs.getString(1));
+            }
+            return ids;
+        });
+        for (String id : ended) announceEnded(id);
     }
 
     /** The instances that wait for a journey they called whose instance is gone. */

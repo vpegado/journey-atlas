@@ -3,7 +3,7 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { createHash } from 'node:crypto';
 import type { InstanceRow as InstanceRowForHealth } from './health.ts';
 import type { HistoryEntry, Instance, Json, JsonObject } from './types.ts';
-import { CHANNEL, ENDED_CHANNEL } from './changes.ts';
+import { CHANNEL, ENDED_CHANNEL, REMOVED_CHANNEL } from './changes.ts';
 
 // Deadlines are milliseconds since 1970, which fit a JavaScript number; pg returns bigint as text.
 pg.types.setTypeParser(pg.types.builtins.INT8, Number);
@@ -46,6 +46,14 @@ ALTER TABLE instances ADD COLUMN IF NOT EXISTS redacted_at text;
 CREATE TABLE IF NOT EXISTS past_instances (
   journey text NOT NULL, final boolean NOT NULL, outcome text, created_at text NOT NULL, updated_at text NOT NULL,
   channel text, fallbacks integer NOT NULL, fallback_ms bigint NOT NULL);
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS erase_requested_at text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS erase_requested_at text;
+CREATE INDEX IF NOT EXISTS instances_next_id ON instances (next_id) WHERE next_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS instances_caller_id ON instances (caller_id) WHERE caller_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS instances_session_id ON instances (session_id) WHERE session_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS instances_erase_requested_at ON instances (erase_requested_at) WHERE erase_requested_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sessions_user_id ON sessions (user_id) WHERE user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sessions_erase_requested_at ON sessions (erase_requested_at) WHERE erase_requested_at IS NOT NULL;
 `;
 
 // The instance and its history entry are saved by one statement, so together and in one round
@@ -123,6 +131,49 @@ SELECT id, etag, 'redacted', state, state, 'system', NULL, $4, 'system' FROM u`;
 const REMOVE_SESSIONS = `
 DELETE FROM sessions s WHERE s.created_at COLLATE "C" < $1 AND COALESCE(s.ended_at, '') COLLATE "C" < $1 AND COALESCE(s.signed_in_at, 0) < $2::bigint
 AND NOT EXISTS (SELECT 1 FROM instances i WHERE i.session_id = s.id)`;
+
+// Records at $4 that instance $1, or those of session $2 or of user $3's sessions, are to be erased, with
+// every instance linked to them by then or call, either way. Returns them all, also those asked for before.
+const REQUEST_ERASURE = `
+WITH RECURSIVE found(id) AS (
+  (SELECT id FROM instances WHERE id = $1::text
+   UNION ALL SELECT id FROM instances WHERE session_id = $2::text
+   UNION ALL SELECT i.id FROM sessions s JOIN instances i ON i.session_id = s.id WHERE s.user_id = $3::text)
+  UNION
+  SELECT l.id FROM found f CROSS JOIN LATERAL (
+    SELECT unnest(ARRAY[a.next_id, a.call_id, a.caller_id]) AS id FROM instances a WHERE a.id = f.id
+    UNION ALL SELECT b.id FROM instances b WHERE b.next_id = f.id
+    UNION ALL SELECT b.id FROM instances b WHERE b.call_id = f.id
+    UNION ALL SELECT b.id FROM instances b WHERE b.caller_id = f.id) l WHERE l.id IS NOT NULL)
+UPDATE instances SET erase_requested_at = COALESCE(erase_requested_at, $4) WHERE id IN (SELECT id FROM found)
+RETURNING id, journey, version, updated_at`;
+// Deletes those of $1 whose last event was before $2, or all of them without it, at $3. It waits for a step
+// being saved, and returns the instances that step may have started. One that still ran counts as started
+// but not finished, with the outcome "erased", so it does not weigh on its journey's health.
+const ERASE = `
+WITH gone AS (
+  DELETE FROM instances WHERE id = ANY($1::text[]) AND ($2::text IS NULL OR updated_at COLLATE "C" < $2)
+  RETURNING id, etag, journey, final, outcome, created_at, updated_at, fallbacks, fallback_ms, redacted_at, next_id, call_id),
+kept AS (
+  INSERT INTO past_instances (journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)
+  SELECT g.journey, g.final, CASE WHEN g.final OR g.redacted_at IS NOT NULL THEN g.outcome ELSE 'erased' END, g.created_at,
+    CASE WHEN g.final OR g.redacted_at IS NOT NULL THEN g.updated_at ELSE $3 END, h.channel, g.fallbacks, g.fallback_ms
+  FROM gone g LEFT JOIN history h ON h.instance = g.id AND h.seq = 1),
+entries AS (DELETE FROM history h USING gone g WHERE h.instance = g.id)
+SELECT id, etag, next_id, call_id FROM gone`;
+// A session to be erased ends and forgets its user once no instance belongs to it. Its id stays, so that
+// it stays ended, and says nothing about whose it was.
+const FORGET_SESSIONS = `
+UPDATE sessions s SET user_id = NULL, signed_in_at = NULL, sign_in_level = NULL, ended_at = COALESCE(s.ended_at, $1), erase_requested_at = NULL
+WHERE s.erase_requested_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM instances i WHERE i.session_id = s.id) RETURNING s.id`;
+
+/** An instance to erase, once the time its journey must keep it has passed. */
+export interface ToErase {
+  id: string;
+  journey: string;
+  version: number;
+  updatedAt: string;
+}
 
 interface InstanceRow {
   journey: string;
@@ -381,6 +432,7 @@ export class Store {
     const rows = await this.query<{ id: string; etag: number }>(this.pool, REMOVE, [journey, before, abandoned, now, limit]);
     // Open streams hear of it as of any change, and find the instance gone.
     for (const r of rows) this.announce(`${r.id} ${r.etag + 1}`);
+    await this.announceRemoved(rows.map((r) => r.id));
     return rows.length;
   }
 
@@ -396,7 +448,53 @@ export class Store {
     const res = await this.pool.query({ name: statementName(REDACT), text: REDACT, values: [id, etag, JSON.stringify(context), at] });
     if (res.rowCount !== 1) return false;
     this.announce(`${id} ${etag + 1}`);
+    await this.announceRemoved([id]);
     return true;
+  }
+
+  // An engine that does not hear it finds out by itself within a minute.
+  private async announceRemoved(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    await this.query(this.pool, 'SELECT pg_notify($1, p) FROM unnest($2::text[]) AS p', [REMOVED_CHANNEL, ids])
+      .catch((e: Error) => console.error('pg_notify failed:', e.message));
+  }
+
+  /** Records that a session, or a user's sessions, are to be erased. */
+  async requestSessionErasure(session: string | null, user: string | null, at: string): Promise<void> {
+    await this.query(this.pool, 'UPDATE sessions SET erase_requested_at = $3 WHERE id = $1::text OR user_id = $2::text', [session, user, at]);
+  }
+
+  /** Records that instances are to be erased, and returns them with those linked to them. */
+  async requestErasure({ instance = null, session = null, user = null }: { instance?: string | null; session?: string | null; user?: string | null }, at: string): Promise<ToErase[]> {
+    return (await this.query<ToEraseRow>(this.pool, REQUEST_ERASURE, [instance, session, user, at])).map(toErase);
+  }
+
+  /** The journeys and versions of the instances still to be erased. */
+  async erasureJourneys(): Promise<{ journey: string; version: number }[]> {
+    return this.query(this.pool, 'SELECT DISTINCT journey, version FROM instances WHERE erase_requested_at IS NOT NULL', []);
+  }
+
+  /** Up to `limit` of those of one, whose last event was before `before` if given. */
+  async dueErasures(journey: string, version: number, before: string | null, limit: number): Promise<ToErase[]> {
+    return (await this.query<ToEraseRow>(this.pool,
+      `SELECT id, journey, version, updated_at FROM instances
+       WHERE erase_requested_at IS NOT NULL AND journey = $1 AND version = $2 AND ($3::text IS NULL OR updated_at COLLATE "C" < $3) LIMIT $4`,
+      [journey, version, before, limit])).map(toErase);
+  }
+
+  /** Deletes instances and their history, and returns how many, with the ids of those they had started. */
+  async erase(ids: string[], before: string | null, at: string): Promise<{ erased: number; linked: string[] }> {
+    const rows = await this.query<{ id: string; etag: number; next_id: string | null; call_id: string | null }>(this.pool, ERASE, [ids, before, at]);
+    for (const r of rows) this.announce(`${r.id} ${r.etag + 1}`);
+    await this.announceRemoved(rows.map((r) => r.id));
+    return { erased: rows.length, linked: rows.flatMap((r) => [r.next_id, r.call_id]).filter((id) => id !== null) };
+  }
+
+  /** Ends the sessions to be erased that no instance belongs to any more, and forgets whose they were. */
+  async forgetSessions(at: string): Promise<void> {
+    for (const { id } of await this.query<{ id: string }>(this.pool, FORGET_SESSIONS, [at])) {
+      await this.query(this.pool, 'SELECT pg_notify($1, $2)', [ENDED_CHANNEL, id]);
+    }
   }
 
   /** The instances that wait for a journey they called whose instance is gone. */
@@ -460,6 +558,14 @@ function statementName(sql: string): string {
   }
   return name;
 }
+
+interface ToEraseRow {
+  id: string;
+  journey: string;
+  version: number;
+  updated_at: string;
+}
+const toErase = (r: ToEraseRow): ToErase => ({ id: r.id, journey: r.journey, version: r.version, updatedAt: r.updated_at });
 
 function fromRow(id: string, r: InstanceRow): Instance {
   return {

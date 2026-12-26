@@ -33,6 +33,8 @@ final class Changes implements AutoCloseable {
     static final String CHANNEL = "instance_changes";
     /** Told the id of each session that ends, so its open streams end too. */
     static final String ENDED_CHANNEL = "session_ended";
+    /** Tells engines that keep instances in memory, as Elixir's does, that one is gone. */
+    static final String REMOVED_CHANNEL = "instance_removed";
     /** How often a stream sends a keep-alive comment and reads the instance's version again. */
     static final long KEEP_ALIVE_MS = 15_000;
 

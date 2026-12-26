@@ -50,7 +50,15 @@ defmodule JourneyAtlas.Store do
     CREATE TABLE IF NOT EXISTS past_instances (
       journey text NOT NULL, final boolean NOT NULL, outcome text, created_at text NOT NULL, updated_at text NOT NULL,
       channel text, fallbacks integer NOT NULL, fallback_ms bigint NOT NULL)
-    """
+    """,
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS erase_requested_at text",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS erase_requested_at text",
+    "CREATE INDEX IF NOT EXISTS instances_next_id ON instances (next_id) WHERE next_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS instances_caller_id ON instances (caller_id) WHERE caller_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS instances_session_id ON instances (session_id) WHERE session_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS instances_erase_requested_at ON instances (erase_requested_at) WHERE erase_requested_at IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS sessions_user_id ON sessions (user_id) WHERE user_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS sessions_erase_requested_at ON sessions (erase_requested_at) WHERE erase_requested_at IS NOT NULL"
   ]
 
   @doc """
@@ -405,6 +413,123 @@ defmodule JourneyAtlas.Store do
       )
 
     n == 1
+  end
+
+  @doc "Tells every engine process on this database that keeps instances in memory that these are gone."
+  def announce_removed([]), do: :ok
+
+  def announce_removed(ids) do
+    execute("SELECT pg_notify($1, p) FROM unnest($2::text[]) AS p", [JourneyAtlas.Changes.removed_channel(), ids])
+    :ok
+  rescue
+    e ->
+      require Logger
+      Logger.error("could not announce that instances are gone: #{Exception.message(e)}")
+      :error
+  end
+
+  @doc "Which of these instances are gone."
+  def gone(ids) do
+    rows = query("SELECT g.id FROM unnest($1::text[]) AS g(id) WHERE NOT EXISTS (SELECT 1 FROM instances i WHERE i.id = g.id AND i.redacted_at IS NULL)", [ids])
+    Enum.map(rows, &hd/1)
+  end
+
+  @doc "Records that a session, or a user's sessions, are to be erased."
+  def request_session_erasure(session, user, at),
+    do: execute("UPDATE sessions SET erase_requested_at = $3 WHERE id = $1::text OR user_id = $2::text", [session, user, at])
+
+  @doc """
+  Records that an instance, or those of a session or of a user's sessions, are to be erased, with
+  every instance linked to them by then or call, either way. Returns them all, also those asked for
+  before.
+  """
+  def request_erasure(target, at) do
+    rows =
+      query(
+        """
+        WITH RECURSIVE found(id) AS (
+          (SELECT id FROM instances WHERE id = $1::text
+           UNION ALL SELECT id FROM instances WHERE session_id = $2::text
+           UNION ALL SELECT i.id FROM sessions s JOIN instances i ON i.session_id = s.id WHERE s.user_id = $3::text)
+          UNION
+          SELECT l.id FROM found f CROSS JOIN LATERAL (
+            SELECT unnest(ARRAY[a.next_id, a.call_id, a.caller_id]) AS id FROM instances a WHERE a.id = f.id
+            UNION ALL SELECT b.id FROM instances b WHERE b.next_id = f.id
+            UNION ALL SELECT b.id FROM instances b WHERE b.call_id = f.id
+            UNION ALL SELECT b.id FROM instances b WHERE b.caller_id = f.id) l WHERE l.id IS NOT NULL)
+        UPDATE instances SET erase_requested_at = COALESCE(erase_requested_at, $4) WHERE id IN (SELECT id FROM found)
+        RETURNING id, journey, version, updated_at
+        """,
+        [target[:instance], target[:session], target[:user], at]
+      )
+
+    Enum.map(rows, &to_erase/1)
+  end
+
+  defp to_erase([id, journey, version, updated_at]), do: %{id: id, journey: journey, version: version, updated_at: updated_at}
+
+  @doc "The journeys and versions of the instances still to be erased."
+  def erasure_journeys do
+    for [journey, version] <- query("SELECT DISTINCT journey, version FROM instances WHERE erase_requested_at IS NOT NULL", []),
+        do: %{journey: journey, version: version}
+  end
+
+  @doc "Up to `limit` of those of one, whose last event was before `before` unless it is nil."
+  def due_erasures(%{journey: journey, version: version}, before, limit) do
+    rows =
+      query(
+        """
+        SELECT id, journey, version, updated_at FROM instances
+        WHERE erase_requested_at IS NOT NULL AND journey = $1 AND version = $2 AND ($3::text IS NULL OR updated_at COLLATE "C" < $3) LIMIT $4
+        """,
+        [journey, version, before, limit]
+      )
+
+    Enum.map(rows, &to_erase/1)
+  end
+
+  @doc """
+  Deletes those of `ids` whose last event was before `before`, or all of them when it is nil, with
+  their history. It waits for a step being saved, and returns them as `{id, etag}`, and the ids of the
+  instances they had started. One that still ran counts as started but not finished, with the outcome
+  "erased", so it does not weigh on its journey's health.
+  """
+  def erase(ids, before, at) do
+    rows =
+      query(
+        """
+        WITH gone AS (
+          DELETE FROM instances WHERE id = ANY($1::text[]) AND ($2::text IS NULL OR updated_at COLLATE "C" < $2)
+          RETURNING id, etag, journey, final, outcome, created_at, updated_at, fallbacks, fallback_ms, redacted_at, next_id, call_id),
+        kept AS (
+          INSERT INTO past_instances (journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)
+          SELECT g.journey, g.final, CASE WHEN g.final OR g.redacted_at IS NOT NULL THEN g.outcome ELSE 'erased' END, g.created_at,
+            CASE WHEN g.final OR g.redacted_at IS NOT NULL THEN g.updated_at ELSE $3 END, h.channel, g.fallbacks, g.fallback_ms
+          FROM gone g LEFT JOIN history h ON h.instance = g.id AND h.seq = 1),
+        entries AS (DELETE FROM history h USING gone g WHERE h.instance = g.id)
+        SELECT id, etag, next_id, call_id FROM gone
+        """,
+        [ids, before, at]
+      )
+
+    {for([id, etag, _, _] <- rows, do: {id, etag}), for([_, _ | linked] <- rows, id <- linked, id != nil, do: id)}
+  end
+
+  @doc """
+  Ends the sessions to be erased that no instance belongs to any more, and forgets whose they were.
+  Their ids stay, so that they stay ended, and are returned.
+  """
+  def forget_sessions(at) do
+    rows =
+      query(
+        """
+        UPDATE sessions s SET user_id = NULL, signed_in_at = NULL, sign_in_level = NULL, ended_at = COALESCE(s.ended_at, $1), erase_requested_at = NULL
+        WHERE s.erase_requested_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM instances i WHERE i.session_id = s.id) RETURNING s.id
+        """,
+        [at]
+      )
+
+    Enum.map(rows, &hd/1)
   end
 
   @doc "The instances that wait for a journey they called whose instance is gone."

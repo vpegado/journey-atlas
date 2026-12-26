@@ -57,6 +57,8 @@ export interface RetentionRule {
 export interface Retention {
   finished: RetentionRule;
   abandoned: RetentionRule;
+  /** How long an instance must be kept after its last event, whoever asks for it to be erased, and why; null when it need not be. */
+  keep: { ms: number; reason: string } | null;
 }
 
 /** A context path left out of a step's answer, except for the paths inside it that the step names. */
@@ -276,4 +278,15 @@ export interface Registry {
   guards: Record<string, Guard>;
   services: Record<string, Service>;
   providers: Record<string, Provider>;
+}
+
+/** Whose instances to erase: a person's, by the user id of their sessions; a session's; or one instance's. */
+export type ErasureTarget = { user: string } | { session: string } | { instance: string };
+
+/** What an erasure did. */
+export interface Erasure {
+  /** How many instances were deleted. */
+  erased: number;
+  /** Those that must be kept for now, and are deleted once `until` has passed; null when that is not known. */
+  postponed: { journey: string; instance: string; until: string | null; reason: string }[];
 }

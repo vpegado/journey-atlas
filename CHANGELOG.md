@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.27.0](https://github.com/vpegado/journey-atlas/compare/v0.26.0...v0.27.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **engines:** a journey with `"tier": "golden"` must have `data`, which marks its personal and sensitive context values, and `retention`, which says how long finished and abandoned instances are kept. Write `"data": {}` when nothing in the context is about a person.
+* **engines:** creating an engine now fails unless the host passes "identify", which turns sessions on, or chooses to let anyone in with "open: true" in Node and Elixir or ".open()" in Java. Pass open to keep the behaviour from before. This repository's hosts default to SESSIONS=tokens; set SESSIONS=open for the old behaviour. With sessions on, no one can reach the instances started without one: stay open until they have finished, or let them in with an "access" rule, as engines/README.md describes.
+* **engines:** a journey without `startContext` takes no initial context from a client. List the paths clients send, such as `"startContext": ["mail.scenario"]`, in each journey that relies on it, and give the journey a new version.
+
+### Features
+
+* **engines:** compare a candidate with the current version in health and the inspector ([9f2a40e](https://github.com/vpegado/journey-atlas/commit/9f2a40e59c0a8b0657d46baa6b26dcfd3a16088a664e4c324dfa388abb6f762e)), closes [#65](https://github.com/vpegado/journey-atlas/issues/65)
+* **engines:** delete or redact instances after a journey's retention time ([5461e89](https://github.com/vpegado/journey-atlas/commit/5461e894c3830ac4861cbe8e841de2000394ec5c7d3cf669d72ce078bfdd7492)), closes [#64](https://github.com/vpegado/journey-atlas/issues/64)
+* **engines:** erase a person's data on request ([39a48e8](https://github.com/vpegado/journey-atlas/commit/39a48e8336a54f5348f3fcf329eaa66e45af8f35edcab799e8299455862a081c)), closes [#64](https://github.com/vpegado/journey-atlas/issues/64)
+* **engines:** keep only finished instances from erasure ([53885d5](https://github.com/vpegado/journey-atlas/commit/53885d501bc3e4f7e912bd3d215956fe4497afb4a9bc09f2a28080797a7ad93b)), closes [#64](https://github.com/vpegado/journey-atlas/issues/64)
+* **engines:** keep the version of deleted instances for health ([94f74b6](https://github.com/vpegado/journey-atlas/commit/94f74b660f5d4bd075c5debb1b3e30b1af7ef9e703f01334576269d527a0e3e4)), closes [#65](https://github.com/vpegado/journey-atlas/issues/65)
+* **engines:** let a state call another journey and resume with its outcome ([56d95dd](https://github.com/vpegado/journey-atlas/commit/56d95ddeb93e60230d262724a12f2069dc2ce04749d26ae972f12039e8b5a2dd))
+* **engines:** let people reach only their own instances with sessions ([909f31d](https://github.com/vpegado/journey-atlas/commit/909f31d1af464fa29d9565caba07ad93622f6f487d7e28d4d11c5daf4005f780))
+* **engines:** limit what a client may set when it starts a journey ([7a6b323](https://github.com/vpegado/journey-atlas/commit/7a6b323166ea2d4888636101897ba6e2a653d8540ee5c3cffc5d6d2cff8d24fe))
+* **engines:** mark personal and sensitive data, and send only what a step shows ([147f592](https://github.com/vpegado/journey-atlas/commit/147f592d33cda317f636a428b0667dd1a650e329de8fa53e13d03d109327ce77))
+* **engines:** release a journey version to a share of people first ([ecc0927](https://github.com/vpegado/journey-atlas/commit/ecc0927c82c7c7083e8ddd45ef9315eb41c3fdc42562e5086db75bdb4aeba51b)), closes [#65](https://github.com/vpegado/journey-atlas/issues/65)
+* **engines:** require golden journeys to mark personal data and say how long it is kept ([bb18ec5](https://github.com/vpegado/journey-atlas/commit/bb18ec5a04f64b927ae513584e685c8d8708bd0442dde3d11a03f87d2ed558f9)), closes [#64](https://github.com/vpegado/journey-atlas/issues/64)
+* **engines:** require hosts to choose who may reach an instance ([98bc754](https://github.com/vpegado/journey-atlas/commit/98bc7541a1bdea6d39b2cedf7e84198243313dce0c19503180bdf119d61369b7))
+* **engines:** sign sessions in and out from a journey ([4f068d9](https://github.com/vpegado/journey-atlas/commit/4f068d94eaee4d41c7d3db334286746657e121185026ba70d9ffceeee22dfe7b))
+* **hosts:** issue session tokens and sign people in with BankID ([e40afa9](https://github.com/vpegado/journey-atlas/commit/e40afa9af262749f26190a7bf6b3491c975f3107b402094705a0d9994829b2a4))
+* **hosts:** open links to journeys in the iOS and Android sample apps ([4c2a86a](https://github.com/vpegado/journey-atlas/commit/4c2a86a1f6baddaff34f7d0ecd8c8539abad7a30470348d2e4f9e460510e5ec1)), closes [#60](https://github.com/vpegado/journey-atlas/issues/60)
+* **journeys:** make writing a message a journey of its own ([bd3ce3a](https://github.com/vpegado/journey-atlas/commit/bd3ce3a2d6d6d83e500d4332250468810491f828031c8f86a6bafcbdad1e2702))
+* **renderer:** carry sessions and offer to sign in on web, iOS and Android ([741bb8a](https://github.com/vpegado/journey-atlas/commit/741bb8a3ead658f1459fbde6b2ed6f48349b64653a652d30f3b9a0900d9fa6d1))
+* **renderer:** let a host sign people in itself, with an OpenID Connect example ([4676edb](https://github.com/vpegado/journey-atlas/commit/4676edbf106f9e72298a5a409c9dc5636cfe1c7f8a1a563a3e8367488ec85689))
+
 ## [0.26.0](https://github.com/vpegado/journey-atlas/compare/v0.25.0...v0.26.0) (2026-12-18)
 
 

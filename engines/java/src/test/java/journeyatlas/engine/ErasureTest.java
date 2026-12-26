@@ -54,7 +54,7 @@ class ErasureTest {
             assertEquals(other, rows(db, "SELECT id FROM instances UNION SELECT instance FROM history"));
             assertEquals(List.of("s1|null|t|null", "s2|null|t|null", "s3|robin|f|null"),
                     rows(db, "SELECT id, user_id, ended_at IS NOT NULL, erase_requested_at FROM sessions ORDER BY id"));
-            assertEquals(List.of("f|erased|test", "f|erased|test"), rows(db, "SELECT final, outcome, channel FROM past_instances"));
+            assertEquals(List.of("1|f|erased|test", "1|f|erased|test"), rows(db, "SELECT version, final, outcome, channel FROM past_instances"));
             assertThrows(IllegalArgumentException.class, () -> atlas.eraseUser(""));
         });
     }

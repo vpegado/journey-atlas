@@ -51,6 +51,7 @@ defmodule JourneyAtlas.Store do
       journey text NOT NULL, final boolean NOT NULL, outcome text, created_at text NOT NULL, updated_at text NOT NULL,
       channel text, fallbacks integer NOT NULL, fallback_ms bigint NOT NULL)
     """,
+    "ALTER TABLE past_instances ADD COLUMN IF NOT EXISTS version integer",
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS erase_requested_at text",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS erase_requested_at text",
     "CREATE INDEX IF NOT EXISTS instances_next_id ON instances (next_id) WHERE next_id IS NOT NULL",
@@ -370,10 +371,10 @@ defmodule JourneyAtlas.Store do
         """
         WITH gone AS (
           DELETE FROM instances WHERE id = ANY(ARRAY(SELECT i.id FROM instances i WHERE #{@expired} LIMIT $5 FOR UPDATE SKIP LOCKED))
-          RETURNING id, etag, journey, final, outcome, created_at, updated_at, fallbacks, fallback_ms),
+          RETURNING id, etag, journey, version, final, outcome, created_at, updated_at, fallbacks, fallback_ms),
         kept AS (
-          INSERT INTO past_instances (journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)
-          SELECT g.journey, g.final, g.outcome, g.created_at, g.updated_at, h.channel, g.fallbacks, g.fallback_ms
+          INSERT INTO past_instances (journey, version, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)
+          SELECT g.journey, g.version, g.final, g.outcome, g.created_at, g.updated_at, h.channel, g.fallbacks, g.fallback_ms
           FROM gone g LEFT JOIN history h ON h.instance = g.id AND h.seq = 1),
         entries AS (DELETE FROM history h USING gone g WHERE h.instance = g.id)
         SELECT id, etag FROM gone
@@ -501,10 +502,10 @@ defmodule JourneyAtlas.Store do
         """
         WITH gone AS (
           DELETE FROM instances WHERE id = ANY($1::text[]) AND ($2::text IS NULL OR updated_at COLLATE "C" < $2 OR NOT (final AND outcome IS DISTINCT FROM 'abandoned'))
-          RETURNING id, etag, journey, final, outcome, created_at, updated_at, fallbacks, fallback_ms, redacted_at, next_id, call_id),
+          RETURNING id, etag, journey, version, final, outcome, created_at, updated_at, fallbacks, fallback_ms, redacted_at, next_id, call_id),
         kept AS (
-          INSERT INTO past_instances (journey, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)
-          SELECT g.journey, g.final, CASE WHEN g.final OR g.redacted_at IS NOT NULL THEN g.outcome ELSE 'erased' END, g.created_at,
+          INSERT INTO past_instances (journey, version, final, outcome, created_at, updated_at, channel, fallbacks, fallback_ms)
+          SELECT g.journey, g.version, g.final, CASE WHEN g.final OR g.redacted_at IS NOT NULL THEN g.outcome ELSE 'erased' END, g.created_at,
             CASE WHEN g.final OR g.redacted_at IS NOT NULL THEN g.updated_at ELSE $3 END, h.channel, g.fallbacks, g.fallback_ms
           FROM gone g LEFT JOIN history h ON h.instance = g.id AND h.seq = 1),
         entries AS (DELETE FROM history h USING gone g WHERE h.instance = g.id)

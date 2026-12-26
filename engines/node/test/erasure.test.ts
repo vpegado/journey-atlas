@@ -59,8 +59,8 @@ test("a person's instances go from all their sessions, which end and forget them
     ]);
     await assert.rejects(engine.openSession({ session: 's1', user: 'kim' }), { status: 401 });
     // Started, but not finished: health is not worse for it.
-    assert.deepEqual(await sql('SELECT journey, final, outcome, channel, updated_at FROM past_instances'), Array(2).fill(
-      { journey: 'T-1', final: false, outcome: 'erased', channel: 'test', updated_at: '2026-01-01T00:01:00.000Z' }));
+    assert.deepEqual(await sql('SELECT journey, version, final, outcome, channel, updated_at FROM past_instances'), Array(2).fill(
+      { journey: 'T-1', version: 1, final: false, outcome: 'erased', channel: 'test', updated_at: '2026-01-01T00:01:00.000Z' }));
     assert.equal((await engine.healthRows()).length, 3);
     assert.deepEqual(await engine.erase({ user: 'kim' }), { erased: 0, postponed: [] });
   });

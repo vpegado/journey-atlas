@@ -307,7 +307,7 @@ defmodule JourneyAtlas.LibraryTest do
       assert sql("SELECT id, user_id, ended_at IS NOT NULL, erase_requested_at FROM sessions ORDER BY id") ==
                [["s1", nil, true, nil], ["s2", nil, true, nil], ["s3", "robin", false, nil]]
 
-      assert sql("SELECT final, outcome, channel FROM past_instances") == [[false, "erased", "test"], [false, "erased", "test"]]
+      assert sql("SELECT version, final, outcome, channel FROM past_instances") == [[1, false, "erased", "test"], [1, false, "erased", "test"]]
       assert_raise FunctionClauseError, fn -> Engine.erase(user: "") end
     end)
   end

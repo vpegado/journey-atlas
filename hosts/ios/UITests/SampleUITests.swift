@@ -116,6 +116,12 @@ final class SampleUITests: XCTestCase {
     for name in names {
       let link = app.buttons[name]
       for _ in 0..<12 where !link.isHittable { app.swipeUp() }
+      // A row that only shows its top edge counts as hittable, but a tap on it misses. The drag is
+      // held first, so the list does not go on scrolling when it ends.
+      if link.frame.maxY > app.frame.maxY - 60 {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+          .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
+      }
       link.tap()
       XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5), name)
       try audit(name)

@@ -44,7 +44,8 @@ defmodule JourneyAtlas.Router do
 
   get "/journeys/:id" do
     respond(conn, fn ->
-      j = Engine.journey!(id)
+      conn = fetch_query_params(conn)
+      j = Engine.journey_version!(id, version_param(conn.query_params["version"]))
 
       send_json(conn, 200, %{
         "id" => j.id,
@@ -66,6 +67,14 @@ defmodule JourneyAtlas.Router do
         }
       })
     end)
+  end
+
+  defp version_param(nil), do: nil
+
+  defp version_param(text) do
+    if Regex.match?(~r/\A[1-9]\d{0,8}\z/, text),
+      do: String.to_integer(text),
+      else: raise(Problem.new(400, "bad-request", "Bad request", "version must be a whole number above 0"))
   end
 
   get "/journeys/:id/definition" do
@@ -160,11 +169,13 @@ defmodule JourneyAtlas.Router do
   post "/journeys/:id/instances" do
     respond(conn, fn ->
       caller = caller!(conn)
-      journey = Engine.journey!(id)
+      Engine.journey!(id)
       {body, conn} = read_json(conn)
-      context = Engine.client_context!(journey, body)
+      # What a client may set is for the version it gets to say.
+      chosen = Engine.choose(id, Map.to_list(caller || %{}))
+      context = Engine.client_context!(chosen, body)
       session = caller && Engine.open_session!(caller)
-      instance = Engine.start(id, context, channel(conn), client(conn), session: session && session.id)
+      instance = Engine.start(id, context, channel(conn), client(conn), session: session && session.id, key: caller[:key], chosen: chosen)
 
       conn
       |> put_resp_header("location", "#{base()}/journeys/#{id}/instances/#{instance.id}")
@@ -295,7 +306,7 @@ defmodule JourneyAtlas.Router do
         %{session: session} = caller when is_binary(session) and session not in ["", "system"] ->
           user = Map.get(caller, :user)
           unless user == nil or (is_binary(user) and user != ""), do: raise(ArgumentError, "identify must return a user id or nil")
-          %{session: session, user: user}
+          %{session: session, user: user, key: Map.get(caller, :key)}
 
         _ ->
           raise ArgumentError, "identify must return nil or a map with a session id, which cannot be \"system\""

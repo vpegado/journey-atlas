@@ -1,0 +1,88 @@
+{
+  "$expect": "J-920: with the candidates, machine.states.calling.call.context: \"name\" is not in J-919's context",
+  "id": "J-919",
+  "name": "Gradual release fixture",
+  "version": 2,
+  "tier": "supporting",
+  "channels": [
+    "web"
+  ],
+  "locales": [
+    "en"
+  ],
+  "context": {
+    "note": {}
+  },
+  "startContext": [
+    "note"
+  ],
+  "stages": [
+    {
+      "id": "ask",
+      "states": [
+        "ask"
+      ]
+    },
+    {
+      "id": "check",
+      "states": [
+        "check"
+      ]
+    }
+  ],
+  "machine": {
+    "initial": "ask",
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "finish"
+              }
+            }
+          }
+        },
+        "on": {
+          "finish": "check"
+        }
+      },
+      "check": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "finish"
+              }
+            }
+          }
+        },
+        "on": {
+          "finish": "done"
+        }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success"
+      }
+    }
+  }
+}

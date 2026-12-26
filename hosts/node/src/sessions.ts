@@ -10,8 +10,8 @@ export function readSession(header: string | undefined, secret: string, now = Da
   const expected = createHmac('sha256', secret).update(payload).digest();
   const given = Buffer.from(signature, 'hex');
   if (rest.length || given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
-  const { session, user = null, exp } = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { session: string; user?: string | null; exp: number };
-  return typeof exp === 'number' && exp * 1000 > now ? { session, user } : null;
+  const { session, user = null, key = null, exp } = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { session: string; user?: string | null; key?: string | null; exp: number };
+  return typeof exp === 'number' && exp * 1000 > now ? { session, user, key } : null;
 }
 
 export const signedHeader = (secret: string): Identify => (req) => readSession(req.headers['journey-session'] as string | undefined, secret);

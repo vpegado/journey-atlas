@@ -80,6 +80,13 @@ defmodule JourneyAtlasHost.Handlers do
           else: {:error, "sessions are off"}
       end,
       "conformance.signOut" => fn _ctx, session -> if session, do: {:ok, %{}, sign_out: true}, else: {:ok, %{}} end,
+      # The conformance suite's J-921: changes the share of the journey its context names, which only a test may do.
+      "conformance.release" => fn ctx ->
+        release = JourneyAtlas.Engine.release(ctx["journey"], share: ctx["share"], by: ctx["by"], reason: ctx["reason"])
+        changes = for c <- release.changes, do: %{"share" => c.share, "by" => c.by, "reason" => c.reason}
+        result = for {k, v} <- Map.delete(release, :changes), into: %{"changes" => changes}, do: {to_string(k), v}
+        {:ok, %{"result" => result}}
+      end,
       # The conformance suite's J-916: erases whoever its context names, which only a test may do.
       "conformance.erase" => fn ctx ->
         target = if ctx["user"], do: [user: ctx["user"]], else: [instance: ctx["instance"]]

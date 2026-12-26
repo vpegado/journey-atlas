@@ -460,7 +460,6 @@ function buildMachine(journey: Omit<Journey, 'machine'>, registry: Registry): An
   return setup({ guards } as never).createMachine(config as never) as unknown as AnyStateMachine;
 }
 
-/** A journey's path must not be another journey's path or id, or one of the two would never be found. */
 /**
  * What a journey's tier asks of its file. Not part of compiling it, so a version stored before the
  * tier asked for it still runs.
@@ -473,6 +472,7 @@ export function tierErrors({ tier, raw }: Journey): string[] {
   ];
 }
 
+/** A journey's path must not be another journey's path or id, or one of the two would never be found. */
 export function pathErrors(journey: Journey, journeys: Map<string, Journey>): string[] {
   const errors: string[] = [];
   for (const other of journeys.values()) {
@@ -482,6 +482,19 @@ export function pathErrors(journey: Journey, journeys: Map<string, Journey>): st
   }
   return errors;
 }
+
+/** A candidate stands beside the loaded version of a journey: at the same path, with a version of its own that is to replace it. */
+export function candidateErrors(candidate: Journey, journeys: Map<string, Journey>): string[] {
+  const current = journeys.get(candidate.id);
+  if (!current) return ['is a candidate for a journey that is not loaded'];
+  return [
+    ...(candidate.version > current.version ? [] : [`version: must be above the current version, ${current.version}`]),
+    ...(candidate.path === current.path ? [] : [`path: must be the current version's, "${current.path}"`]),
+  ];
+}
+
+/** How a journey goes on to others and calls them, checked against those given. */
+export const linkErrors = (journey: Journey, journeys: Map<string, Journey>): string[] => [...thenErrors(journey, journeys), ...callErrors(journey, journeys)];
 
 /** Where a journey's final states go on to: each journey must be among those given, and take the context it is given. */
 export function thenErrors(journey: Journey, journeys: Map<string, Journey>): string[] {

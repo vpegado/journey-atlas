@@ -54,6 +54,13 @@ defmodule JourneyAtlas.Store do
     "ALTER TABLE past_instances ADD COLUMN IF NOT EXISTS version integer",
     "ALTER TABLE instances ADD COLUMN IF NOT EXISTS erase_requested_at text",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS erase_requested_at text",
+    "ALTER TABLE instances ADD COLUMN IF NOT EXISTS release_key text",
+    """
+    CREATE TABLE IF NOT EXISTS releases (
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, journey text NOT NULL, version integer NOT NULL, share integer NOT NULL,
+      changed_by text NOT NULL, reason text NOT NULL, at text NOT NULL)
+    """,
+    "CREATE INDEX IF NOT EXISTS releases_journey ON releases (journey, version, id)",
     "CREATE INDEX IF NOT EXISTS instances_next_id ON instances (next_id) WHERE next_id IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS instances_caller_id ON instances (caller_id) WHERE caller_id IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS instances_session_id ON instances (session_id) WHERE session_id IS NOT NULL",
@@ -124,20 +131,55 @@ defmodule JourneyAtlas.Store do
   # one entry, and every saved transition adds one entry and one to the etag. created_at and
   # updated_at are the time of the instance's first and latest entry; only the health dashboard
   # reads them. A transition ends a fallback: the time since fallback_since is added to fallback_ms.
-  def insert(i, e) do
+  #
+  # key is what the host gave to choose its version by; without one, it takes on that of the instance
+  # `from`, which led to it.
+  def insert(i, e, key \\ nil, from \\ nil) do
     query(
       """
       WITH i AS (
-        INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at, caller_journey, caller_id, session_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15, $17, $18, $19))
+        INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at, caller_journey, caller_id, session_id, release_key)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15, $17, $18, $19, COALESCE($21, (SELECT f.release_key FROM instances f WHERE f.id = $22))))
       INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor) VALUES ($1, $6, $11, $12, $13, $14, $16, $15, $20)
       """,
       [i.id, i.journey, i.version, i.state, JSON.encode!(i.context), i.etag, i.final, i.outcome, i.timer_event,
        i.timer_due, e.event, e.from, e.to, e.channel, e.at, e.client, get_in(i, [:caller, :journey]), get_in(i, [:caller, :id]),
-       Map.get(i, :session), e.actor]
+       Map.get(i, :session), e.actor, key, from]
     )
 
     :ok
+  end
+
+  @doc """
+  What decides the version a new instance of a journey starts on, when it has a candidate, `version`:
+  `{share, key, user}`, the share it has, as stored, the key the instance `from` that led to it was
+  started with, and the user of the session.
+  """
+  def choice(journey, version, from, session) do
+    [[share, key, user]] =
+      query(
+        """
+        SELECT (SELECT share FROM releases WHERE journey = $1 AND version = $2 ORDER BY id DESC LIMIT 1),
+          (SELECT release_key FROM instances WHERE id = $3), (SELECT user_id FROM sessions WHERE id = $4)
+        """,
+        [journey, version, from, session]
+      )
+
+    {share || 0, key, user}
+  end
+
+  def add_share(journey, version, share, by, reason, at) do
+    execute("INSERT INTO releases (journey, version, share, changed_by, reason, at) VALUES ($1, $2, $3, $4, $5, $6)", [
+      journey, version, share, by, reason, at
+    ])
+
+    :ok
+  end
+
+  @doc "Every change to a candidate's share, as stored, the latest first."
+  def shares(journey, version) do
+    rows = query("SELECT share, changed_by, reason, at FROM releases WHERE journey = $1 AND version = $2 ORDER BY id DESC", [journey, version])
+    for [share, by, reason, at] <- rows, do: %{share: share, by: by, reason: reason, at: at}
   end
 
   # Only the columns an instance needs, which makes each read cheaper to decode.
@@ -354,18 +396,21 @@ defmodule JourneyAtlas.Store do
   # The instances of journey $1 whose last event was before $2, and that ended in any other outcome
   # than "abandoned" ($3 false); or that ended in it, or still run with neither a timer to come after
   # $4 nor a called journey to wait for ($3 true). One a caller has yet to take the outcome of is left.
+  # With a version $6, only the instances on it ($7 true), or only the others.
   @expired """
   i.journey = $1 AND i.redacted_at IS NULL AND i.updated_at COLLATE "C" < $2
   AND CASE WHEN i.final THEN (i.outcome IS NOT DISTINCT FROM 'abandoned') = $3::boolean AND NOT EXISTS (SELECT 1 FROM instances c WHERE c.call_id = i.id)
     ELSE $3::boolean AND i.call_id IS NULL AND COALESCE(i.timer_due, 0) <= $4::bigint END
+  AND ($6::integer IS NULL OR (i.version = $6) = $7::boolean)
   """
 
   @doc """
   Removes up to `limit` instances of a journey whose last event was before `before`, with their
-  history, in one statement, and returns them as `{id, etag}`. What health counts is kept, without
+  history, in one statement, and returns them as `{id, etag}`. With `{version, only}`, only those on
+  that version, or only the others. What health counts is kept, without
   anything that says whose they were. One that is being changed is left for the next time.
   """
-  def remove(journey, abandoned, before, now, limit) do
+  def remove(journey, abandoned, before, now, limit, {version, only} \\ {nil, nil}) do
     rows =
       query(
         """
@@ -379,16 +424,16 @@ defmodule JourneyAtlas.Store do
         entries AS (DELETE FROM history h USING gone g WHERE h.instance = g.id)
         SELECT id, etag FROM gone
         """,
-        [journey, before, abandoned, now, limit]
+        [journey, before, abandoned, now, limit, version, only]
       )
 
     Enum.map(rows, &List.to_tuple/1)
   end
 
-  @doc "Up to `limit` instances that `remove/5` would take, with what it takes to redact them instead."
-  def expired(journey, abandoned, before, now, limit) do
+  @doc "Up to `limit` instances that `remove/6` would take, with what it takes to redact them instead."
+  def expired(journey, abandoned, before, now, limit, {version, only} \\ {nil, nil}) do
     rows =
-      query("SELECT i.id, i.version, i.etag, i.context FROM instances i WHERE #{@expired} LIMIT $5", [journey, before, abandoned, now, limit])
+      query("SELECT i.id, i.version, i.etag, i.context FROM instances i WHERE #{@expired} LIMIT $5", [journey, before, abandoned, now, limit, version, only])
 
     for [id, version, etag, context] <- rows,
         do: %{id: id, journey: journey, version: version, etag: etag, context: JSON.decode!(context)}
@@ -404,7 +449,7 @@ defmodule JourneyAtlas.Store do
       execute(
         """
         WITH u AS (
-          UPDATE instances SET context = $3, etag = etag + 1, redacted_at = $4, session_id = NULL, timer_event = NULL, timer_due = NULL, timer_left = NULL
+          UPDATE instances SET context = $3, etag = etag + 1, redacted_at = $4, session_id = NULL, release_key = NULL, timer_event = NULL, timer_due = NULL, timer_left = NULL
           WHERE id = $1 AND etag = $2 AND redacted_at IS NULL RETURNING id, etag, state),
         actors AS (UPDATE history SET actor = NULL WHERE instance IN (SELECT id FROM u) AND actor <> 'system')
         INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor)

@@ -23,6 +23,7 @@ public class Application {
     static JourneyAtlas.Builder definitions(Config config) {
         return JourneyAtlas.builder()
                 .journeys(JourneyFiles.readJourneyDirs(config.journeyDirs()))
+                .candidates(JourneyFiles.readJourneyDirs(config.candidateDirs()))
                 .components(JourneyFiles.readJsonDir(config.schemaDir()))
                 .copy(JourneyFiles.readCopyFiles(config.copyFiles()))
                 .guards(Handlers.GUARDS)

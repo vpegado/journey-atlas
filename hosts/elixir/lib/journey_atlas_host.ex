@@ -9,6 +9,7 @@ defmodule JourneyAtlasHost do
   def engine_options(config) do
     [
       journeys: JourneyAtlas.Files.read_journey_dirs(config.journey_dirs),
+      candidates: JourneyAtlas.Files.read_journey_dirs(config.candidate_dirs),
       components: JourneyAtlas.Files.read_json_dir(config.schema_dir),
       copy: JourneyAtlas.Files.read_copy_files(config.copy_files),
       guards: Handlers.guards(),

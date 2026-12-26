@@ -51,6 +51,7 @@ A journey that does not validate stops `JourneyAtlas` from starting, with `{:err
 | Option | What it is |
 | --- | --- |
 | `:journeys` | Journey definitions, as decoded JSON, or as `{source, definition}`, where `source` prefixes the definition's validation errors. `JourneyAtlas.Files.read_journey_dirs/1` reads every `*.json` in the folders |
+| `:candidates` | Candidate versions of those journeys, at most one of each, which get the share of new instances you give them with `JourneyAtlas.Engine.release/2`. Default none. See [Gradual release](../README.md#gradual-release) |
 | `:components` | The component schemas of your design system, as decoded JSON in the format of [`schemas/component.schema.json`](../../schemas/component.schema.json). Views are validated against these and nothing else. `JourneyAtlas.Files.read_json_dir/1` reads a folder of them |
 | `:copy` | Copy catalogs, merged in order. `JourneyAtlas.Files.read_copy_files/1` reads them |
 | `:guards` | `fn context -> boolean end` or `fn context, session -> boolean end`, by the names journeys use in `guard`. `session` is who acts or reads, or nil |

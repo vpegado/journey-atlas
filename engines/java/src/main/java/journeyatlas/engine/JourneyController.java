@@ -122,10 +122,14 @@ class JourneyController {
     }
 
     @GetMapping("/journeys/{id}")
-    void getJourney(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws IOException {
+    void getJourney(@PathVariable("id") String idOrPath, HttpServletRequest req, HttpServletResponse res) throws Exception {
         String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
-        Journey j = engine.journey(id);
+        String version = req.getParameter("version");
+        if (version != null && !version.matches("[1-9]\\d{0,8}")) {
+            throw new Problem(400, "bad-request", "Bad request", "version must be a whole number above 0");
+        }
+        Journey j = engine.journeyVersion(id, version == null ? null : Integer.valueOf(version));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("id", j.id());
         body.put("name", j.name());
@@ -239,11 +243,16 @@ class JourneyController {
         String id = engine.journeyIdFor(idOrPath);
         checkAccept(req);
         Caller caller = caller(req);
-        Journey journey = engine.journey(id);
-        Map<String, Object> context = Engine.clientContext(journey, readJson(req));
+        engine.journey(id);
+        Object body = readJson(req);
+        // What a client may set is for the version it gets to say.
+        Engine.ReleasedTo to = caller == null ? new Engine.ReleasedTo(null, null, null, null)
+                : new Engine.ReleasedTo(caller.key(), caller.user(), caller.session(), null);
+        Journey chosen = engine.choose(id, to);
+        Map<String, Object> context = Engine.clientContext(chosen, body);
         Session session = caller == null ? null : engine.openSession(caller);
         String owner = session == null ? null : session.id();
-        Instance instance = engine.start(id, context, new Engine.Who(channel(req), client(req), owner), null, owner);
+        Instance instance = engine.start(chosen, context, new Engine.Who(channel(req), client(req), owner), null, to);
         res.setHeader("Location", base + "/journeys/" + id + "/instances/" + instance.id());
         sendInstance(req, res, 201, instance, session);
     }

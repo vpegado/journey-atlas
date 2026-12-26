@@ -1,0 +1,58 @@
+{
+  "$expect": "J-917 candidate ask on ios: the oldest supported app",
+  "id": "J-917",
+  "name": "Kept from erasure fixture",
+  "version": 2,
+  "tier": "supporting",
+  "channels": [
+    "web",
+    "ios"
+  ],
+  "locales": [
+    "en"
+  ],
+  "context": {
+    "name": {}
+  },
+  "startContext": [
+    "name"
+  ],
+  "retention": {
+    "finished": {
+      "after": "PT1H",
+      "do": "delete",
+      "keepAtLeast": {
+        "for": "PT3S",
+        "reason": "Accounting law"
+      }
+    },
+    "abandoned": {
+      "after": "PT1H",
+      "do": "delete"
+    }
+  },
+  "machine": {
+    "initial": "ask",
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Stamp@3",
+          "props": {
+            "heading": {
+              "key": "j900.done"
+            },
+            "action": "again"
+          }
+        },
+        "on": {
+          "again": "ask",
+          "finish": "done"
+        }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success"
+      }
+    }
+  }
+}

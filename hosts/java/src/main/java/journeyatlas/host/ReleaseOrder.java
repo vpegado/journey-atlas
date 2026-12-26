@@ -37,7 +37,7 @@ final class ReleaseOrder {
             Map<String, Object> app = (Map<String, Object>) platform.getValue();
             for (var step : defs.unreachable(platform.getKey(), (List<String>) app.get("components"))) {
                 if (accepted.containsKey(step.journey() + "." + step.state())) continue;
-                errors.add(step.journey() + " " + step.state() + " on " + platform.getKey() + ": the oldest supported app ("
+                errors.add(step.journey() + (step.candidate() ? " candidate " : " ") + step.state() + " on " + platform.getKey() + ": the oldest supported app ("
                         + app.get("oldest") + ") cannot draw " + String.join(", ", step.components())
                         + ", even with a downgrade; wait for the apps, or accept the fallback in supported.json");
             }

@@ -8,7 +8,7 @@ import { compile, createEngine, ndjsonSink, readCopyFiles, readJourneyDirs, read
 import type { Definitions, EngineOptions } from '@journey-atlas/engine';
 import { loadConfig, ROOT } from './config.ts';
 import type { Config } from './config.ts';
-import { eraseWith, guards, providers, services } from './handlers.ts';
+import { conformWith, guards, providers, services } from './handlers.ts';
 import { signedHeader } from './sessions.ts';
 import { Tokens } from './tokens.ts';
 import { readSupported, releaseOrder } from './release-order.ts';
@@ -17,6 +17,7 @@ import { readSupported, releaseOrder } from './release-order.ts';
 export function definitions(config: Config): Definitions {
   return {
     journeys: readJourneyDirs(config.journeyDirs),
+    candidates: readJourneyDirs(config.candidateDirs),
     components: readJsonDir(config.schemaDir),
     copy: readCopyFiles(config.copyFiles),
     guards,
@@ -105,7 +106,7 @@ function engineOptions(config: Config, defs: Definitions, tokens: Tokens | null)
 async function serve(config: Config, defs: Definitions, opts: { install: boolean; sweepTimers: boolean }, ready?: string): Promise<void> {
   const tokens = await openTokens(config, opts.install);
   const atlas = await createEngine({ ...engineOptions(config, defs, tokens), ...opts, analytics: ndjsonSink(config.analyticsLog) });
-  eraseWith(atlas.engine);
+  conformWith(atlas.engine);
   const server = createServer(async (req, res) => {
     try {
       if (await tokens?.handle(req, res, (session) => atlas.engine.signOut(session))) return;

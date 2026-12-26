@@ -9,6 +9,8 @@ defmodule JourneyAtlasHost.Config do
     %{
       port: env_int("PORT", 4002),
       journey_dirs: env_list("JOURNEY_DIRS", "journeys"),
+      # Candidate versions of those journeys; see "Gradual release" in engines/README.md.
+      candidate_dirs: env_list("CANDIDATE_DIRS", ""),
       copy_files: env_list("COPY_FILES", "copy/catalog.json"),
       schema_dir: from_root(System.get_env("SCHEMA_DIR", "schemas/components")),
       # Through the socket file of engines/postgres.sh, which is cheaper than TCP.

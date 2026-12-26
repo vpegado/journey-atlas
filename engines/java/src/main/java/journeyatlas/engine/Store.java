@@ -88,6 +88,12 @@ final class Store implements AutoCloseable {
         "ALTER TABLE past_instances ADD COLUMN IF NOT EXISTS version integer",
         "ALTER TABLE instances ADD COLUMN IF NOT EXISTS erase_requested_at text",
         "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS erase_requested_at text",
+        "ALTER TABLE instances ADD COLUMN IF NOT EXISTS release_key text",
+        """
+        CREATE TABLE IF NOT EXISTS releases (
+          id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, journey text NOT NULL, version integer NOT NULL, share integer NOT NULL,
+          changed_by text NOT NULL, reason text NOT NULL, at text NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS releases_journey ON releases (journey, version, id)",
         "CREATE INDEX IF NOT EXISTS instances_next_id ON instances (next_id) WHERE next_id IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS instances_caller_id ON instances (caller_id) WHERE caller_id IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS instances_session_id ON instances (session_id) WHERE session_id IS NOT NULL",
@@ -246,13 +252,16 @@ final class Store implements AutoCloseable {
     // one entry, and every saved transition adds one entry and one to the etag. created_at and
     // updated_at are the time of the instance's first and latest entry; only the health dashboard
     // reads them. A transition ends a fallback: the time since fallback_since is added to fallback_ms.
-    void insert(Instance i, Entry e) throws SQLException {
+    //
+    // key is what the host gave to choose its version by; without one, it takes on that of the instance
+    // from, which led to it.
+    void insert(Instance i, Entry e, String key, String from) throws SQLException {
         with(c -> {
             PreparedStatement ps = c.prepare("""
                     WITH i AS (
                       INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at,
-                        caller_journey, caller_id, session_id)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
+                        caller_journey, caller_id, session_id, release_key)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT f.release_key FROM instances f WHERE f.id = ?))))
                     INSERT INTO history (instance, seq, event, from_state, to_state, channel, at, client, actor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""");
             ps.setString(1, i.id());
             ps.setString(2, i.journey());
@@ -268,8 +277,57 @@ final class Store implements AutoCloseable {
             ps.setString(12, e.at());
             setRef(ps, 13, i.caller());
             ps.setString(15, i.session());
-            setEntry(ps, 16, i.id(), i.etag(), e);
+            ps.setString(16, key);
+            ps.setString(17, from);
+            setEntry(ps, 18, i.id(), i.etag(), e);
             return ps.executeUpdate();
+        });
+    }
+
+    /** A candidate's share, as stored, the key of the instance that leads to a new one, and the user of its session; null for each there is none of. */
+    record Choice(int share, String key, String user) {}
+
+    /** What decides the version a new instance of a journey starts on, when it has a candidate, {@code version}. */
+    Choice choice(String journey, int version, String from, String session) throws SQLException {
+        return with(c -> {
+            PreparedStatement ps = c.prepare("""
+                    SELECT (SELECT share FROM releases WHERE journey = ? AND version = ? ORDER BY id DESC LIMIT 1),
+                      (SELECT release_key FROM instances WHERE id = ?), (SELECT user_id FROM sessions WHERE id = ?)""");
+            ps.setString(1, journey);
+            ps.setInt(2, version);
+            ps.setString(3, from);
+            ps.setString(4, session);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return new Choice(rs.getInt(1), rs.getString(2), rs.getString(3));
+            }
+        });
+    }
+
+    void addShare(String journey, int version, int share, String by, String reason, String at) throws SQLException {
+        with(c -> {
+            PreparedStatement ps = c.prepare("INSERT INTO releases (journey, version, share, changed_by, reason, at) VALUES (?, ?, ?, ?, ?, ?)");
+            ps.setString(1, journey);
+            ps.setInt(2, version);
+            ps.setInt(3, share);
+            ps.setString(4, by);
+            ps.setString(5, reason);
+            ps.setString(6, at);
+            return ps.executeUpdate();
+        });
+    }
+
+    /** Every change to a candidate's share, the latest first. */
+    List<Release.Change> shares(String journey, int version) throws SQLException {
+        return with(c -> {
+            PreparedStatement ps = c.prepare("SELECT share, changed_by, reason, at FROM releases WHERE journey = ? AND version = ? ORDER BY id DESC");
+            ps.setString(1, journey);
+            ps.setInt(2, version);
+            List<Release.Change> out = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.add(new Release.Change(rs.getInt(1) / 100.0, rs.getString(2), rs.getString(3), rs.getString(4)));
+            }
+            return out;
         });
     }
 
@@ -532,19 +590,27 @@ final class Store implements AutoCloseable {
     // The instances of a journey whose last event was before a time, and that ended in any other
     // outcome than "abandoned" (false); or that ended in it, or still run with neither a timer to come
     // after now nor a called journey to wait for (true). One a caller has yet to take the outcome of is left.
+    // With a version, only the instances on it (true), or only the others.
     private static final String EXPIRED = """
             i.journey = ? AND i.redacted_at IS NULL AND i.updated_at COLLATE "C" < ?
             AND CASE WHEN i.final THEN (i.outcome IS NOT DISTINCT FROM 'abandoned') = ? AND NOT EXISTS (SELECT 1 FROM instances c WHERE c.call_id = i.id)
               ELSE ? AND i.call_id IS NULL AND COALESCE(i.timer_due, 0) <= ? END
+            AND (?::integer IS NULL OR (i.version = ?) = ?)
             LIMIT ?""";
 
-    private static void setExpired(PreparedStatement ps, String journey, boolean abandoned, String before, long now, int limit) throws SQLException {
+    /** Which of a journey's instances: only those on this version, or only those on any other. A null version is all of them. */
+    record OnVersion(Integer version, boolean only) {}
+
+    private static void setExpired(PreparedStatement ps, String journey, boolean abandoned, String before, long now, int limit, OnVersion of) throws SQLException {
         ps.setString(1, journey);
         ps.setString(2, before);
         ps.setBoolean(3, abandoned);
         ps.setBoolean(4, abandoned);
         ps.setLong(5, now);
-        ps.setInt(6, limit);
+        ps.setObject(6, of.version(), java.sql.Types.INTEGER);
+        ps.setObject(7, of.version(), java.sql.Types.INTEGER);
+        ps.setBoolean(8, of.only());
+        ps.setInt(9, limit);
     }
 
     /**
@@ -552,7 +618,7 @@ final class Store implements AutoCloseable {
      * their history, in one statement, and returns how many. What health counts is kept, without anything
      * that says whose they were. One that is being changed is left for the next time.
      */
-    int remove(String journey, boolean abandoned, String before, long now, int limit) throws SQLException {
+    int remove(String journey, boolean abandoned, String before, long now, int limit, OnVersion of) throws SQLException {
         return with(c -> {
             PreparedStatement ps = c.prepare("""
                     WITH gone AS (
@@ -564,7 +630,7 @@ final class Store implements AutoCloseable {
                       FROM gone g LEFT JOIN history h ON h.instance = g.id AND h.seq = 1),
                     entries AS (DELETE FROM history h USING gone g WHERE h.instance = g.id)
                     SELECT id, etag FROM gone""".formatted(EXPIRED));
-            setExpired(ps, journey, abandoned, before, now, limit);
+            setExpired(ps, journey, abandoned, before, now, limit, of);
             List<String> ids = new ArrayList<>();
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) gone(rs, ids);
@@ -578,11 +644,11 @@ final class Store implements AutoCloseable {
     record Expired(String id, int version, int etag, Map<String, Object> context) {}
 
     /** Up to {@code limit} instances that remove would take, with what it takes to redact them instead. */
-    List<Expired> expired(String journey, boolean abandoned, String before, long now, int limit) throws SQLException {
+    List<Expired> expired(String journey, boolean abandoned, String before, long now, int limit, OnVersion of) throws SQLException {
         return with(c -> {
             List<Expired> out = new ArrayList<>();
             PreparedStatement ps = c.prepare("SELECT i.id, i.version, i.etag, i.context FROM instances i WHERE " + EXPIRED);
-            setExpired(ps, journey, abandoned, before, now, limit);
+            setExpired(ps, journey, abandoned, before, now, limit, of);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) out.add(new Expired(rs.getString(1), rs.getInt(2), rs.getInt(3), Json.obj(Json.parse(rs.getString(4)))));
             }
@@ -599,7 +665,7 @@ final class Store implements AutoCloseable {
         boolean done = with(c -> {
             PreparedStatement ps = c.prepare("""
                     WITH u AS (
-                      UPDATE instances SET context = ?, etag = etag + 1, redacted_at = ?, session_id = NULL, timer_event = NULL, timer_due = NULL, timer_left = NULL
+                      UPDATE instances SET context = ?, etag = etag + 1, redacted_at = ?, session_id = NULL, release_key = NULL, timer_event = NULL, timer_due = NULL, timer_left = NULL
                       WHERE id = ? AND etag = ? AND redacted_at IS NULL RETURNING id, etag, state),
                     actors AS (UPDATE history SET actor = NULL WHERE instance IN (SELECT id FROM u) AND actor <> 'system')
                     INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor)

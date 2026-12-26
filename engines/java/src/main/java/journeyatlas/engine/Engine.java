@@ -58,12 +58,25 @@ final class Engine {
     /** An instance after an event, and the session that acted as the event left it: null once it has ended. */
     record Stepped(Instance instance, Session session) {}
 
-    /** Who and what a transition is recorded with. */
-    record Who(String channel, String client, String actor) {}
+    /** Who and what a transition is recorded with, and the user it signs its session in as, if it does. */
+    record Who(String channel, String client, String actor, String user) {
+        Who(String channel, String client, String actor) {
+            this(channel, client, actor, null);
+        }
+    }
+
+    /**
+     * Who a new instance is for, which decides the version it starts on while its journey has a candidate:
+     * the host's own key, the user, the session, and the instance that leads to it, whose key it then has
+     * too. Each may be null.
+     */
+    record ReleasedTo(String key, String user, String session, String from) {}
 
     private static final Who SYSTEM = new Who("system", null, "system");
 
     final Map<String, Journey> journeys;
+    /** The candidate versions beside them, by the journey's id. */
+    final Map<String, Journey> candidates;
     final Options options;
     final Store store;
     private final Schemas schemas;
@@ -73,8 +86,9 @@ final class Engine {
     private final Object[] stripes = new Object[64];
     private static final ExecutorService SERVICE_THREADS = Executors.newVirtualThreadPerTaskExecutor();
 
-    Engine(Map<String, Journey> journeys, Store store, Schemas schemas, Copy copy, Registry registry, Options options) {
+    Engine(Map<String, Journey> journeys, Map<String, Journey> candidates, Store store, Schemas schemas, Copy copy, Registry registry, Options options) {
         this.journeys = journeys;
+        this.candidates = candidates;
         this.store = store;
         this.schemas = schemas;
         this.copy = copy;
@@ -100,14 +114,33 @@ final class Engine {
         return j;
     }
 
-    /** The definition an instance runs on: the loaded file if the version matches, else the stored copy. */
+    /** A version of a journey: its current one for null. Throws 404 for one that was never loaded. */
+    Journey journeyVersion(String id, Integer version) throws SQLException {
+        Journey current = journey(id);
+        if (version == null || version == current.version()) return current;
+        if (loaded(id, version) == null && store.definitionBody(id, version) == null) {
+            throw new Problem(404, "not-found", "Journey not found", "No version " + version + " of " + id);
+        }
+        return definitionFor(id, version);
+    }
+
+    /** The current version or the candidate, when it is that one; otherwise null. */
+    private Journey loaded(String id, int version) {
+        for (Map<String, Journey> of : List.of(journeys, candidates)) {
+            Journey j = of.get(id);
+            if (j != null && j.version() == version) return j;
+        }
+        return null;
+    }
+
+    /** The definition an instance runs on: a loaded file if its version matches, else the stored copy. */
     Journey definitionFor(Instance instance) {
         return definitionFor(instance.journey(), instance.version());
     }
 
     private Journey definitionFor(String id, int version) {
-        Journey current = journeys.get(id);
-        if (current != null && current.version() == version) return current;
+        Journey loaded = loaded(id, version);
+        if (loaded != null) return loaded;
         return pinned.computeIfAbsent(id + "@" + version, key -> {
             try {
                 String body = store.definitionBody(id, version);
@@ -123,6 +156,51 @@ final class Engine {
         });
     }
 
+    /**
+     * The version of a journey a new instance starts on: its candidate for the share of keys it is released
+     * to, otherwise the current one. The key is the host's own, or that of the instance that leads to this
+     * one, or else the user, or the session. Without any of them it is left to chance.
+     */
+    Journey choose(String journeyId, ReleasedTo to) throws SQLException {
+        if (to.key() != null && to.key().isEmpty()) throw new IllegalArgumentException("a key is text, or null");
+        Journey current = journey(journeyId);
+        Journey candidate = candidates.get(journeyId);
+        if (candidate == null) return current;
+        Store.Choice known = store.choice(journeyId, candidate.version(), to.from(), to.session());
+        String by = java.util.stream.Stream.of(to.key(), known.key(), to.user(), known.user(), to.session())
+                .filter(java.util.Objects::nonNull).findFirst().orElseGet(Engine::randomId);
+        return Releases.takesCandidate(journeyId, candidate.version(), by, known.share()) ? candidate : current;
+    }
+
+    /** Changes the share of a journey's candidate: see JourneyAtlas.release. */
+    Release release(String journeyId, double share, String by, String reason) throws SQLException {
+        int stored = Releases.storedShare(share);
+        if (by == null || by.isBlank()) throw new IllegalArgumentException("a change to a share needs by, as text");
+        if (reason == null || reason.isBlank()) throw new IllegalArgumentException("a change to a share needs reason, as text");
+        Journey candidate = candidates.get(journey(journeyId).id());
+        if (candidate == null) throw new IllegalArgumentException(journeyId + " has no candidate");
+        store.addShare(journeyId, candidate.version(), stored, by, reason, Instant.ofEpochMilli(System.currentTimeMillis()).toString());
+        return releaseOf(candidate);
+    }
+
+    /** The candidates loaded, with the share each has and how it came to it, by journey. */
+    List<Release> releases() throws SQLException {
+        List<Release> out = new ArrayList<>();
+        for (String id : candidates.keySet().stream().sorted().toList()) out.add(releaseOf(candidates.get(id)));
+        return out;
+    }
+
+    private Release releaseOf(Journey candidate) throws SQLException {
+        List<Release.Change> changes = store.shares(candidate.id(), candidate.version());
+        return new Release(candidate.id(), journey(candidate.id()).version(), candidate.version(), changes.isEmpty() ? 0 : changes.getFirst().share(), changes);
+    }
+
+    private static String randomId() {
+        byte[] bytes = new byte[8];
+        RANDOM.nextBytes(bytes);
+        return HexFormat.of().formatHex(bytes);
+    }
+
     Instance start(String journeyId, Object initialContext, String channel) throws SQLException {
         return start(journeyId, initialContext, channel, null);
     }
@@ -133,7 +211,12 @@ final class Engine {
 
     /** As above, called by the instance {@code caller} if not null, and belonging to a session that openSession has stored, if any. */
     Instance start(String journeyId, Object initialContext, Who who, Instance.Ref caller, String session) throws SQLException {
-        Journey journey = journey(journeyId);
+        ReleasedTo to = new ReleasedTo(null, null, session, null);
+        return start(choose(journeyId, to), initialContext, who, caller, to);
+    }
+
+    /** Starts an instance on the version {@link #choose} chose for {@code to}, whose session it belongs to, if any. */
+    Instance start(Journey journey, Object initialContext, Who who, Instance.Ref caller, ReleasedTo to) throws SQLException {
         Object ctx = initialContext;
         Map<String, Object> context = checkContext(journey, ctx, "initial context");
         Arrival arrived = arrive(journey, journey.initial(), context);
@@ -141,13 +224,11 @@ final class Engine {
         String at = Instant.ofEpochMilli(now).toString();
         Journey.State initial = journey.states().get(arrived.state());
         Journey.Timer timer = timerFor(journey, arrived.state());
-        byte[] bytes = new byte[8];
-        RANDOM.nextBytes(bytes);
-        Instance instance = new Instance(HexFormat.of().formatHex(bytes), journey.id(), journey.version(), arrived.state(),
+        Instance instance = new Instance(randomId(), journey.id(), journey.version(), arrived.state(),
                 arrived.context(), 1, initial.fin(), initial.outcome(), timer == null ? null : timer.event(),
-                timer == null ? null : now + timer.after(), null, null, null, null, caller, session);
+                timer == null ? null : now + timer.after(), null, null, null, null, caller, to.session());
         Store.Entry entry = new Store.Entry("start", null, instance.state(), who.channel(), who.client(), who.actor(), at);
-        store.insert(instance, entry);
+        store.insert(instance, entry, to.key(), to.from());
         emit(journey, instance, entry);
         return instance;
     }
@@ -344,8 +425,10 @@ final class Engine {
                 }
             }
             Arrival arrived = arrive(journey, decide(journey, target, context, after), context);
+            boolean signsIn = change != null && change.signIn() && change.session().id().equals(instance.session());
+            Who as = signsIn ? new Who(who.channel(), who.client(), who.actor(), change.session().user()) : who;
             try {
-                return new Stepped(commit(journey, instance, event, arrived.state(), arrived.context(), who, change), after);
+                return new Stepped(commit(journey, instance, event, arrived.state(), arrived.context(), as, change), after);
             } catch (Store.SessionTaken e) {
                 throw noSession();
             }
@@ -457,7 +540,7 @@ final class Engine {
         Journey.State targetState = journey.states().get(target);
         Journey.Timer timer = timerFor(journey, target);
         // An instance that was called goes back to its caller instead of on.
-        Instance.Ref next = targetState.then() != null && instance.caller() == null ? startNext(journey, targetState.then(), context, instance.session(), who) : instance.next();
+        Instance.Ref next = targetState.then() != null && instance.caller() == null ? startNext(journey, instance, targetState.then(), context, who) : instance.next();
         Instance updated = new Instance(instance.id(), instance.journey(), instance.version(), target, context,
                 instance.etag() + 1, targetState.fin(), targetState.outcome(), timer == null ? null : timer.event(),
                 timer == null ? null : now + timer.after(), null, null, next, call, instance.caller(), instance.session());
@@ -479,9 +562,10 @@ final class Engine {
      * before the transition that ends here is saved; it runs under the instance's lock, so once.
      * When it cannot start, the instance still ends, without a next one, and the reason is logged.
      */
-    private Instance.Ref startNext(Journey journey, Journey.Then then, Map<String, Object> context, String session, Who who) {
+    private Instance.Ref startNext(Journey journey, Instance from, Journey.Then then, Map<String, Object> context, Who who) {
         try {
-            Instance next = start(then.journey(), copyPaths(then.context(), context, new LinkedHashMap<>()), who, null, session);
+            ReleasedTo to = new ReleasedTo(null, who.user(), from.session(), from.id());
+            Instance next = start(choose(then.journey(), to), copyPaths(then.context(), context, new LinkedHashMap<>()), who, null, to);
             return new Instance.Ref(next.journey(), next.id());
         } catch (RuntimeException | SQLException e) {
             log.error("{} could not go on to {}: {}", journey.id(), then.journey(), e.getMessage());
@@ -492,8 +576,9 @@ final class Engine {
     /** Starts the journey a call state calls, before the caller's transition is saved, as startNext does; null when it cannot start. */
     private Instance.Ref startCall(Journey journey, Instance caller, Journey.Call call, Map<String, Object> context, Who who) {
         try {
-            Instance called = start(call.journey(), copyPaths(call.context(), context, new LinkedHashMap<>()), who,
-                    new Instance.Ref(caller.journey(), caller.id()), caller.session());
+            ReleasedTo to = new ReleasedTo(null, who.user(), caller.session(), caller.id());
+            Instance called = start(choose(call.journey(), to), copyPaths(call.context(), context, new LinkedHashMap<>()), who,
+                    new Instance.Ref(caller.journey(), caller.id()), to);
             return new Instance.Ref(called.journey(), called.id());
         } catch (RuntimeException | SQLException e) {
             log.error("{} could not call {}: {}", journey.id(), call.journey(), e.getMessage());
@@ -527,7 +612,9 @@ final class Engine {
     boolean retain(Long sessionKeepMs) throws SQLException {
         long now = System.currentTimeMillis();
         boolean more = false;
-        for (Journey journey : journeys.values()) {
+        List<Journey> loaded = new ArrayList<>(journeys.values());
+        loaded.addAll(candidates.values());
+        for (Journey journey : loaded) {
             if (journey.retention() == null) continue;
             more |= retain(journey, journey.retention().finished(), false, now);
             more |= retain(journey, journey.retention().abandoned(), true, now);
@@ -540,9 +627,12 @@ final class Engine {
 
     private boolean retain(Journey journey, Retention.Rule rule, boolean abandoned, long now) throws SQLException {
         String before = Instant.ofEpochMilli(now - rule.after()).toString();
-        if (!rule.redact()) return store.remove(journey.id(), abandoned, before, now, RETENTION_BATCH) == RETENTION_BATCH;
+        // A candidate's own rules apply to the instances on it, and the current version's to all others.
+        Journey candidate = candidates.get(journey.id());
+        Store.OnVersion of = new Store.OnVersion(candidate == null ? null : candidate.version(), journey == candidate);
+        if (!rule.redact()) return store.remove(journey.id(), abandoned, before, now, RETENTION_BATCH, of) == RETENTION_BATCH;
         int done = 0;
-        for (Store.Expired i : store.expired(journey.id(), abandoned, before, now, RETENTION_BATCH)) {
+        for (Store.Expired i : store.expired(journey.id(), abandoned, before, now, RETENTION_BATCH, of)) {
             try {
                 // What the version the instance runs on marks goes, and what the current one does.
                 List<Marks.Mark> marks = new ArrayList<>(definitionFor(journey.id(), i.version()).marks());
@@ -618,10 +708,12 @@ final class Engine {
         return store.erase(due, keep == null ? null : Instant.ofEpochMilli(now - keep.ms()).toString(), Instant.ofEpochMilli(now).toString());
     }
 
-    // As for the rest of retention, the journey as loaded now decides; one no longer loaded still does for its own.
+    // As for the rest of retention, the journey as loaded now decides, a candidate for the instances on it;
+    // one no longer loaded still does for its own.
     private Retention.Keep keepOf(Store.ToErase i) {
-        Journey current = journeys.get(i.journey());
-        Retention retention = (current != null ? current : definitionFor(i.journey(), i.version())).retention();
+        Journey loaded = loaded(i.journey(), i.version());
+        if (loaded == null) loaded = journeys.get(i.journey());
+        Retention retention = (loaded != null ? loaded : definitionFor(i.journey(), i.version())).retention();
         return retention == null ? null : retention.keep();
     }
 
@@ -745,7 +837,10 @@ final class Engine {
         rep.put("actions", rep.containsKey("fallback") ? Map.of() : actions);
         Map<String, Object> links = new LinkedHashMap<>();
         links.put("self", Map.of("href", base));
-        links.put("journey", Map.of("href", options.basePath() + "/journeys/" + journey.id()));
+        // Names the version when it is not the current one, whose stages and states may be others.
+        Journey current = journeys.get(journey.id());
+        links.put("journey", Map.of("href", options.basePath() + "/journeys/" + journey.id()
+                + (current != null && current.version() != journey.version() ? "?version=" + journey.version() : "")));
         links.put("history", Map.of("href", base + "/history"));
         if (instance.next() != null) links.put("next", hrefOf(instance.next()));
         if (instance.call() != null) links.put("call", hrefOf(instance.call()));

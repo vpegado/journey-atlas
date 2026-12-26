@@ -1,0 +1,61 @@
+{
+  "id": "J-921",
+  "name": "Releasing fixture",
+  "version": 1,
+  "tier": "supporting",
+  "channels": [
+    "web"
+  ],
+  "locales": [
+    "en"
+  ],
+  "context": {
+    "journey": {},
+    "share": {},
+    "by": {},
+    "reason": {},
+    "result": {}
+  },
+  "startContext": [
+    "journey",
+    "share",
+    "by",
+    "reason"
+  ],
+  "machine": {
+    "initial": "ask",
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "release"
+              }
+            }
+          }
+        },
+        "on": {
+          "release": {
+            "target": "ask",
+            "invoke": "conformance.release"
+          },
+          "finish": "done"
+        }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success"
+      }
+    }
+  }
+}

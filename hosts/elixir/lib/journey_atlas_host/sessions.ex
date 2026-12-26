@@ -16,7 +16,7 @@ defmodule JourneyAtlasHost.Sessions do
          true <- Plug.Crypto.secure_compare(given, :crypto.mac(:hmac, :sha256, secret, payload)),
          %{"session" => session, "exp" => exp} = caller when is_number(exp) and exp > now <-
            payload |> Base.url_decode64!(padding: false) |> JSON.decode!() do
-      %{session: session, user: caller["user"]}
+      %{session: session, user: caller["user"], key: caller["key"]}
     else
       _ -> nil
     end

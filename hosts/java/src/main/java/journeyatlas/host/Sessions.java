@@ -33,6 +33,6 @@ final class Sessions {
         }
         Object caller = Json.parse(new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8));
         if (!(Json.getPath(caller, "exp") instanceof Number exp) || exp.longValue() <= nowSeconds) return null;
-        return new Caller((String) Json.getPath(caller, "session"), (String) Json.getPath(caller, "user"));
+        return new Caller((String) Json.getPath(caller, "session"), (String) Json.getPath(caller, "user"), (String) Json.getPath(caller, "key"));
     }
 }

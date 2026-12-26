@@ -61,6 +61,7 @@ To shut down, call `atlas.stop()` first, which stops the timer sweeper and ends 
 | Option | What it is |
 | --- | --- |
 | `journeys` | Journey definitions, as their JSON files hold them, or as `{ source, definition }`, where `source` prefixes the definition's validation errors. `readJourneyDirs(dirs)` reads every `*.json` in the folders |
+| `candidates` | Candidate versions of those journeys, at most one of each, which get the share of new instances you give them with `engine.release`. Default none. See [Gradual release](../README.md#gradual-release) |
 | `components` | The component schemas of your design system, as JSON objects in the format of [`schemas/component.schema.json`](../../schemas/component.schema.json). Views are validated against these and nothing else, so the engine knows no component of its own. `readJsonDir(dir)` reads a folder of them |
 | `copy` | Copy catalogs, merged in order. See [Copy](../README.md#copy). `readCopyFiles(files)` reads them |
 | `guards` | `(context, session) => boolean`, by the names journeys use in `guard`. `session` is who acts or reads, or null |

@@ -522,4 +522,42 @@ defmodule JourneyAtlas.LibraryTest do
   end
 
   defp json(conn), do: JSON.decode!(conn.resp_body)
+
+  test "every engine gives a key the same place" do
+    alias JourneyAtlas.Releases
+    # The same places are in the tests of the Node and Java engines.
+    for {key, place} <- [{"kim", 5147}, {"åsa", 935}, {"device-7", 5055}] do
+      refute Releases.takes_candidate?("T-1", 2, key, place)
+      assert Releases.takes_candidate?("T-1", 2, key, place + 1)
+    end
+
+    assert Enum.map([0, 0.07, 62.5, 100], &Releases.stored_share/1) == [0, 7, 6250, 10_000]
+    for share <- [-1, 100.01, 0.123, "5", nil], do: assert_raise(ArgumentError, fn -> Releases.stored_share(share) end)
+  end
+
+  test "a candidate gets its share by key, and its own retention applies to the instances on it", %{state: state} do
+    rule = fn after_ -> %{"after" => after_, "do" => "delete"} end
+    kept = Map.put(rule.("P30D"), "keepAtLeast", %{"for" => "P10D", "reason" => "Accounting law"})
+    current = Map.put(Fixture.order(), "retention", %{"finished" => kept, "abandoned" => rule.("P30D")})
+    candidate = Map.merge(Fixture.order(), %{"version" => 2, "retention" => %{"finished" => rule.("P5D"), "abandoned" => rule.("P5D")}})
+
+    with_journeys(state, [current], [candidates: [candidate]], fn ->
+      none = %{journey: "T-1", current: 1, candidate: 2, share: 0, changes: []}
+      assert Engine.releases() == [none]
+      assert %{share: 50.6, changes: [%{share: 50.6, by: "kim", reason: "Try"}]} = Engine.release("T-1", share: 50.6, by: "kim", reason: "Try")
+      assert Engine.start("T-1", %{}, "test", nil, key: "device-7").version == 2
+      %{id: id, version: 1} = Engine.start("T-1", %{}, "test", nil, key: "kim")
+      Engine.start("T-1", %{}, "test", nil, from: id)
+      assert sql("SELECT release_key, version FROM instances ORDER BY release_key, version") == [["device-7", 2], ["kim", 1], ["kim", 1]]
+      assert_raise ArgumentError, fn -> Engine.start("T-1", %{}, "test", nil, key: "") end
+      assert_raise ArgumentError, ~r/needs by/, fn -> Engine.release("T-1", share: 5, by: "", reason: "x") end
+
+      sql("UPDATE instances SET final = true, outcome = 'success', updated_at = to_char(now() - interval '6 days', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')")
+      assert %{erased: 0, postponed: [_]} = Engine.erase(instance: id)
+      sql("UPDATE instances SET erase_requested_at = NULL")
+      Engine.retain()
+      assert sql("SELECT DISTINCT version FROM instances") == [[1]]
+      assert sql("SELECT version FROM past_instances") == [[2]]
+    end)
+  end
 end

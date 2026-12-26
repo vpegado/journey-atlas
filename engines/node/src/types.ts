@@ -191,6 +191,31 @@ export interface Caller {
   session: string;
   /** The person signed in, by an id of the host's choosing; none while the session is anonymous. */
   user?: string | null;
+  /**
+   * What decides which version of a journey they start on while a candidate is released gradually,
+   * such as a device's id. Default their user, or their session while it is anonymous.
+   */
+  key?: string | null;
+}
+
+/** A change to the share of new instances that start on a journey's candidate, and who made it and why. */
+export interface ShareChange {
+  /** In percent, from 0, which stops the candidate, to 100, with at most two decimals. */
+  share: number;
+  by: string;
+  reason: string;
+}
+
+/** A journey's candidate version, and how much of its new instances it gets. */
+export interface Release {
+  journey: string;
+  /** The current version, which the rest start on. */
+  current: number;
+  candidate: number;
+  /** In percent; 0 until it is first set. */
+  share: number;
+  /** Every change, the latest first. */
+  changes: (ShareChange & { at: string })[];
 }
 
 /** The session that acts or reads, as guards and side effects see it. */

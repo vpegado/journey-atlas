@@ -49,6 +49,11 @@ CREATE TABLE IF NOT EXISTS past_instances (
 ALTER TABLE past_instances ADD COLUMN IF NOT EXISTS version integer;
 ALTER TABLE instances ADD COLUMN IF NOT EXISTS erase_requested_at text;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS erase_requested_at text;
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS release_key text;
+CREATE TABLE IF NOT EXISTS releases (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, journey text NOT NULL, version integer NOT NULL, share integer NOT NULL,
+  changed_by text NOT NULL, reason text NOT NULL, at text NOT NULL);
+CREATE INDEX IF NOT EXISTS releases_journey ON releases (journey, version, id);
 CREATE INDEX IF NOT EXISTS instances_next_id ON instances (next_id) WHERE next_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS instances_caller_id ON instances (caller_id) WHERE caller_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS instances_session_id ON instances (session_id) WHERE session_id IS NOT NULL;
@@ -64,8 +69,8 @@ CREATE INDEX IF NOT EXISTS sessions_erase_requested_at ON sessions (erase_reques
 // reads them. A transition ends a fallback: the time since fallback_since is added to fallback_ms.
 const INSERT = `
 WITH i AS (
-  INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at, caller_journey, caller_id, session_id)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15, $17, $18, $19))
+  INSERT INTO instances (id, journey, version, state, context, etag, final, outcome, timer_event, timer_due, created_at, updated_at, caller_journey, caller_id, session_id, release_key)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15, $15, $17, $18, $19, COALESCE($21, (SELECT f.release_key FROM instances f WHERE f.id = $22))))
 INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor) VALUES ($1, $6, $11, $12, $13, $14, $16, $15, $20)`;
 
 const UPDATE = `
@@ -76,6 +81,12 @@ WITH u AS (
   WHERE id = $1 AND etag = $2 RETURNING id)
 INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor)
 SELECT id, $5, $10, $11, $12, $13, $15, $14, $21 FROM u`;
+
+// What decides the version a new instance of journey $1 starts on, when it has a candidate, version $2: the
+// share it has, the key the instance $3 that led to it was started with, and the user of session $4.
+const CHOICE = `
+SELECT (SELECT share FROM releases WHERE journey = $1 AND version = $2 ORDER BY id DESC LIMIT 1) AS share,
+  (SELECT release_key FROM instances WHERE id = $3) AS key, (SELECT user_id FROM sessions WHERE id = $4) AS user_id`;
 
 // Announces several saves in one statement; see announcement below.
 const NOTIFY = `SELECT pg_notify('${CHANNEL}', p) FROM unnest($1::text[]) AS p`;
@@ -103,10 +114,12 @@ ON CONFLICT (id) DO UPDATE SET ended_at = COALESCE(sessions.ended_at, excluded.e
 // The instances of journey $1 whose last event was before $2, and that ended in any other outcome
 // than "abandoned" ($3 false); or that ended in it, or still run with neither a timer to come after
 // $4 nor a called journey to wait for ($3 true). One a caller has yet to take the outcome of is left.
+// With a version $6, only the instances on it ($7 true), or only the others.
 const EXPIRED = `
 i.journey = $1 AND i.redacted_at IS NULL AND i.updated_at COLLATE "C" < $2
 AND CASE WHEN i.final THEN (i.outcome IS NOT DISTINCT FROM 'abandoned') = $3::boolean AND NOT EXISTS (SELECT 1 FROM instances c WHERE c.call_id = i.id)
-  ELSE $3::boolean AND i.call_id IS NULL AND COALESCE(i.timer_due, 0) <= $4::bigint END`;
+  ELSE $3::boolean AND i.call_id IS NULL AND COALESCE(i.timer_due, 0) <= $4::bigint END
+AND ($6::integer IS NULL OR (i.version = $6) = $7::boolean)`;
 // Removes up to $5 of them with their history, in one statement. What health counts is kept, without
 // anything that says whose they were. One that is being changed is left for the next time.
 const REMOVE = `
@@ -123,7 +136,7 @@ SELECT id, etag FROM gone`;
 // updated_at stays, as health measures by it.
 const REDACT = `
 WITH u AS (
-  UPDATE instances SET context = $3, etag = etag + 1, redacted_at = $4, session_id = NULL, timer_event = NULL, timer_due = NULL, timer_left = NULL
+  UPDATE instances SET context = $3, etag = etag + 1, redacted_at = $4, session_id = NULL, release_key = NULL, timer_event = NULL, timer_due = NULL, timer_left = NULL
   WHERE id = $1 AND etag = $2 AND redacted_at IS NULL RETURNING id, etag, state),
 actors AS (UPDATE history SET actor = NULL WHERE instance IN (SELECT id FROM u) AND actor <> 'system')
 INSERT INTO history (instance, seq, event, from_state, to_state, channel, client, at, actor)
@@ -220,6 +233,12 @@ export interface SessionChange {
 /** A sign-in that was not saved, as the session has ended or has another user by now. */
 export class SessionTaken extends Error {}
 
+/** Which of a journey's instances: only those on this version, or only those on any other. */
+export interface OnVersion {
+  version: number;
+  only: boolean;
+}
+
 export interface StoredEntry extends HistoryEntry {
   seq: number;
 }
@@ -269,9 +288,29 @@ export class Store {
     return rows[0]?.body ?? null;
   }
 
-  async insert(i: Instance, h: HistoryEntry): Promise<void> {
+  /**
+   * Stores a new instance. `key` is what the host gave to choose its version by; without one, it
+   * takes on that of the instance `from`, which led to it.
+   */
+  async insert(i: Instance, h: HistoryEntry, key: string | null = null, from: string | null = null): Promise<void> {
     await this.query(this.pool, INSERT, [i.id, i.journey, i.version, i.state, JSON.stringify(i.context), i.etag, i.final, i.outcome,
-      i.timerEvent, i.timerDue, h.event, h.from, h.to, h.channel, h.at, h.client, i.caller?.journey ?? null, i.caller?.id ?? null, i.session, h.actor]);
+      i.timerEvent, i.timerDue, h.event, h.from, h.to, h.channel, h.at, h.client, i.caller?.journey ?? null, i.caller?.id ?? null, i.session, h.actor, key, from]);
+  }
+
+  /** The share of a journey's candidate, as stored, and what is known of who a new instance is for. */
+  async choice(journey: string, version: number, from: string | null, session: string | null): Promise<{ share: number; key: string | null; user: string | null }> {
+    const [r] = await this.query<{ share: number | null; key: string | null; user_id: string | null }>(this.pool, CHOICE, [journey, version, from, session]);
+    return { share: r!.share ?? 0, key: r!.key, user: r!.user_id };
+  }
+
+  async addShare(journey: string, version: number, share: number, by: string, reason: string, at: string): Promise<void> {
+    await this.query(this.pool, 'INSERT INTO releases (journey, version, share, changed_by, reason, at) VALUES ($1, $2, $3, $4, $5, $6)',
+      [journey, version, share, by, reason, at]);
+  }
+
+  /** Every change to a candidate's share, as stored, the latest first. */
+  async shares(journey: string, version: number): Promise<{ share: number; by: string; reason: string; at: string }[]> {
+    return this.query(this.pool, 'SELECT share, changed_by AS by, reason, at FROM releases WHERE journey = $1 AND version = $2 ORDER BY id DESC', [journey, version]);
   }
 
   /** The stored session with this id, and the instance with this id and whose it is; null for each there is none of. */
@@ -431,8 +470,8 @@ export class Store {
   }
 
   /** Removes up to `limit` instances of a journey whose last event was before `before`; returns how many. */
-  async remove(journey: string, abandoned: boolean, before: string, now: number, limit: number): Promise<number> {
-    const rows = await this.query<{ id: string; etag: number }>(this.pool, REMOVE, [journey, before, abandoned, now, limit]);
+  async remove(journey: string, abandoned: boolean, before: string, now: number, limit: number, of: OnVersion | null = null): Promise<number> {
+    const rows = await this.query<{ id: string; etag: number }>(this.pool, REMOVE, [journey, before, abandoned, now, limit, of?.version ?? null, of?.only ?? null]);
     // Open streams hear of it as of any change, and find the instance gone.
     for (const r of rows) this.announce(`${r.id} ${r.etag + 1}`);
     await this.announceRemoved(rows.map((r) => r.id));
@@ -440,9 +479,9 @@ export class Store {
   }
 
   /** Up to `limit` instances that remove would take, with what it takes to redact them instead. */
-  async expired(journey: string, abandoned: boolean, before: string, now: number, limit: number): Promise<{ id: string; journey: string; version: number; etag: number; context: JsonObject }[]> {
+  async expired(journey: string, abandoned: boolean, before: string, now: number, limit: number, of: OnVersion | null = null): Promise<{ id: string; journey: string; version: number; etag: number; context: JsonObject }[]> {
     const rows = await this.query<{ id: string; version: number; etag: number; context: string }>(this.pool,
-      `SELECT i.id, i.version, i.etag, i.context FROM instances i WHERE ${EXPIRED} LIMIT $5`, [journey, before, abandoned, now, limit]);
+      `SELECT i.id, i.version, i.etag, i.context FROM instances i WHERE ${EXPIRED} LIMIT $5`, [journey, before, abandoned, now, limit, of?.version ?? null, of?.only ?? null]);
     return rows.map((r) => ({ id: r.id, journey, version: r.version, etag: r.etag, context: JSON.parse(r.context) as JsonObject }));
   }
 

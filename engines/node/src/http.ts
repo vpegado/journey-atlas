@@ -146,8 +146,10 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
     send(res, 200, { journeys });
   };
 
-  const getJourney: Handler = (_req, res, [id = '']) => {
-    const j = engine.journey(id);
+  const getJourney: Handler = async (req, res, [id = '']) => {
+    const version = new URL(req.url!, 'http://localhost').searchParams.get('version');
+    if (version !== null && !/^[1-9]\d{0,8}$/.test(version)) throw new Problem(400, 'bad-request', 'Bad request', 'version must be a whole number above 0');
+    const j = await engine.journeyVersion(id, version === null ? null : Number(version));
     send(res, 200, {
       id: j.id,
       name: j.name,
@@ -209,10 +211,13 @@ export function createHandler(engine: Engine, { defaultLocale, coverage = () => 
 
   const startInstance: Handler = async (req, res, [id = '']) => {
     const caller = await callerOf(req);
-    const journey = engine.journey(id);
-    const context = clientContext(journey, await readJson(req));
+    engine.journey(id);
+    const body = await readJson(req);
+    // What a client may set is for the version it gets to say.
+    const chosen = await engine.choose(id, caller ?? {});
+    const context = clientContext(chosen, body);
     const session = caller && (await engine.openSession(caller));
-    const instance = await engine.start(id, context, channelOf(req), clientOf(req), { session: session?.id ?? null });
+    const instance = await engine.start(id, context, channelOf(req), clientOf(req), { session: session?.id ?? null, key: caller?.key ?? null, chosen });
     await instanceResponse(req, res, instance, session, 201, { Location: `${basePath}/journeys/${id}/instances/${instance.id}` });
   };
 

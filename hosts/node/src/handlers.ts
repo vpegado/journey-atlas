@@ -138,9 +138,9 @@ const unreadByFolder = (messages: Message[]): JsonObject =>
 
 export class ServiceError extends Error {}
 
-let eraser: Engine['erase'] | null = null;
-/** Lets conformance.erase reach the engine, which starts after its handlers are made. */
-export const eraseWith = (engine: Engine): void => void (eraser = (target) => engine.erase(target));
+let atlas: Engine | null = null;
+/** Lets conformance.erase and conformance.release reach the engine, which starts after its handlers are made. */
+export const conformWith = (engine: Engine): void => void (atlas = engine);
 
 export const services: Record<string, Service> = {
   // The conformance suite's J-910: signs in whoever the form names, which only a test may do.
@@ -155,11 +155,18 @@ export const services: Record<string, Service> = {
     session?.signOut();
     return undefined;
   },
+  // The conformance suite's J-921: changes the share of the journey its context names, which only a test may do.
+  'conformance.release': async (ctx) => {
+    if (!atlas) throw new ServiceError('the engine has not started');
+    const { journey, share, by, reason } = ctx as { journey: string; share: number; by: string; reason: string };
+    const { changes, ...release } = await atlas.release(journey, { share, by, reason });
+    return { result: { ...release, changes: changes.map(({ at: _at, ...change }) => change) } };
+  },
   // The conformance suite's J-916: erases whoever its context names, which only a test may do.
   'conformance.erase': async (ctx) => {
-    if (!eraser) throw new ServiceError('the engine has not started');
+    if (!atlas) throw new ServiceError('the engine has not started');
     const target = typeof ctx.user === 'string' ? { user: ctx.user } : { instance: String(ctx.instance ?? '') };
-    return { result: (await eraser(target)) as unknown as JsonObject };
+    return { result: (await atlas.erase(target)) as unknown as JsonObject };
   },
   // Stand-in for the invoicing service.
   'invoices.send': async (ctx: JsonObject) => {

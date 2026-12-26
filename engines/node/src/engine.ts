@@ -3,10 +3,11 @@ import { transition } from 'xstate';
 import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
 import { redacted, withheldBy, withhold } from './marks.ts';
+import { storedShare, takesCandidate, WHOLE } from './releases.ts';
 import type { AppComponents, Schemas } from './schemas.ts';
 import { SessionTaken } from './store.ts';
 import type { Save, SessionChange, StoredEntry, StoredSession, Store, ToErase } from './store.ts';
-import type { AccessRequest, AccessRule, ActingSession, AnalyticsEvent, Call, Caller, Erasure, ErasureTarget, FallbackEvent, HistoryEntry, Instance, InstanceRef, Journey, Json, JsonObject, Provider, Registry, Retention, Session, SignIn, Then, Transition, ViewNode } from './types.ts';
+import type { AccessRequest, AccessRule, ActingSession, AnalyticsEvent, Call, Caller, Erasure, ErasureTarget, FallbackEvent, HistoryEntry, Instance, InstanceRef, Journey, Json, JsonObject, Provider, Registry, Release, Retention, Session, ShareChange, SignIn, Then, Transition, ViewNode } from './types.ts';
 import { deepMerge, getPath, isBlank, isPlainObject, setPath } from './util.ts';
 
 
@@ -61,6 +62,31 @@ interface Who {
   channel: string;
   client: string | null;
   actor: string | null;
+  /** The person its session is signed in as, when the step being saved is what signs them in. */
+  user?: string | null;
+}
+
+/** Who a new instance is for, which decides the version it starts on while its journey has a candidate. */
+export interface ReleasedTo {
+  /** What the host decides by, such as a device's id. */
+  key?: string | null;
+  user?: string | null;
+  session?: string | null;
+  /** The instance that leads to it, whose key it then has too. */
+  from?: string | null;
+}
+
+export interface StartOptions {
+  caller?: InstanceRef | null;
+  session?: string | null;
+  actor?: string | null;
+  /** What decides the version, when the journey has a candidate, in place of the session and its user. */
+  key?: string | null;
+  user?: string | null;
+  /** The instance that leads to this one. */
+  from?: string | null;
+  /** The version `choose` chose, when it was asked first. */
+  chosen?: Journey;
 }
 
 /** An event's `If-Match`, and what its transition is recorded with. */
@@ -190,6 +216,8 @@ export interface Preview {
 
 export interface EngineDeps {
   journeys: Map<string, Journey>;
+  /** The candidate versions beside them, by the journey's id. */
+  candidates?: Map<string, Journey>;
   store: Store;
   schemas: Schemas;
   copy: Copy;
@@ -234,6 +262,7 @@ function checkInput(type: string, value: Json): string | null {
 
 export class Engine {
   readonly journeys: Map<string, Journey>;
+  readonly candidates: Map<string, Journey>;
   private readonly store: Store;
   private readonly schemas: Schemas;
   private readonly copy: Copy;
@@ -250,6 +279,7 @@ export class Engine {
 
   constructor({
     journeys,
+    candidates = new Map(),
     store,
     schemas,
     copy,
@@ -263,6 +293,7 @@ export class Engine {
     onError = (error, what) => console.error(`journey-atlas: ${what}`, error),
   }: EngineDeps) {
     this.journeys = journeys;
+    this.candidates = candidates;
     this.store = store;
     this.schemas = schemas;
     this.copy = copy;
@@ -294,11 +325,26 @@ export class Engine {
     return j;
   }
 
-  // The definition an instance runs on: the loaded file if the version matches, else the stored
+  /** A version of a journey: its current one without a number. Throws 404 for one that was never loaded. */
+  async journeyVersion(id: string, version: number | null): Promise<Journey> {
+    const current = this.journey(id);
+    if (version === null || version === current.version) return current;
+    if (!this.loaded({ journey: id, version }) && !(await this.store.definition(id, version))) {
+      throw new Problem(404, 'not-found', 'Journey not found', `No version ${version} of ${id}`);
+    }
+    return this.load({ journey: id, version });
+  }
+
+  // The current version or the candidate, when it is that one.
+  private loaded({ journey, version }: Pick<Instance, 'journey' | 'version'>): Journey | null {
+    return [this.journeys.get(journey), this.candidates.get(journey)].find((j) => j?.version === version) ?? null;
+  }
+
+  // The definition an instance runs on: a loaded file if its version matches, else the stored
   // copy, which load() has read for every instance the engine hands out.
   definitionFor(instance: Instance): Journey {
-    const current = this.journeys.get(instance.journey);
-    if (current && current.version === instance.version) return current;
+    const loaded = this.loaded(instance);
+    if (loaded) return loaded;
     const journey = this.pinned.get(`${instance.journey}@${instance.version}`);
     if (!journey) throw new Error(`definition ${instance.journey}@${instance.version} is not loaded`);
     return journey;
@@ -306,8 +352,8 @@ export class Engine {
 
   // Reads and compiles the stored definition of an instance on an older version, once.
   private async load(instance: Pick<Instance, 'journey' | 'version'>): Promise<Journey> {
-    const current = this.journeys.get(instance.journey);
-    if (current && current.version === instance.version) return current;
+    const loaded = this.loaded(instance);
+    if (loaded) return loaded;
     const key = `${instance.journey}@${instance.version}`;
     let journey = this.pinned.get(key);
     if (!journey) {
@@ -319,6 +365,46 @@ export class Engine {
       this.pinned.set(key, journey);
     }
     return journey;
+  }
+
+  /**
+   * The version of a journey a new instance starts on: its candidate for the share of keys it is
+   * released to, otherwise the current one. The key is the host's own, or that of the instance that
+   * leads to this one, or else the user, or the session. Without any of them it is left to chance.
+   */
+  async choose(journeyId: string, { key = null, user = null, session = null, from = null }: ReleasedTo = {}): Promise<Journey> {
+    if (key !== null && (typeof key !== 'string' || !key)) throw new TypeError('a key is text, or null');
+    const current = this.journey(journeyId);
+    const candidate = this.candidates.get(journeyId);
+    if (!candidate) return current;
+    const known = await this.store.choice(journeyId, candidate.version, from, session);
+    const by = key ?? known.key ?? user ?? known.user ?? session ?? randomBytes(8).toString('hex');
+    return takesCandidate(journeyId, candidate.version, by, known.share) ? candidate : current;
+  }
+
+  /**
+   * Changes the share of new instances that start on a journey's candidate, at once and in every
+   * process; 0 stops it. Those already on it run on. Who changed it and why is kept.
+   */
+  async release(journeyId: string, { share, by, reason }: ShareChange): Promise<Release> {
+    const stored = storedShare(share);
+    for (const [name, value] of Object.entries({ by, reason })) {
+      if (typeof value !== 'string' || !value.trim()) throw new TypeError(`a change to a share needs ${name}, as text`);
+    }
+    const candidate = this.candidates.get(this.journey(journeyId).id);
+    if (!candidate) throw new Error(`${journeyId} has no candidate`);
+    await this.store.addShare(journeyId, candidate.version, stored, by, reason, new Date(this.clock()).toISOString());
+    return this.releaseOf(candidate);
+  }
+
+  /** The candidates loaded, with the share each has and how it came to it, by journey. */
+  releases(): Promise<Release[]> {
+    return Promise.all([...this.candidates.values()].sort((a, b) => (a.id < b.id ? -1 : 1)).map((c) => this.releaseOf(c)));
+  }
+
+  private async releaseOf({ id, version }: Journey): Promise<Release> {
+    const changes = (await this.store.shares(id, version)).map((c) => ({ ...c, share: (c.share * 100) / WHOLE }));
+    return { journey: id, current: this.journey(id).version, candidate: version, share: changes[0]?.share ?? 0, changes };
   }
 
   // Runs fn after every earlier call for the same instance, so events on one instance apply one at a time.
@@ -353,9 +439,14 @@ export class Engine {
    * before the transition that ends here is saved; it runs under the instance's row lock, so once.
    * When it cannot start, the instance still ends, without a next one, and the host hears why.
    */
-  private async startNext(journey: Journey, then: Then, context: JsonObject, session: string | null, who: Who): Promise<Instance['next']> {
+  private async startNext(journey: Journey, from: Instance, then: Then, context: JsonObject, who: Who): Promise<Instance['next']> {
     try {
-      const next = await this.start(then.journey, copyPaths(then.context, context, {}), who.channel, who.client, { session, actor: who.actor });
+      const next = await this.start(then.journey, copyPaths(then.context, context, {}), who.channel, who.client, {
+        session: from.session,
+        actor: who.actor,
+        user: who.user ?? null,
+        from: from.id,
+      });
       return { journey: next.journey, id: next.id };
     } catch (e) {
       this.onError(e, `${journey.id} could not go on to ${then.journey}`);
@@ -370,6 +461,8 @@ export class Engine {
         caller: { journey: caller.journey, id: caller.id },
         session: caller.session,
         actor: who.actor,
+        user: who.user ?? null,
+        from: caller.id,
       });
       return { journey: called.journey, id: called.id };
     } catch (e) {
@@ -428,16 +521,16 @@ export class Engine {
   /**
    * Starts an instance on a context the caller answers for: one from a client goes through
    * clientContext first. `session` is the one it belongs to, which openSession has stored, and
-   * `actor` who its start is recorded as, by default that session.
+   * `actor` who its start is recorded as, by default that session. See `choose` for its version.
    */
   async start(
     journeyId: string,
     initialContext: Json | undefined,
     channel: string,
     client: string | null = null,
-    { caller = null, session = null, actor = session }: { caller?: InstanceRef | null; session?: string | null; actor?: string | null } = {},
+    { caller = null, session = null, actor = session, key = null, user = null, from = null, chosen }: StartOptions = {},
   ): Promise<Instance> {
-    const journey = this.journey(journeyId);
+    const journey = chosen ?? (await this.choose(journeyId, { key, user, session, from }));
     const context = checkContext(journey, initialContext, 'initial context');
     const arrived = await this.arrive(journey, journey.initial, context);
     const now = this.clock();
@@ -459,7 +552,7 @@ export class Engine {
       session,
     };
     const entry: HistoryEntry = { event: 'start', from: null, to: instance.state, channel, client, actor, at };
-    await this.store.insert(instance, entry);
+    await this.store.insert(instance, entry, key, from);
     this.emit(journey, instance, entry);
     return instance;
   }
@@ -644,7 +737,8 @@ export class Engine {
     const arrived = await this.arrive(journey, this.decide(journey, target, context, after), context, optimistic);
     const rests = journey.states[arrived.state]!;
     if (optimistic && (rests.then || rests.call)) throw new NeedsLock();
-    const who: Who = { channel: opts.channel, client: opts.client ?? null, actor: session?.id ?? null };
+    const signedIn = change?.signIn && change.id === instance.session ? change.user : null;
+    const who: Who = { channel: opts.channel, client: opts.client ?? null, actor: session?.id ?? null, user: signedIn };
     try {
       const saved = await this.commit(journey, instance, event, arrived.state, arrived.context, who, (i, h) => save(i, h, change));
       return { ...saved, session: after };
@@ -701,15 +795,16 @@ export class Engine {
     event: string,
     target: string,
     context: JsonObject,
-    { channel, client, actor }: Who,
+    who: Who,
     save: Save,
   ): Promise<Saved> {
+    const { channel, client, actor } = who;
     const now = this.clock();
     const at = new Date(now).toISOString();
     let targetState = journey.states[target]!;
     let call: InstanceRef | null = null;
     if (targetState.call) {
-      call = await this.startCall(journey, instance, targetState.call, context, { channel, client, actor });
+      call = await this.startCall(journey, instance, targetState.call, context, who);
       if (!call) targetState = journey.states[targetState.call.onError]!;
     }
     const updated: Instance = {
@@ -722,7 +817,7 @@ export class Engine {
       ...this.timerFor(journey, targetState.name, now),
       call,
       // An instance that was called goes back to its caller instead of on.
-      next: targetState.then && !instance.caller ? await this.startNext(journey, targetState.then, context, instance.session, { channel, client, actor }) : instance.next,
+      next: targetState.then && !instance.caller ? await this.startNext(journey, instance, targetState.then, context, who) : instance.next,
     };
     const entry: HistoryEntry = { event, from: instance.state, to: targetState.name, channel, client, actor, at };
     await save(updated, entry);
@@ -768,11 +863,14 @@ export class Engine {
   async retain(sessionKeepMs?: number): Promise<boolean> {
     const now = this.clock();
     let more = false;
-    for (const journey of this.journeys.values()) {
+    for (const journey of [...this.journeys.values(), ...this.candidates.values()]) {
       if (!journey.retention) continue;
+      // A candidate's own rules apply to the instances on it, and the current version's to all others.
+      const candidate = this.candidates.get(journey.id);
+      const of = candidate ? { version: candidate.version, only: journey === candidate } : null;
       for (const kind of ['finished', 'abandoned'] as const) {
         const { after, redact } = journey.retention[kind];
-        const expired = [journey.id, kind === 'abandoned', new Date(now - after).toISOString(), now, RETENTION_BATCH] as const;
+        const expired = [journey.id, kind === 'abandoned', new Date(now - after).toISOString(), now, RETENTION_BATCH, of] as const;
         const done = redact ? await this.redactAll(journey, await this.store.expired(...expired), now) : await this.store.remove(...expired);
         more ||= done === RETENTION_BATCH;
       }
@@ -834,9 +932,10 @@ export class Engine {
     return { ...done, kept };
   }
 
-  // As for the rest of retention, the journey as loaded now decides; one no longer loaded still does for its own.
+  // As for the rest of retention, the journey as loaded now decides, a candidate for the instances on
+  // it; one no longer loaded still does for its own.
   private async keepOf(i: Pick<Instance, 'journey' | 'version'>): Promise<Retention['keep']> {
-    return (this.journeys.get(i.journey) ?? (await this.load(i))).retention?.keep ?? null;
+    return (this.loaded(i) ?? this.journeys.get(i.journey) ?? (await this.load(i))).retention?.keep ?? null;
   }
 
   // The erasures that were postponed, or cut short, and can be done now. True when there may be more.
@@ -943,13 +1042,19 @@ export class Engine {
       actions,
       links: {
         self: { href: base },
-        journey: { href: `${this.basePath}/journeys/${journey.id}` },
+        journey: { href: this.journeyHref(journey) },
         history: { href: `${base}/history` },
         ...(instance.next ? { next: { href: this.hrefOf(instance.next) } } : {}),
         ...(instance.call ? { call: { href: this.hrefOf(instance.call) } } : {}),
         ...(instance.final && instance.caller ? { return: { href: this.hrefOf(instance.caller) } } : {}),
       },
     };
+  }
+
+  // Names the version when it is not the current one, whose stages and states may be others.
+  private journeyHref({ id, version }: Journey): string {
+    const current = this.journeys.get(id);
+    return `${this.basePath}/journeys/${id}${current && current.version !== version ? `?version=${version}` : ''}`;
   }
 
   private hrefOf({ journey, id }: InstanceRef): string {

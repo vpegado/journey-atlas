@@ -12,6 +12,8 @@ import java.util.Map;
 record Config(
         int port,
         List<Path> journeyDirs,
+        /** Candidate versions of those journeys; see "Gradual release" in engines/README.md. */
+        List<Path> candidateDirs,
         List<Path> copyFiles,
         Path schemaDir,
         String databaseUrl,
@@ -40,6 +42,7 @@ record Config(
         return new Config(
                 Integer.parseInt(env.getOrDefault("PORT", "4003")),
                 list(root, env.getOrDefault("JOURNEY_DIRS", "journeys")),
+                list(root, env.getOrDefault("CANDIDATE_DIRS", "")),
                 list(root, env.getOrDefault("COPY_FILES", "copy/catalog.json")),
                 root.resolve(env.getOrDefault("SCHEMA_DIR", "schemas/components")),
                 // Through the socket file of engines/postgres.sh, which is cheaper than TCP.

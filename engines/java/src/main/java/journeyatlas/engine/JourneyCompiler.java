@@ -390,6 +390,23 @@ final class JourneyCompiler {
         return errors;
     }
 
+    /** A candidate stands beside the loaded version of a journey: at the same path, with a version of its own that is to replace it. */
+    static List<String> candidateErrors(Journey candidate, Map<String, Journey> journeys) {
+        Journey current = journeys.get(candidate.id());
+        if (current == null) return List.of("is a candidate for a journey that is not loaded");
+        List<String> errors = new ArrayList<>();
+        if (candidate.version() <= current.version()) errors.add("version: must be above the current version, " + current.version());
+        if (!candidate.path().equals(current.path())) errors.add("path: must be the current version's, \"" + current.path() + "\"");
+        return errors;
+    }
+
+    /** How a journey goes on to others and calls them, checked against those given. */
+    static List<String> linkErrors(Journey journey, Map<String, Journey> journeys) {
+        List<String> errors = new ArrayList<>(thenErrors(journey, journeys));
+        errors.addAll(callErrors(journey, journeys));
+        return errors;
+    }
+
     /** A journey's path must not be another journey's path or id, or one of the two would never be found. */
     static List<String> pathErrors(Journey journey, Map<String, Journey> journeys) {
         List<String> errors = new ArrayList<>();

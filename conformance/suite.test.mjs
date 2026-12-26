@@ -1658,6 +1658,68 @@ test('a finished instance that must be kept is erased once its time has passed, 
   await goneWithin(body, 3500);
 });
 
+// Changing a share is for a host's own code, so J-921 does it from a side effect.
+const release = async (share, by = 'kim', reason = 'A test') => fire((await start('J-921', { journey: 'J-919', share, by, reason })).body, 'release');
+
+test('new instances start on a candidate only once it has a share, and those on it run on when it is stopped', async () => {
+  const before = await start('J-919', { name: 'Kim' });
+  assert.equal(before.body.version, 1);
+  assert.equal(before.body.links.journey.href, '/journeys/J-919');
+  // What a client may set is for the version it gets to say.
+  expectProblem(await start('J-919', { note: 'x' }), 422, 'invalid-context');
+
+  const all = await release(100, 'kim', 'Everyone');
+  expectState(all, 200, 'ask');
+  const { changes, ...now } = all.body.context.result;
+  assert.deepEqual(now, { journey: 'J-919', current: 1, candidate: 2, share: 100 });
+  assert.deepEqual(changes[0], { share: 100, by: 'kim', reason: 'Everyone' });
+  const on = await start('J-919', { note: 'x' });
+  assert.equal(on.body.version, 2);
+  // An instance that started before stays on its version.
+  expectState(await fire(before.body, 'finish'), 200, 'done');
+
+  const stopped = await release(0, 'robin', 'Enough');
+  assert.deepEqual(stopped.body.context.result.changes.slice(0, 2), [{ share: 0, by: 'robin', reason: 'Enough' }, { share: 100, by: 'kim', reason: 'Everyone' }]);
+  assert.equal((await start('J-919')).body.version, 1);
+  const running = await fire(on.body, 'finish');
+  expectState(running, 200, 'check');
+  assert.equal(running.body.version, 2);
+});
+
+test('an instance on another version than the current one links to that version of its journey', async () => {
+  await release(100);
+  const { body } = await start('J-919');
+  await release(0);
+  assert.equal(body.links.journey.href, '/journeys/J-919?version=2');
+  const theirs = await call('GET', body.links.journey.href);
+  assert.equal(theirs.body.version, 2);
+  assert.deepEqual(theirs.body.stages.map((s) => s.id), ['ask', 'check']);
+  const current = await call('GET', '/journeys/J-919');
+  assert.equal(current.body.version, 1);
+  assert.deepEqual(current.body.stages.map((s) => s.id), ['ask']);
+  assert.deepEqual((await call('GET', '/journeys/J-919?version=1')).body, current.body);
+  expectProblem(await call('GET', '/journeys/J-919?version=9'), 404, 'not-found');
+  for (const version of ['0', 'x', '-1', '']) expectProblem(await call('GET', `/journeys/J-919?version=${version}`), 400, 'bad-request');
+});
+
+test('without a session or a key, a share is left to chance', async () => {
+  await release(50);
+  const started = await Promise.all(Array.from({ length: 60 }, () => start('J-919')));
+  await release(0);
+  const candidates = started.filter((s) => s.body.version === 2).length;
+  // Outside this once in more than a million runs.
+  assert.ok(candidates > 10 && candidates < 50, `${candidates} of 60`);
+});
+
+test('a share is a percentage with at most two decimals, and its change needs a name and a reason', async () => {
+  for (const [share, by, reason] of [[101], [-1], [0.123], [5, ''], [5, 'kim', ' ']]) {
+    expectProblem(await release(share, by, reason), 502, 'invoke-failed');
+  }
+  assert.equal((await release(0.25)).body.context.result.share, 0.25);
+  assert.equal((await release(0)).body.context.result.share, 0);
+  expectProblem(await fire((await start('J-921', { journey: 'J-900', share: 5, by: 'kim', reason: 'x' })).body, 'release'), 502, 'invoke-failed');
+});
+
 test('a fallback step pauses the timer for at most FALLBACK_PAUSE_MAX_MS', async () => {
   // J-900 expires after 2 s. Paused at once, it would expire 4 s (the suite's limit) plus 2 s later.
   const t0 = Date.now();

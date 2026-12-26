@@ -10,14 +10,14 @@ import type { CopyCatalog } from './copy.ts';
 import { Engine } from './engine.ts';
 import { createHandler } from './http.ts';
 import type { Identify, JourneyHandler, OnSignIn } from './http.ts';
-import { callErrors, compileJourney, pathErrors, thenErrors, tierErrors } from './journeys.ts';
+import { candidateErrors, compileJourney, linkErrors, pathErrors, tierErrors } from './journeys.ts';
 import { parseAppComponents, Schemas } from './schemas.ts';
 import { Store } from './store.ts';
 import type { AccessRule, AnalyticsEvent, Guard, Journey, Json, Provider, Registry, Service } from './types.ts';
 import { isPlainObject } from './util.ts';
 
 export { clientContext, Engine, ownInstances, PreconditionFailed, Problem, etagOf } from './engine.ts';
-export type { DrawOptions, Fallback, FireOptions, Representation, Stepped } from './engine.ts';
+export type { DrawOptions, Fallback, FireOptions, ReleasedTo, Representation, StartOptions, Stepped } from './engine.ts';
 export type { AppComponents, Downgrade } from './schemas.ts';
 export { parseAppComponents } from './schemas.ts';
 export { createHandler, MEDIA_TYPE } from './http.ts';
@@ -41,6 +41,11 @@ export interface JourneySource {
 export interface Definitions {
   /** Journey definitions, as their JSON files hold them, or each with its source. */
   journeys: Iterable<unknown>;
+  /**
+   * Candidate versions of journeys above, at most one of each, given as they are. They are checked
+   * as strictly, and get no new instances until `engine.release` gives them a share. Default none.
+   */
+  candidates?: Iterable<unknown>;
   /** The host design system's component schemas, as their JSON files hold them. */
   components: Iterable<unknown>;
   /** Copy catalogs, merged in order: a later one's key replaces an earlier one's. */
@@ -55,6 +60,8 @@ export interface Definitions {
 
 export interface Compiled {
   journeys: Map<string, Journey>;
+  /** The candidates, by the journey's id. */
+  candidates: Map<string, Journey>;
   schemas: Schemas;
   copy: Copy;
   registry: Registry;
@@ -72,22 +79,40 @@ export function compile(definitions: Definitions, { defaultLocale = 'en' }: { de
   const copy = new Copy(catalog, defaultLocale);
   const registry: Registry = { guards: definitions.guards ?? {}, services: definitions.services ?? {}, providers: definitions.providers ?? {} };
   const errors = [...schemas.errors, ...catalog.errors];
-  const journeys = new Map<string, Journey>();
-  let i = 0;
-  for (const entry of definitions.journeys) {
-    const { source, definition } = isSource(entry) ? entry : { source: `journey #${i}`, definition: entry };
-    i++;
-    const result = compileJourney(definition as Json, { schemas, copy, registry });
-    errors.push(...result.errors.map((e) => `${source}: ${e}`));
-    if (result.journey) {
-      if (journeys.has(result.journey.id)) errors.push(`${source}: journey ${result.journey.id} is defined twice`);
-      journeys.set(result.journey.id, result.journey);
+  const read = (entries: Iterable<unknown>, what: string) => {
+    const journeys = new Map<string, Journey>();
+    let i = 0;
+    for (const entry of entries) {
+      const { source, definition } = isSource(entry) ? entry : { source: `${what} #${i}`, definition: entry };
+      i++;
+      const result = compileJourney(definition as Json, { schemas, copy, registry });
+      errors.push(...result.errors.map((e) => `${source}: ${e}`));
+      if (result.journey) {
+        if (journeys.has(result.journey.id)) errors.push(`${source}: ${what} ${result.journey.id} is defined twice`);
+        journeys.set(result.journey.id, result.journey);
+      }
+    }
+    return journeys;
+  };
+  const journeys = read(definitions.journeys, 'journey');
+  const candidates = read(definitions.candidates ?? [], 'candidate');
+  for (const journey of journeys.values()) {
+    errors.push(...[...tierErrors(journey), ...pathErrors(journey, journeys), ...linkErrors(journey, journeys)].map((e) => `${journey.id}: ${e}`));
+  }
+  for (const candidate of candidates.values()) {
+    errors.push(...[...tierErrors(candidate), ...candidateErrors(candidate, journeys), ...linkErrors(candidate, journeys)].map((e) => `${candidate.id} candidate: ${e}`));
+  }
+  // Every version chooses its own, so each may lead to the candidates of others too.
+  if (candidates.size) {
+    const released = new Map([...journeys, ...candidates]);
+    for (const [of, label] of [[journeys, ''], [candidates, ' candidate']] as const) {
+      for (const journey of of.values()) {
+        const before = linkErrors(journey, journeys);
+        errors.push(...linkErrors(journey, released).filter((e) => !before.includes(e)).map((e) => `${journey.id}${label}: with the candidates, ${e}`));
+      }
     }
   }
-  for (const journey of journeys.values()) {
-    errors.push(...[...tierErrors(journey), ...pathErrors(journey, journeys), ...thenErrors(journey, journeys), ...callErrors(journey, journeys)].map((e) => `${journey.id}: ${e}`));
-  }
-  return { journeys, schemas, copy, registry, errors };
+  return { journeys, candidates, schemas, copy, registry, errors };
 }
 
 /** Thrown by createEngine when a journey does not validate. */
@@ -199,6 +224,8 @@ export interface Unreachable {
   journey: string;
   state: string;
   components: string[];
+  /** Whether it is a step of the journey's candidate, not of its current version. */
+  candidate: boolean;
 }
 
 /**
@@ -210,14 +237,13 @@ export interface Unreachable {
 export function unreachable(compiled: Compiled, channel: string, components: string[]): Unreachable[] {
   const app = parseAppComponents(components.join(',')) ?? new Map();
   const out: Unreachable[] = [];
-  for (const id of [...compiled.journeys.keys()].sort()) {
-    const journey = compiled.journeys.get(id)!;
+  for (const journey of [...compiled.journeys.values(), ...compiled.candidates.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : a.version - b.version))) {
     if (!journey.channels.includes(channel)) continue;
     for (const name of Object.keys(journey.states).sort()) {
       const view = journey.states[name]!.view;
       if (!view) continue;
       const lacking = compiled.schemas.missing(compiled.schemas.fit(view, app), app);
-      if (lacking.length) out.push({ journey: id, state: name, components: lacking });
+      if (lacking.length) out.push({ journey: journey.id, state: name, components: lacking, candidate: journey === compiled.candidates.get(journey.id) });
     }
   }
   return out;
@@ -228,14 +254,14 @@ export async function createEngine(options: EngineOptions): Promise<AtlasEngine>
   if (!options.identify && !options.open) throw new Error('choose who may reach an instance: pass identify, which turns sessions on, or open: true to let anyone; see "Sessions and access" in engines/README.md');
   if (options.identify && options.open) throw new Error('pass either identify or open: true, not both');
   if (!options.identify && (options.access || options.healthAccess || options.onSignIn)) throw new Error('access, healthAccess and onSignIn need identify, which turns sessions on');
-  const { journeys, schemas, copy, registry, errors } = compile(options, options);
+  const { journeys, candidates, schemas, copy, registry, errors } = compile(options, options);
   if (errors.length) throw new JourneyValidationError(errors);
 
   if (options.install ?? true) {
     const setup = new Store(options.databaseUrl, 1);
     try {
       await setup.migrate();
-      for (const j of journeys.values()) {
+      for (const j of [...journeys.values(), ...candidates.values()]) {
         if (await setup.saveDefinition(j.id, j.version, JSON.stringify(j.raw))) {
           logger.warn(`${j.id} v${j.version} changed without a version bump; running instances now use the new definition`);
         }
@@ -248,6 +274,7 @@ export async function createEngine(options: EngineOptions): Promise<AtlasEngine>
   const store = new Store(options.databaseUrl, options.poolSize ?? 10);
   const engine = new Engine({
     journeys,
+    candidates,
     store,
     schemas,
     copy,

@@ -19,7 +19,7 @@ export function releaseOrder(compiled: Compiled, supported: Supported): string[]
   for (const [platform, app] of Object.entries(supported.platforms).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     for (const step of unreachable(compiled, platform, app.components)) {
       if (supported.accepted?.[`${step.journey}.${step.state}`] !== undefined) continue;
-      errors.push(`${step.journey} ${step.state} on ${platform}: the oldest supported app (${app.oldest}) cannot draw ${step.components.join(', ')}, `
+      errors.push(`${step.journey}${step.candidate ? ' candidate' : ''} ${step.state} on ${platform}: the oldest supported app (${app.oldest}) cannot draw ${step.components.join(', ')}, `
         + 'even with a downgrade; wait for the apps, or accept the fallback in supported.json');
     }
   }

@@ -4,7 +4,7 @@ defmodule JourneyAtlas.Engine do
   analytics live here; `JourneyAtlas.Instance` runs one `gen_statem` per instance and calls
   `apply_event/4` and `fire_timer/1`, so events on one instance apply one at a time.
   """
-  alias JourneyAtlas.{Copy, Instance, Journeys, Marks, Problem, Schemas, Store, Util}
+  alias JourneyAtlas.{Copy, Instance, Journeys, Marks, Problem, Releases, Schemas, Store, Util}
 
   @runtime {__MODULE__, :runtime}
   @pinned :journey_atlas_pinned
@@ -25,36 +25,25 @@ defmodule JourneyAtlas.Engine do
       providers: Keyword.get(defs, :providers, %{})
     }
 
-    {journeys, errors} =
-      defs
-      |> Keyword.get(:journeys, [])
-      |> Enum.with_index()
-      |> Enum.reduce({%{}, schema_errors ++ copy_errors}, fn {entry, i}, {journeys, errors} ->
-        {source, raw} =
-          case entry do
-            {source, raw} when is_binary(source) -> {source, raw}
-            raw -> {"journey ##{i}", raw}
-          end
+    {journeys, errors} = read(Keyword.get(defs, :journeys, []), "journey", {schemas, catalog, registry}, schema_errors ++ copy_errors)
+    {candidates, errors} = read(Keyword.get(defs, :candidates, []), "candidate", {schemas, catalog, registry}, errors)
 
-        case Journeys.compile(raw, schemas, catalog, registry) do
-          {:ok, j} ->
-            dup =
-              if Map.has_key?(journeys, j.id),
-                do: ["#{source}: journey #{j.id} is defined twice"],
-                else: []
-
-            {Map.put(journeys, j.id, j), errors ++ dup}
-
-          {:error, errs} ->
-            {journeys, errors ++ Enum.map(errs, &"#{source}: #{&1}")}
-        end
-      end)
+    links = fn j, all -> Journeys.then_errors(j, all) ++ Journeys.call_errors(j, all) end
+    # Every version chooses its own, so each may lead to the candidates of others too.
+    released = Map.merge(journeys, candidates)
+    with_candidates = fn j -> for e <- links.(j, released) -- links.(j, journeys), do: "with the candidates, #{e}" end
 
     errors =
       errors ++
         for {_, j} <- Enum.sort(journeys),
-            e <- Journeys.tier_errors(j) ++ Journeys.path_errors(j, journeys) ++ Journeys.then_errors(j, journeys) ++ Journeys.call_errors(j, journeys),
+            e <- Journeys.tier_errors(j) ++ Journeys.path_errors(j, journeys) ++ links.(j, journeys) ++ with_candidates.(j),
             do: "#{j.id}: #{e}"
+
+    errors =
+      errors ++
+        for {_, c} <- Enum.sort(candidates),
+            e <- Journeys.tier_errors(c) ++ Journeys.candidate_errors(c, journeys) ++ links.(c, journeys) ++ with_candidates.(c),
+            do: "#{c.id} candidate: #{e}"
 
     options = %{
       default_locale: Keyword.get(opts, :default_locale, "en"),
@@ -83,9 +72,32 @@ defmodule JourneyAtlas.Engine do
            schemas: schemas,
            catalog: catalog,
            registry: registry,
-           journeys: journeys
+           journeys: journeys,
+           candidates: candidates
          })},
       else: {:error, errors}
+  end
+
+  # Compiles definitions, each with its source or not, to {by id, errors so far}.
+  defp read(entries, what, {schemas, catalog, registry}, errors) do
+    entries
+    |> Enum.with_index()
+    |> Enum.reduce({%{}, errors}, fn {entry, i}, {journeys, errors} ->
+      {source, raw} =
+        case entry do
+          {source, raw} when is_binary(source) -> {source, raw}
+          raw -> {"#{what} ##{i}", raw}
+        end
+
+      case Journeys.compile(raw, schemas, catalog, registry) do
+        {:ok, j} ->
+          dup = if Map.has_key?(journeys, j.id), do: ["#{source}: #{what} #{j.id} is defined twice"], else: []
+          {Map.put(journeys, j.id, j), errors ++ dup}
+
+        {:error, errs} ->
+          {journeys, errors ++ Enum.map(errs, &"#{source}: #{&1}")}
+      end
+    end)
   end
 
   @doc "Makes the runtime the one this node serves."
@@ -100,7 +112,7 @@ defmodule JourneyAtlas.Engine do
 
   @doc "Stores every journey version, so instances keep the version they started on."
   def save_definitions(runtime) do
-    for j <- Map.values(runtime.journeys) do
+    for j <- Map.values(runtime.journeys) ++ Map.values(runtime.candidates) do
       if Store.save_definition(j.id, j.version, JSON.encode!(j.raw)) do
         require Logger
 
@@ -132,15 +144,32 @@ defmodule JourneyAtlas.Engine do
     Map.get(journeys(), id) || raise Problem.new(404, "not-found", "Journey not found", "No journey \"#{id}\"")
   end
 
-  @doc "The definition an instance runs on: the loaded file if the version matches, else the stored copy."
+  @doc "A version of a journey: its current one for nil. Raises 404 for one that was never loaded."
+  def journey_version!(id, version) do
+    current = journey!(id)
+
+    cond do
+      version in [nil, current.version] -> current
+      loaded(%{journey: id, version: version}) || Store.definition(id, version) -> definition_for(%{journey: id, version: version})
+      true -> raise Problem.new(404, "not-found", "Journey not found", "No version #{version} of #{id}")
+    end
+  end
+
+  # The current version or the candidate, when it is that one.
+  defp loaded(%{journey: id, version: version}) do
+    rt = runtime()
+    Enum.find([rt.journeys[id], rt.candidates[id]], &(&1 != nil and &1.version == version))
+  end
+
+  @doc "The definition an instance runs on: a loaded file if its version matches, else the stored copy."
   def definition_for(%{journey: id, version: version}) do
     rt = runtime()
 
-    case Map.get(rt.journeys, id) do
-      %{version: ^version} = j ->
+    case loaded(%{journey: id, version: version}) do
+      %{} = j ->
         j
 
-      _ ->
+      nil ->
         case :ets.lookup(@pinned, {id, version}) do
           [{_, j}] ->
             j
@@ -160,19 +189,72 @@ defmodule JourneyAtlas.Engine do
     end
   end
 
+  ## Gradual release
+
+  @doc """
+  The version of a journey a new instance starts on: its candidate for the share of keys it is
+  released to, otherwise the current one. The key is the host's own, `:key`, or that of the instance
+  that leads to this one, `:from`, or else the `:user`, or the `:session`. Without any of them it is
+  left to chance.
+  """
+  def choose(journey_id, opts \\ []) do
+    unless opts[:key] == nil or (is_binary(opts[:key]) and opts[:key] != ""), do: raise(ArgumentError, "a key is text, or nil")
+    current = journey!(journey_id)
+
+    case runtime().candidates[journey_id] do
+      nil ->
+        current
+
+      candidate ->
+        {share, key, user} = Store.choice(journey_id, candidate.version, opts[:from], opts[:session])
+        by = opts[:key] || key || opts[:user] || user || opts[:session] || Base.encode16(:crypto.strong_rand_bytes(8))
+        if Releases.takes_candidate?(journey_id, candidate.version, by, share), do: candidate, else: current
+    end
+  end
+
+  @doc """
+  Changes the share of new instances that start on a journey's candidate, at once and on every node:
+  `release("J-014", share: 5, by: "kim", reason: "First try")`. The share is in percent, with at most
+  two decimals, and 0 stops the candidate. Those already on it run on. Who changed it and why is
+  kept. Returns the release, as `releases/0` does.
+  """
+  def release(journey_id, change) do
+    share = Releases.stored_share(change[:share])
+
+    for name <- [:by, :reason], not is_binary(change[name]) or String.trim(change[name]) == "",
+        do: raise(ArgumentError, "a change to a share needs #{name}, as text")
+
+    candidate = runtime().candidates[journey!(journey_id).id] || raise ArgumentError, "#{journey_id} has no candidate"
+    :ok = Store.add_share(journey_id, candidate.version, share, change[:by], change[:reason], iso(now()))
+    release_of(candidate)
+  end
+
+  @doc """
+  The candidates loaded, by journey, with the share each has and how it came to it:
+  `%{journey, current, candidate, share, changes: [%{share, by, reason, at}]}`, the latest change first.
+  """
+  def releases, do: for({_, candidate} <- Enum.sort(runtime().candidates), do: release_of(candidate))
+
+  defp release_of(%{id: id, version: version}) do
+    changes = for c <- Store.shares(id, version), do: %{c | share: Releases.percent(c.share)}
+    share = if changes == [], do: 0, else: hd(changes).share
+    %{journey: id, current: journey!(id).version, candidate: version, share: share, changes: changes}
+  end
+
   ## Instances
 
   @doc """
   Starts an instance on a context the caller answers for: one from a client goes through
   `client_context!/2` first.
 
-  Options: `:session`, the session it belongs to, which `open_session!/1` has stored; and `:actor`,
-  who its start is recorded as, by default that session.
+  Options: `:session`, the session it belongs to, which `open_session!/1` has stored; `:actor`,
+  who its start is recorded as, by default that session; and `:key`, `:user` and `:from`, which
+  `choose/2` takes, or `:chosen`, the version it chose.
   """
   def start(journey_id, context, channel, client \\ nil, opts \\ []) do
     session = Keyword.get(opts, :session)
     actor = Keyword.get(opts, :actor, session)
-    journey = journey!(journey_id)
+    journey = opts[:chosen] || choose(journey_id, opts)
     context = check_context!(journey, context, "initial context")
 
     {state_name, context} =
@@ -203,7 +285,7 @@ defmodule JourneyAtlas.Engine do
       )
 
     entry = %{event: "start", from: nil, to: instance.state, channel: channel, client: client, actor: actor, at: at, at_ms: now}
-    :ok = Store.insert(instance, entry)
+    :ok = Store.insert(instance, entry, opts[:key], opts[:from])
     emit(journey, instance, entry)
     # A journey that has just started is active; one that is already finished needs no process.
     unless instance.final, do: {:ok, _} = Instance.started(instance)
@@ -442,14 +524,17 @@ defmodule JourneyAtlas.Engine do
     now = now()
 
     done =
-      for journey <- Map.values(journeys()), journey.retention != nil, kind <- [:finished, :abandoned] do
+      for journey <- Map.values(journeys()) ++ Map.values(runtime().candidates), journey.retention != nil, kind <- [:finished, :abandoned] do
+        # A candidate's own rules apply to the instances on it, and the current version's to all others.
+        candidate = runtime().candidates[journey.id]
+        of = if candidate, do: {candidate.version, candidate.version == journey.version}, else: {nil, nil}
         rule = journey.retention[kind]
         before = iso(now - rule.after)
         abandoned = kind == :abandoned
 
         if rule.redact,
-          do: journey.id |> Store.expired(abandoned, before, now, @retention_batch) |> Enum.count(&redact(&1, journey, now)),
-          else: journey.id |> Store.remove(abandoned, before, now, @retention_batch) |> gone()
+          do: journey.id |> Store.expired(abandoned, before, now, @retention_batch, of) |> Enum.count(&redact(&1, journey, now)),
+          else: journey.id |> Store.remove(abandoned, before, now, @retention_batch, of) |> gone()
       end
 
     more = erase_due(now)
@@ -520,10 +605,10 @@ defmodule JourneyAtlas.Engine do
     %{erased: gone(gone), linked: linked, kept: kept}
   end
 
-  # As for the rest of retention, the journey as loaded now decides; one no longer loaded still does
-  # for its own.
+  # As for the rest of retention, the journey as loaded now decides, a candidate for the instances on
+  # it; one no longer loaded still does for its own.
   defp keep_of(i) do
-    journey = journeys()[i.journey] || definition_for(i)
+    journey = loaded(i) || journeys()[i.journey] || definition_for(i)
     journey.retention && journey.retention.keep
   end
 
@@ -619,7 +704,8 @@ defmodule JourneyAtlas.Engine do
              {:ok, target, context, change} <- run_invoke(tr, candidate, session),
              session = after_change(session, change),
              {:ok, target, context} <- arrive(journey, decide(journey, target, context, session), context),
-             who = %{channel: opts.channel, client: Map.get(opts, :client), actor: get_in(opts, [:session, :id])},
+             signed_in = if(change && change.sign_in && change.id == Map.get(instance, :session), do: change.user),
+             who = %{channel: opts.channel, client: Map.get(opts, :client), actor: get_in(opts, [:session, :id]), user: signed_in},
              {:ok, updated} <- commit(journey, instance, event, target, context, who, change) do
           {:ok, updated, session}
         end
@@ -840,7 +926,7 @@ defmodule JourneyAtlas.Engine do
     end
   end
 
-  # who: the channel, client and actor the transition is recorded with. change: what to save about the
+  # who: the channel, client and actor the transition is recorded with, and the user it signs in, if any. change: what to save about the
   # session with it, or nil.
   defp commit(journey, instance, event, target, context, who, change \\ nil) do
     now = now()
@@ -853,7 +939,7 @@ defmodule JourneyAtlas.Engine do
     # An instance that was called goes back to its caller instead of on.
     next =
       if target_state.then && Map.get(instance, :caller) == nil,
-        do: start_next(journey, target_state.then, context, Map.get(instance, :session), who),
+        do: start_next(journey, instance, target_state.then, context, who),
         else: Map.get(instance, :next)
 
     updated =
@@ -894,8 +980,15 @@ defmodule JourneyAtlas.Engine do
   # Starts the journey a final state goes on to, with its initial context taken from this one's,
   # before the transition that ends here is saved. When it cannot start, the instance still ends,
   # without a next one, and the reason is logged.
-  defp start_next(journey, then, context, session, who) do
-    next = start(then.journey, copy_paths(then.context, context, %{}), who.channel, who.client, session: session, actor: who.actor)
+  defp start_next(journey, from, then, context, who) do
+    next =
+      start(then.journey, copy_paths(then.context, context, %{}), who.channel, who.client,
+        session: Map.get(from, :session),
+        actor: who.actor,
+        user: Map.get(who, :user),
+        from: from.id
+      )
+
     %{journey: next.journey, id: next.id}
   rescue
     e ->
@@ -911,7 +1004,9 @@ defmodule JourneyAtlas.Engine do
       start(call.journey, copy_paths(call.context, context, %{}), who.channel, who.client,
         caller: %{journey: caller.journey, id: caller.id},
         session: Map.get(caller, :session),
-        actor: who.actor
+        actor: who.actor,
+        user: Map.get(who, :user),
+        from: caller.id
       )
 
     %{journey: called.journey, id: called.id}
@@ -1105,7 +1200,7 @@ defmodule JourneyAtlas.Engine do
       "actions" => actions,
       "links" => %{
         "self" => %{"href" => base},
-        "journey" => %{"href" => "#{rt.base_path}/journeys/#{journey.id}"},
+        "journey" => %{"href" => journey_href(rt, journey)},
         "history" => %{"href" => "#{base}/history"}
       }
       |> Map.merge(link(rt, "next", Map.get(instance, :next)))
@@ -1302,6 +1397,12 @@ defmodule JourneyAtlas.Engine do
       {errors, {:ok, journey}} -> {:error, errors ++ then_errors.(journey)}
       {errors, {:error, more}} -> {:error, errors ++ more}
     end
+  end
+
+  # Names the version when it is not the current one, whose stages and states may be others.
+  defp journey_href(rt, %{id: id, version: version}) do
+    current = rt.journeys[id]
+    "#{rt.base_path}/journeys/#{id}" <> if(current && current.version != version, do: "?version=#{version}", else: "")
   end
 
   defp link(_rt, _name, nil), do: %{}

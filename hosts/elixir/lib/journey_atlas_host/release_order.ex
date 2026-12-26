@@ -15,7 +15,7 @@ defmodule JourneyAtlasHost.ReleaseOrder do
         {:ok, steps} = JourneyAtlas.unreachable(engine_options, platform, app["components"]),
         step <- steps,
         not Map.has_key?(accepted, "#{step.journey}.#{step.state}") do
-      "#{step.journey} #{step.state} on #{platform}: the oldest supported app (#{app["oldest"]}) cannot draw " <>
+      "#{step.journey}#{if step.candidate, do: " candidate"} #{step.state} on #{platform}: the oldest supported app (#{app["oldest"]}) cannot draw " <>
         "#{Enum.join(step.components, ", ")}, even with a downgrade; wait for the apps, or accept the fallback in supported.json"
     end
   end

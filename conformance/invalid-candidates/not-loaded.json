@@ -1,0 +1,90 @@
+{
+  "$expect": "J-999 candidate: is a candidate for a journey that is not loaded",
+  "id": "J-999",
+  "name": "Gradual release fixture",
+  "version": 2,
+  "tier": "supporting",
+  "channels": [
+    "web"
+  ],
+  "locales": [
+    "en"
+  ],
+  "context": {
+    "name": {},
+    "note": {}
+  },
+  "startContext": [
+    "name",
+    "note"
+  ],
+  "stages": [
+    {
+      "id": "ask",
+      "states": [
+        "ask"
+      ]
+    },
+    {
+      "id": "check",
+      "states": [
+        "check"
+      ]
+    }
+  ],
+  "machine": {
+    "initial": "ask",
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "finish"
+              }
+            }
+          }
+        },
+        "on": {
+          "finish": "check"
+        }
+      },
+      "check": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "finish"
+              }
+            }
+          }
+        },
+        "on": {
+          "finish": "done"
+        }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success"
+      }
+    }
+  }
+}

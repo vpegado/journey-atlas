@@ -657,6 +657,18 @@ defmodule JourneyAtlas.Journeys do
 
   def tier_errors(_journey), do: []
 
+  @doc "A candidate stands beside the loaded version of a journey: at the same path, with a version of its own that is to replace it."
+  def candidate_errors(candidate, journeys) do
+    case journeys[candidate.id] do
+      nil ->
+        ["is a candidate for a journey that is not loaded"]
+
+      current ->
+        if(candidate.version > current.version, do: [], else: ["version: must be above the current version, #{current.version}"]) ++
+          if(candidate.path == current.path, do: [], else: ["path: must be the current version's, \"#{current.path}\""])
+    end
+  end
+
   @doc "A journey's path must not be another journey's path or id, or one of the two would never be found."
   def path_errors(journey, journeys) do
     for {_, other} <- Enum.sort(journeys), other.id != journey.id, reduce: [] do

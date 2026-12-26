@@ -21,6 +21,7 @@ import journeyatlas.engine.Guard;
 import journeyatlas.engine.JourneyAtlas;
 import journeyatlas.engine.Json;
 import journeyatlas.engine.Provider;
+import journeyatlas.engine.Release;
 import journeyatlas.engine.Service;
 import journeyatlas.engine.ServiceException;
 import journeyatlas.engine.SessionGuard;
@@ -138,11 +139,17 @@ final class Handlers {
             },
             "mail.discard", ctx -> map("mail", map("draft", null)));
 
-    /** Set once the engine has started, which is after its handlers are made, for conformance.erase. */
+    /** Set once the engine has started, which is after its handlers are made, for conformance.erase and conformance.release. */
     static volatile JourneyAtlas engine;
 
     /** The conformance suite's J-910: signs in whoever the form names, which only a test may do. */
     private static final Map<String, Service> CONFORMANCE_SERVICES = Map.of(
+            // J-921: changes the share of the journey its context names, which only a test may do.
+            "conformance.release", ctx -> {
+                Release r = engine.release((String) ctx.get("journey"), ((Number) ctx.get("share")).doubleValue(), (String) ctx.get("by"), (String) ctx.get("reason"));
+                return map("result", map("journey", r.journey(), "current", r.current(), "candidate", r.candidate(), "share", r.share(), "changes",
+                        r.changes().stream().map(c -> map("share", c.share(), "by", c.by(), "reason", c.reason())).toList()));
+            },
             // J-916: erases whoever its context names, which only a test may do.
             "conformance.erase", ctx -> {
                 Erasure done = ctx.get("user") instanceof String user ? engine.eraseUser(user) : engine.eraseInstance((String) ctx.get("instance"));

@@ -9,6 +9,8 @@ export const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../..
 export interface Config {
   port: number;
   journeyDirs: string[];
+  /** Candidate versions of those journeys; see "Gradual release" in engines/README.md. */
+  candidateDirs: string[];
   copyFiles: string[];
   schemaDir: string;
   databaseUrl: string;
@@ -48,6 +50,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   return {
     port: Number(env.PORT ?? 4001),
     journeyDirs: list(env.JOURNEY_DIRS ?? 'journeys'),
+    candidateDirs: list(env.CANDIDATE_DIRS ?? ''),
     copyFiles: list(env.COPY_FILES ?? 'copy/catalog.json'),
     schemaDir: fromRoot(env.SCHEMA_DIR ?? 'schemas/components'),
     // Through the socket file of engines/postgres.sh, which is cheaper than TCP.

@@ -1,0 +1,83 @@
+{
+  "id": "J-920",
+  "name": "Leads to a gradual release fixture",
+  "version": 1,
+  "tier": "supporting",
+  "channels": [
+    "web"
+  ],
+  "locales": [
+    "en"
+  ],
+  "context": {
+    "name": {},
+    "who": {},
+    "level": {},
+    "signedIn": {}
+  },
+  "startContext": [
+    "name",
+    "who"
+  ],
+  "machine": {
+    "initial": "ask",
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Notice@1",
+          "props": {
+            "tone": "info",
+            "message": {
+              "key": "j900.done"
+            },
+            "action": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "call"
+              }
+            }
+          }
+        },
+        "on": {
+          "call": "calling",
+          "finish": "done",
+          "sign-in": {
+            "target": "done",
+            "invoke": "conformance.signIn"
+          }
+        }
+      },
+      "calling": {
+        "call": {
+          "journey": "J-919",
+          "context": {
+            "name": "name"
+          },
+          "on": {
+            "success": {
+              "target": "ask"
+            }
+          },
+          "onError": "failed"
+        }
+      },
+      "failed": {
+        "type": "final",
+        "outcome": "failure"
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success",
+        "then": {
+          "journey": "J-919",
+          "context": {
+            "name": "name"
+          }
+        }
+      }
+    }
+  }
+}

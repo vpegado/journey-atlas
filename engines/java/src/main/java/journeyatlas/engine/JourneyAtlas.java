@@ -90,9 +90,34 @@ public final class JourneyAtlas implements AutoCloseable {
      * @param owner whose the instance is, so they can reach it with sessions on; null for no one
      */
     public Started start(String journeyId, Map<String, Object> context, String channel, Caller owner) throws SQLException {
-        String session = owner == null ? null : engine.openSession(owner).id();
-        Instance instance = engine.start(journeyId, context, new Engine.Who(channel, null, session), null, session);
+        return start(journeyId, context, channel, owner, owner == null ? null : owner.key());
+    }
+
+    /**
+     * As above, with what decides the version it starts on while the journey has a candidate, such as a
+     * device's id, in place of the owner's own key, user or session.
+     */
+    public Started start(String journeyId, Map<String, Object> context, String channel, Caller owner, String key) throws SQLException {
+        Session session = owner == null ? null : engine.openSession(owner);
+        String id = session == null ? null : session.id();
+        Engine.ReleasedTo to = new Engine.ReleasedTo(key, session == null ? null : session.user(), id, null);
+        Instance instance = engine.start(engine.choose(journeyId, to), context, new Engine.Who(channel, null, id), null, to);
         return new Started(instance.journey(), instance.id(), basePath() + "/journeys/" + instance.journey() + "/instances/" + instance.id());
+    }
+
+    /**
+     * Changes the share of new instances that start on a journey's candidate, at once and in every process.
+     * Those already on it run on. Who changed it and why is kept.
+     *
+     * @param share in percent, from 0, which stops the candidate, to 100, with at most two decimals
+     */
+    public Release release(String journeyId, double share, String by, String reason) throws SQLException {
+        return engine.release(journeyId, share, by, reason);
+    }
+
+    /** The candidates loaded, with the share each has and how it came to it, by journey. */
+    public List<Release> releases() throws SQLException {
+        return engine.releases();
     }
 
     /**
@@ -169,6 +194,7 @@ public final class JourneyAtlas implements AutoCloseable {
 
     public static final class Builder {
         private final List<Object> journeys = new ArrayList<>();
+        private final List<Object> candidates = new ArrayList<>();
         private final List<Object> components = new ArrayList<>();
         private final List<Object> copy = new ArrayList<>();
         private final Map<String, Guard> guards = new LinkedHashMap<>();
@@ -201,6 +227,15 @@ public final class JourneyAtlas implements AutoCloseable {
         /** Journey definitions, as parsed JSON, or as {@link Source}. */
         public Builder journeys(List<?> definitions) {
             journeys.addAll(definitions);
+            return this;
+        }
+
+        /**
+         * Candidate versions of the journeys, at most one of each, given as they are. They are checked as
+         * strictly, and get no new instances until {@link JourneyAtlas#release} gives them a share. Default none.
+         */
+        public Builder candidates(List<?> definitions) {
+            candidates.addAll(definitions);
             return this;
         }
 
@@ -410,8 +445,11 @@ public final class JourneyAtlas implements AutoCloseable {
             return compile().errors();
         }
 
-        /** A step an app cannot draw, even with every downgrade: the components it lacks after fitting. */
-        public record Unreachable(String journey, String state, List<String> components) {}
+        /**
+         * A step an app cannot draw, even with every downgrade: the components it lacks after fitting, and
+         * whether it is a step of the journey's candidate, not of its current version.
+         */
+        public record Unreachable(String journey, String state, List<String> components, boolean candidate) {}
 
         /**
          * The steps an app with these components, such as "Button@1", would get as a fallback, sorted by
@@ -423,14 +461,16 @@ public final class JourneyAtlas implements AutoCloseable {
             Map<String, java.util.Set<Integer>> app = Schemas.parseAppComponents(String.join(",", components));
             if (app == null) app = Map.of();
             List<Unreachable> out = new ArrayList<>();
-            for (String id : c.journeys().keySet().stream().sorted().toList()) {
-                Journey journey = c.journeys().get(id);
+            List<Journey> all = new ArrayList<>(c.journeys().values());
+            all.addAll(c.candidates().values());
+            all.sort(java.util.Comparator.comparing(Journey::id).thenComparing(Journey::version));
+            for (Journey journey : all) {
                 if (!journey.channels().contains(channel)) continue;
                 for (String name : journey.states().keySet().stream().sorted().toList()) {
                     Map<String, Object> view = journey.states().get(name).view();
                     if (view == null) continue;
                     List<String> lacking = c.schemas().missing(c.schemas().fit(view, app), app);
-                    if (!lacking.isEmpty()) out.add(new Unreachable(id, name, lacking));
+                    if (!lacking.isEmpty()) out.add(new Unreachable(journey.id(), name, lacking, journey == c.candidates().get(journey.id())));
                 }
             }
             return out;
@@ -441,7 +481,28 @@ public final class JourneyAtlas implements AutoCloseable {
             return compile().journeys().keySet().stream().sorted().toList();
         }
 
-        record Compiled(Map<String, Journey> journeys, Schemas schemas, Copy copy, Registry registry, List<String> errors) {}
+        private static List<String> withCandidates(Journey journey, Map<String, Journey> journeys, Map<String, Journey> all) {
+            List<String> before = JourneyCompiler.linkErrors(journey, journeys);
+            return JourneyCompiler.linkErrors(journey, all).stream().filter(e -> !before.contains(e)).map(e -> "with the candidates, " + e).toList();
+        }
+
+        /** Compiles definitions, by journey id, adding what is wrong with them to errors. */
+        private static Map<String, Journey> read(JourneyCompiler compiler, List<Object> entries, String what, List<String> errors) {
+            Map<String, Journey> compiled = new LinkedHashMap<>();
+            for (int i = 0; i < entries.size(); i++) {
+                Object entry = entries.get(i);
+                String source = entry instanceof Source s ? s.source() : what + " #" + i;
+                JourneyCompiler.Result r = compiler.compile(entry instanceof Source s ? s.definition() : entry);
+                r.errors().forEach(e -> errors.add(source + ": " + e));
+                if (r.journey() != null) {
+                    if (compiled.containsKey(r.journey().id())) errors.add(source + ": " + what + " " + r.journey().id() + " is defined twice");
+                    compiled.put(r.journey().id(), r.journey());
+                }
+            }
+            return compiled;
+        }
+
+        record Compiled(Map<String, Journey> journeys, Map<String, Journey> candidates, Schemas schemas, Copy copy, Registry registry, List<String> errors) {}
 
         Compiled compile() {
             Schemas schemas = new Schemas(components);
@@ -450,24 +511,26 @@ public final class JourneyAtlas implements AutoCloseable {
             JourneyCompiler compiler = new JourneyCompiler(schemas, catalog, registry);
             List<String> errors = new ArrayList<>(schemas.errors);
             errors.addAll(catalog.errors);
-            Map<String, Journey> compiled = new LinkedHashMap<>();
-            for (int i = 0; i < journeys.size(); i++) {
-                Object entry = journeys.get(i);
-                String source = entry instanceof Source s ? s.source() : "journey #" + i;
-                JourneyCompiler.Result r = compiler.compile(entry instanceof Source s ? s.definition() : entry);
-                r.errors().forEach(e -> errors.add(source + ": " + e));
-                if (r.journey() != null) {
-                    if (compiled.containsKey(r.journey().id())) errors.add(source + ": journey " + r.journey().id() + " is defined twice");
-                    compiled.put(r.journey().id(), r.journey());
-                }
-            }
+            Map<String, Journey> compiled = read(compiler, journeys, "journey", errors);
+            Map<String, Journey> released = read(compiler, candidates, "candidate", errors);
             for (Journey journey : compiled.values()) {
                 JourneyCompiler.tierErrors(journey).forEach(e -> errors.add(journey.id() + ": " + e));
                 JourneyCompiler.pathErrors(journey, compiled).forEach(e -> errors.add(journey.id() + ": " + e));
-                JourneyCompiler.thenErrors(journey, compiled).forEach(e -> errors.add(journey.id() + ": " + e));
-                JourneyCompiler.callErrors(journey, compiled).forEach(e -> errors.add(journey.id() + ": " + e));
+                JourneyCompiler.linkErrors(journey, compiled).forEach(e -> errors.add(journey.id() + ": " + e));
             }
-            return new Compiled(compiled, schemas, catalog, registry, errors);
+            for (Journey candidate : released.values()) {
+                JourneyCompiler.tierErrors(candidate).forEach(e -> errors.add(candidate.id() + " candidate: " + e));
+                JourneyCompiler.candidateErrors(candidate, compiled).forEach(e -> errors.add(candidate.id() + " candidate: " + e));
+                JourneyCompiler.linkErrors(candidate, compiled).forEach(e -> errors.add(candidate.id() + " candidate: " + e));
+            }
+            if (!released.isEmpty()) {
+                // Every version chooses its own, so each may lead to the candidates of others too.
+                Map<String, Journey> all = new LinkedHashMap<>(compiled);
+                all.putAll(released);
+                compiled.values().forEach(j -> withCandidates(j, compiled, all).forEach(e -> errors.add(j.id() + ": " + e)));
+                released.values().forEach(j -> withCandidates(j, compiled, all).forEach(e -> errors.add(j.id() + " candidate: " + e)));
+            }
+            return new Compiled(compiled, released, schemas, catalog, registry, errors);
         }
 
         /** Validates the journeys, prepares the database and starts the timer sweeper. */
@@ -485,13 +548,15 @@ public final class JourneyAtlas implements AutoCloseable {
             }
             Store store = new Store(databaseUrl);
             if (install) {
-                for (Journey j : c.journeys().values()) {
+                List<Journey> versions = new ArrayList<>(c.journeys().values());
+                versions.addAll(c.candidates().values());
+                for (Journey j : versions) {
                     if (store.saveDefinition(j.id(), j.version(), Json.write(j.raw()))) {
                         log.warn("{} v{} changed without a version bump; running instances now use the new definition", j.id(), j.version());
                     }
                 }
             }
-            Engine engine = new Engine(c.journeys(), store, c.schemas(), c.copy(), c.registry(),
+            Engine engine = new Engine(c.journeys(), c.candidates(), store, c.schemas(), c.copy(), c.registry(),
                     new Engine.Options(invokeTimeout.toMillis(), basePath, defaultLocale, analytics, coverage, inspector, fallbackPauseMax.toMillis(),
                             identify, access == null ? Access::own : access, healthAccess == null ? req -> false : healthAccess,
                             onSignIn == null ? (req, session) -> Map.of() : onSignIn));

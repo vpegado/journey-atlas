@@ -23,7 +23,7 @@ defmodule JourneyAtlas do
   use Supervisor
   alias JourneyAtlas.{Engine, Store}
 
-  @definitions [:journeys, :components, :copy, :guards, :services, :providers]
+  @definitions [:journeys, :candidates, :components, :copy, :guards, :services, :providers]
 
   @doc """
   Validates and compiles journeys against the host's definitions, without a database: use it in
@@ -41,7 +41,8 @@ defmodule JourneyAtlas do
 
   @doc """
   The steps an app with these components, such as `"Button@1"`, would get as a fallback, even with
-  every downgrade: `{:ok, [%{journey, state, components}]}`, sorted by journey and state, or
+  every downgrade: `{:ok, [%{journey, state, components, candidate}]}`, sorted by journey and state, where
+  `candidate` says whether it is a step of the journey's candidate, or
   `{:error, errors}` when the definitions do not validate. Only journeys that list the channel are
   checked. Hosts use it to keep a journey from reaching apps that cannot draw it.
   """
@@ -52,8 +53,7 @@ defmodule JourneyAtlas do
       app = JourneyAtlas.Schemas.parse_app_components(Enum.join(components, ",")) || %{}
 
       steps =
-        for id <- runtime.journeys |> Map.keys() |> Enum.sort(),
-            journey = runtime.journeys[id],
+        for journey <- Enum.sort_by(Map.values(runtime.journeys) ++ Map.values(runtime.candidates), &{&1.id, &1.version}),
             channel in journey.channels,
             name <- journey.states |> Map.keys() |> Enum.sort(),
             view = journey.states[name].view,
@@ -65,7 +65,7 @@ defmodule JourneyAtlas do
                 app
               ),
             lacking != [],
-            do: %{journey: id, state: name, components: lacking}
+            do: %{journey: journey.id, state: name, components: lacking, candidate: runtime.journeys[journey.id].version != journey.version}
 
       {:ok, steps}
     end
@@ -79,6 +79,9 @@ defmodule JourneyAtlas do
 
     * `:journeys` - journey definitions as decoded JSON, or as `{source, definition}`, where
       source prefixes the definition's validation errors
+    * `:candidates` - candidate versions of journeys above, at most one of each, given as they are.
+      They are checked as strictly, and get no new instances until `JourneyAtlas.Engine.release/2`
+      gives them a share. Default none
     * `:components` - the host design system's component schemas, as decoded JSON
     * `:copy` - copy catalogs, merged in order
     * `:guards` - `fn context -> boolean end`, by name, or `fn context, session -> boolean end`. The
@@ -102,7 +105,8 @@ defmodule JourneyAtlas do
     * `:inspector` - whether to serve `GET /journeys/:id/definition` and
       `POST /journeys/:id/states/:state/preview`, which show how journeys work inside. Default false
     * `:identify` - turns sessions on: `fn conn -> %{session: id, user: id | nil} | nil end`, who a
-      request comes from, or nil without a valid session. See "Sessions and access" in
+      request comes from, or nil without a valid session. A `:key` too, such as a device's id, decides
+      which version of a journey they start on while a candidate is released gradually. See "Sessions and access" in
       engines/README.md. Required, unless `:open` is true
     * `:open` - in place of `:identify`, true lets anyone who can reach the API read and act on any
       instance, as for a demo, or behind something else that decides who may. There is no default: a

@@ -37,17 +37,24 @@ if [ "$engine" = elixir ]; then (cd "$dir" && mix deps.get >/dev/null && mix com
 mkdir -p "$work/schemas" && cp "$root"/schemas/components/*.json "$root"/conformance/schemas/*.json "$work/schemas/"
 export SCHEMA_DIR="$work/schemas"
 
-# Validation: the real journeys pass, and every fixture in conformance/invalid fails with its expected message.
+# Validation: the real journeys pass, and every fixture in conformance/invalid fails with its expected
+# message, as does every one in conformance/invalid-candidates as a candidate beside them.
 export COPY_FILES="copy/catalog.json:conformance/copy.json"
+all="journeys:conformance/journeys"
 failures=0
-if ! out=$(cd "$dir" && JOURNEY_DIRS="journeys:conformance/journeys" "${validate[@]}" 2>&1); then
+if ! out=$(cd "$dir" && JOURNEY_DIRS="$all" CANDIDATE_DIRS=conformance/candidates "${validate[@]}" 2>&1); then
   echo "✖ validation: the conformance journeys should be valid"; echo "$out" | sed 's/^/    /'; failures=$((failures + 1))
 fi
-for fixture in "$root"/conformance/invalid/*.json; do
-  name="$(basename "$fixture" .json)"
+for fixture in "$root"/conformance/invalid/*.json "$root"/conformance/invalid-candidates/*.json; do
+  name="$(basename "$(dirname "$fixture")")/$(basename "$fixture" .json)"
+  name="${name#invalid/}"
   expect="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))["$expect"])' "$fixture")"
   mkdir -p "$work/invalid/$name" && cp "$fixture" "$work/invalid/$name/"
-  if out=$(cd "$dir" && JOURNEY_DIRS="$work/invalid/$name" "${validate[@]}" 2>&1); then
+  case "$name" in
+    invalid-candidates/*) journeys="$all" candidates="$work/invalid/$name" ;;
+    *) journeys="$work/invalid/$name" candidates="" ;;
+  esac
+  if out=$(cd "$dir" && JOURNEY_DIRS="$journeys" CANDIDATE_DIRS="$candidates" "${validate[@]}" 2>&1); then
     echo "✖ validation: $name was accepted"; failures=$((failures + 1))
   elif ! grep -qF -- "$expect" <<< "$out"; then
     echo "✖ validation: $name failed without \"$expect\""; echo "$out" | sed 's/^/    /'; failures=$((failures + 1))
@@ -57,7 +64,8 @@ for fixture in "$root"/conformance/invalid/*.json; do
 done
 
 export PORT="$port"
-export JOURNEY_DIRS="journeys:conformance/journeys"
+export JOURNEY_DIRS="$all"
+export CANDIDATE_DIRS="conformance/candidates"
 export COPY_FILES="copy/catalog.json:conformance/copy.json"
 if [ -n "${POSTGRES_URL:-}" ]; then
   admin "CREATE DATABASE $db"

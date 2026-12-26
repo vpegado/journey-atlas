@@ -24,6 +24,7 @@ The three hosts in [`hosts/`](../hosts/) read the same environment variables. Pa
 | --- | --- | --- |
 | `PORT` | per engine | HTTP port |
 | `JOURNEY_DIRS` | `journeys` | Colon-separated folders of journey files (`*.json`) |
+| `CANDIDATE_DIRS` | none | Colon-separated folders of candidate versions of those journeys, for [gradual release](#gradual-release) |
 | `COPY_FILES` | `copy/catalog.json` | Colon-separated copy catalog files, merged in order |
 | `SCHEMA_DIR` | `schemas/components` | Folder of component schemas |
 | `DATABASE_URL` | `postgres://atlas@localhost/atlas_<engine>?host=<repository>/engines/.postgres` | Postgres database. The engine creates its tables. As in libpq, a `host` parameter that starts with `/` is the folder of a Unix socket file, which replaces the host: cheaper than TCP on the same machine. `postgres://atlas@localhost:5432/atlas_<engine>` connects over TCP |
@@ -67,6 +68,7 @@ At startup an engine loads every journey and validates it. Any error stops the e
 - `startContext`, when present, is not a list of context paths, or names a path whose first key the journey's `context` does not declare. See [Starting context](#starting-context).
 - `retention`, when present, does not say what happens to both `finished` and `abandoned` instances, has an `after` or a `keepAtLeast.for` that is not a duration above zero, a `do` other than `delete` and `redact`, `redact` without `data`, a `keepAtLeast` without a `reason`, longer than `after`, or on `abandoned`. See [Retention](#retention) and [Erasure](#erasure).
 - A `golden` journey has no `data` or no `retention`. `"data": {}` says that nothing is about a person. Only the loaded files are checked, so instances on an older version run on.
+- A candidate is for a journey that is not loaded, has a version that is not above the current one's or another `path`, or does not fit the journeys it leads to or those that lead to it. It must pass everything else in this list too. See [Gradual release](#gradual-release).
 - A state's example has the same name as one of the journey's.
 - An `anyState` timer's `after` is not an ISO 8601 duration made of weeks, days, hours, minutes and seconds, or its `pausesOnFallback` is not `true` or `false`.
 - A `health` block, when present, names a dimension other than the five below, a metric that is not in the catalogue or that measures another dimension, has thresholds that are not numbers or are in the wrong order for the metric's direction, or leaves out a dimension.
@@ -76,6 +78,39 @@ At startup an engine loads every journey and validates it. Any error stops the e
 A major version may say how its props become the version before, in `downgrade`: `to`, the major before; `rename`, from its prop names to the old ones; `drop`, props the old version does not have; and `values`, enum values mapped to ones the old version takes. Or `{ "none": "<why>" }` when it cannot be done. The engine refuses at startup a downgrade whose `to` is not the major before, that names a prop the version does not have or an enum value the prop does not take, or that drops an action, a `bind` or a required text prop, since those change what the person sees or does. See [Fitting the view to the app](#fitting-the-view-to-the-app).
 
 Every journey version an engine loads is also stored in the database. An instance runs on the version it started on for its whole life, even after the file moves to a newer version.
+
+### Gradual release
+
+A new version of a journey applies to every new instance as soon as its file replaces the old one. To try it on a share of people first, a host loads it as a *candidate* beside the current version, at most one for each journey: `candidates` in Node, `:candidates` in Elixir, `candidates()` in Java, and the files in `CANDIDATE_DIRS` for the hosts here. It is a whole journey file, with the same `id` and `path` and a higher `version`, and is validated as strictly as the current one, also against the oldest supported apps.
+
+A candidate gets no new instances until the host's own code gives it a share. There is no endpoint for it: who may do it is the host's to decide.
+
+| Engine | Change the share | See the candidates |
+| --- | --- | --- |
+| Node | `await atlas.engine.release('J-014', { share: 5, by: 'kim', reason: 'First try' })` | `await atlas.engine.releases()` |
+| Elixir | `JourneyAtlas.Engine.release("J-014", share: 5, by: "kim", reason: "First try")` | `JourneyAtlas.Engine.releases()` |
+| Java | `atlas.release("J-014", 5, "kim", "First try")` | `atlas.releases()` |
+
+- **The share** is a percentage from 0 to 100, with at most two decimals. It is kept in the database, so a change applies at once in every engine process. `by` and `reason` are required, and every change is kept with its time: `{ "journey", "current", "candidate", "share", "changes": [ { "share", "by", "reason", "at" } ] }`, the latest first.
+- **Stopping** a candidate is giving it the share 0. Only new instances are affected: those already on it run on, also once its file is gone.
+- **Who gets it.** The same person gets the same version every time while the share stays, in any session and from any engine. Raising the share only adds people, and lowering it only takes people away. The next candidate is given to other people first.
+- **What a person is known by** is the first there is of: the `key` the host gives; the user; the session. A host gives a key as `key` from `identify`, or when its own code starts an instance, such as a device's id for people who are not signed in. An instance without any of them, as with sessions off, gets its version by chance.
+- **Someone who signs in** may get another version the next time they start, as they are then known by their user. An instance never changes version.
+- **`then` and `call`.** The journey that is started chooses its own version, for the same person: by the key the first instance was started with, if any, and otherwise by its session's user. Since any version can then lead to any other, validation checks every combination.
+- **What a client may set** at the start is what the version it gets lists in its [`startContext`](#starting-context). An app that sends a value only the candidate takes is refused with `422 invalid-context` by the current version, so add the path to the current version first.
+- **Retention and erasure** follow the candidate's own `retention` for the instances on it, and the current version's for all others.
+- **Copy** is not versioned with the journey: a changed text reaches everyone at once. To release new copy gradually, give it new keys, and use them in the candidate.
+
+**When it is good enough,** move the file into the place of the current one, unchanged and with the same version number. Its instances run on, and everyone starts on it. When it is not, set its share to 0 and take the file away. Do not use its version number again: a share belongs to a journey and a version, and another file with that number would take over both the share and the running instances.
+
+**How a version is chosen,** which every engine must do alike: take the SHA-256 of `<journey id>@<candidate version>:<key>` in UTF-8, read its first four bytes as an unsigned big-endian number, and take the remainder after division by 10 000. The instance starts on the candidate when that is below the share times 100. For `J-014@13:kim`, that is 1910, so Kim gets version 13 once the share is above 19.1 %.
+
+```
+releases (id, journey, version, share, changed_by, reason, at)
+instances.release_key: the key the host gave, if any
+```
+
+`share` is stored in hundredths of a percent, and the last row for a candidate counts. The engine reads it each time a journey with a candidate starts; other journeys cost nothing more.
 
 ### Starting context
 
@@ -127,7 +162,7 @@ A journey says in `retention` how long its instances are kept after their last e
 - **To clients both are gone.** Every request for the instance is `404 not-found`, and an open [change stream](#changes) is sent a new version, so a client that reads it again finds out.
 - **Callers.** When an abandoned instance was [called](#calling-another-journey), its caller goes on to the call's `onError`, recorded as `return:removed`. An ended one is kept until its caller has taken its outcome.
 - **Health** still counts them. For a deleted instance the engine keeps its journey and version, outcome, times, first channel and fallbacks in the table `past_instances`, without its id. The times are exact, so they could be matched with an analytics log that has the id.
-- **The journey as loaded now decides**, also for instances on older versions, so a new time applies to those already there. Redacting removes what that version marks and what the instance's own does. A journey that is no longer loaded removes nothing: keep its file until its instances are gone.
+- **The journey as loaded now decides**, also for instances on older versions, so a new time applies to those already there. Instances on a loaded [candidate](#gradual-release) follow the candidate. Redacting removes what that version marks and what the instance's own does. A journey that is no longer loaded removes nothing: keep its file until its instances are gone.
 
 A journey without `retention` keeps its instances for good, as does an engine that does not sweep timers. The sweeper looks every `RETENTION_POLL_MS`, and takes up to 500 of each kind and journey at a time, between looking for timers. Nothing else is removed: analytics logs, backups and what side effects have sent elsewhere are the host's to clean.
 
@@ -269,7 +304,7 @@ The response is the new state's representation.
 | `fallback` | Only when the app cannot draw the step: `{ "reason": "update", "components": ["Form@4"] }`, with `view` `null`. See [Fallback steps](#fallback-steps) |
 | `context` | The instance's context, without the [sensitive values](#personal-and-sensitive-data) the view does not name |
 | `actions` | Available transitions, each `{ "method": "POST", "href": … }` |
-| `links` | `self`, `journey` and `history`, and `next` once the instance has [gone on to another journey](#going-on-to-another-journey), `call` while it waits for a [journey it called](#calling-another-journey), and `return` once a called instance has ended |
+| `links` | `self`, `journey`, which names the instance's version when that is not the current one, as in `/journeys/J-014?version=13`, and `history`, and `next` once the instance has [gone on to another journey](#going-on-to-another-journey), `call` while it waits for a [journey it called](#calling-another-journey), and `return` once a called instance has ended |
 
 An action is listed when its guard passes on the current context and for the session that reads the step. If the current view has input fields, a guarded action is listed anyway, because the submitted values decide the guard, and it is checked again when the event arrives. Final states, call states and fallback steps have no actions.
 
@@ -315,7 +350,7 @@ A preview shows a fallback the same way, with its actions, since it has no insta
 | Method and path | Result |
 | --- | --- |
 | `GET /journeys` | `{ "journeys": [ { "id", "name", "path", "version", "links" } ] }` |
-| `GET /journeys/{id}` | Journey summary: `id`, `name`, `path`, `version`, `tier`, `channels`, `locales`, `initial`, `states`, `stages`, `links`. `stages` lists the journey's stages in order, each `{ "id", "states" }`, with `enter` as `{ "event", "values" }` when it has one, and is `[]` without stages |
+| `GET /journeys/{id}` | Journey summary, of the current version, or with `?version=` of any version that has been loaded, and `404 not-found` for others: `id`, `name`, `path`, `version`, `tier`, `channels`, `locales`, `initial`, `states`, `stages`, `links`. `stages` lists the journey's stages in order, each `{ "id", "states" }`, with `enter` as `{ "event", "values" }` when it has one, and is `[]` without stages |
 | `POST /journeys/{id}/instances` | Starts an instance. Optional body: initial context, holding only what the journey's [`startContext`](#starting-context) lists. `201`, `Location`, representation |
 | `GET /journeys/{id}/instances/{iid}` | Representation |
 | `POST /journeys/{id}/instances/{iid}/events/{event}` | Applies an event, as above |
@@ -406,7 +441,7 @@ history.actor: the session that acted, or "system" for a timer
 
 The engine's own functions, such as `start` and `fire`, do not check access: a host that calls them answers for who it acts for. To start an instance for someone, such as when a bank's monitoring asks a customer about a payment, it gives the session and user the instance is for: `openSession` and then `start` with the `session` in Node, `open_session!/1` and `start/5` in Elixir, and `JourneyAtlas.start` with a `Caller` in Java.
 
-**In the hosts here**, `SESSIONS` chooses. With `tokens`, a host issues its own, below. With `gateway`, its `identify` trusts a `Journey-Session` header signed with `SESSION_SECRET`, as a gateway that has checked the person's token would send. The header is `<payload>.<signature>`: the payload is base64url without padding of `{ "session": "…", "user": "…", "exp": 1798146000 }`, with `user` left out while the session is anonymous and `exp` in seconds since 1970, and the signature is the hexadecimal HMAC-SHA-256 of the payload as sent. [`hosts/web`](../hosts/web/README.md#signing-in-with-openid-connect) can be that gateway, and is a worked example with OpenID Connect. Either way, `/health` is open only with `INSPECTOR`.
+**In the hosts here**, `SESSIONS` chooses. With `tokens`, a host issues its own, below. With `gateway`, its `identify` trusts a `Journey-Session` header signed with `SESSION_SECRET`, as a gateway that has checked the person's token would send. The header is `<payload>.<signature>`: the payload is base64url without padding of `{ "session": "…", "user": "…", "exp": 1798146000 }`, with `user` left out while the session is anonymous, an optional `key` for [gradual release](#gradual-release), and `exp` in seconds since 1970, and the signature is the hexadecimal HMAC-SHA-256 of the payload as sent. [`hosts/web`](../hosts/web/README.md#signing-in-with-openid-connect) can be that gateway, and is a worked example with OpenID Connect. Either way, `/health` is open only with `INSPECTOR`.
 
 #### Tokens
 
@@ -733,6 +768,10 @@ J-910 and J-911, in [`conformance/journeys`](../conformance/journeys), check sig
 ### Side effect for J-916
 
 J-916, in [`conformance/journeys`](../conformance/journeys/J-916.json), checks [erasure](#erasure), only in the conformance suite: `conformance.erase` erases the user in `user`, or without one the instance in `instance`, whoever asks, and returns `{ "result": <the answer> }`.
+
+### Side effect for J-921
+
+J-921, in [`conformance/journeys`](../conformance/journeys/J-921.json), checks [gradual release](#gradual-release), only in the conformance suite, with J-919, its candidate in [`conformance/candidates`](../conformance/candidates/J-919.json), and J-920, which leads to it. `conformance.release` gives the candidate of `journey` the `share`, with `by` and `reason`, whoever asks, and returns `{ "result": <the answer> }`, with the changes without their times.
 
 ### Guards and side effects for J-014
 

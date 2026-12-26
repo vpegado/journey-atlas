@@ -3,7 +3,7 @@
 // trusts a Journey-Session header signed with SESSION_SECRET, as a gateway in front of the engine would send.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 
 const BASE = process.env.BASE_URL ?? 'http://localhost:4001';
 const SECRET = process.env.SESSION_SECRET;
@@ -321,6 +321,62 @@ test("erasing a person takes the instances of all their sessions, which end, and
   for (const rep of mine) expectProblem(await call('GET', rep.links.self.href, person(user)), 404, 'not-found');
   for (const who of [web, app]) expectProblem(await call('POST', '/journeys/J-900/instances', who, { body: {} }), 401, 'no-session');
   await expectAccess(kept, other);
+});
+
+// A key's place among all keys, from 0 to 9999, as every engine must work it out: see "Gradual release"
+// in engines/README.md.
+const place = (key) => createHash('sha256').update(`J-919@2:${key}`).digest().readUInt32BE(0) % 10_000;
+const versionAt = (share, key) => (place(key) < share * 100 ? 2 : 1);
+const release = async (share) => {
+  const staff = person('staff');
+  const rep = await start('J-921', staff, { journey: 'J-919', share, by: 'staff', reason: 'A test' });
+  assert.equal((await fire(rep, 'release', staff)).status, 200);
+};
+
+test('a person stays on the version they were given, in any session, and raising the share only adds people', async () => {
+  const users = Array.from({ length: 24 }, () => randomUUID());
+  const versions = () => Promise.all(users.map(async (u) => (await start('J-919', person(u))).version));
+  await release(30);
+  const first = await versions();
+  assert.deepEqual(first, users.map((u) => versionAt(30, u)));
+  assert.deepEqual(await versions(), first);
+  await release(62.5);
+  const more = await versions();
+  assert.deepEqual(more, users.map((u) => versionAt(62.5, u)));
+  assert.ok(first.every((v, i) => more[i] >= v));
+  await release(0);
+  assert.ok((await versions()).every((v) => v === 1));
+});
+
+test('an anonymous session decides by itself, and a key the host gives comes before both', async () => {
+  await release(50);
+  for (let i = 0; i < 12; i++) {
+    const who = person();
+    assert.equal((await start('J-919', who)).version, versionAt(50, who.session));
+    const key = randomUUID();
+    assert.equal((await start('J-919', { ...person(`u-${i}`), key })).version, versionAt(50, key));
+  }
+  await release(0);
+});
+
+test('a journey that is called or gone on to chooses its version for the same person', async () => {
+  await release(50);
+  const linked = async (rep, link, who) => (await call('GET', rep.links[link].href, who)).body.version;
+  for (let i = 0; i < 8; i++) {
+    const user = randomUUID();
+    for (const [who, by] of [[person(user), user], [{ ...person(user), key: `device-${user}` }, `device-${user}`]]) {
+      const rep = await start('J-920', who, { name: 'Kim' });
+      const calling = (await fire(rep, 'call', who)).body;
+      assert.equal(await linked(calling, 'call', who), versionAt(50, by));
+      const done = (await fire(await start('J-920', who), 'finish', who)).body;
+      assert.equal(await linked(done, 'next', who), versionAt(50, by));
+    }
+    // Someone who signs in with the step that leads there is known by who they are.
+    const anonymous = person();
+    const signedIn = (await fire(await start('J-920', anonymous, { who: user }), 'sign-in', anonymous)).body;
+    assert.equal(await linked(signedIn, 'next', anonymous), versionAt(50, user));
+  }
+  await release(0);
 });
 
 test('what one person sees is not kept for the next', async () => {

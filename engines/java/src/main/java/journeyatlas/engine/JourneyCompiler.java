@@ -247,8 +247,12 @@ final class JourneyCompiler {
         Map<String, Health.Threshold> health = Health.check(raw.get("health"), err::add);
         List<List<String>> startContext = checkStartContext(raw, err);
         checkExamples(raw, err);
+        List<Marks.Mark> marks = Marks.check(raw, err::add);
 
         if (!errors.isEmpty()) return new Result(null, errors);
+        List<String> contextKeys = List.copyOf(Json.objOrEmpty(raw.get("context")).keySet());
+        Map<String, List<Marks.Withheld>> withheld = new LinkedHashMap<>();
+        states.forEach((name, s) -> withheld.put(name, Marks.withheldBy(marks, s.view(), contextKeys)));
         Journey journey = new Journey(
                 id,
                 raw.get("name") instanceof String n ? n : id,
@@ -256,8 +260,10 @@ final class JourneyCompiler {
                 (String) tier,
                 raw.get("channels") instanceof List<?> c ? Json.list(c) : List.of(),
                 Json.list(raw.get("locales")).stream().map(String::valueOf).toList(),
-                List.copyOf(Json.objOrEmpty(raw.get("context")).keySet()),
+                contextKeys,
                 startContext,
+                marks,
+                withheld,
                 raw.get("path") instanceof String path ? path : id,
                 stageOf,
                 (String) initial,
@@ -488,6 +494,7 @@ final class JourneyCompiler {
             state.then().context().keySet().stream().sorted().forEach(to -> {
                 if (!next.contextKeys().contains(to.split("\\.")[0])) errors.add(at + ".context: \"" + to + "\" is not in " + next.id() + "'s context");
             });
+            Marks.lost(state.then().context(), journey.marks(), next, at + ".context", errors::add);
         });
         return errors;
     }
@@ -509,6 +516,8 @@ final class JourneyCompiler {
             call.context().keySet().forEach(to -> checkDeclared(to, called.contextKeys(), called.id(), at + ".context", errors::add));
             call.on().forEach((outcome, t) -> t.context().values()
                     .forEach(from -> checkDeclared(from, called.contextKeys(), called.id(), at + ".on." + outcome + ".context", errors::add)));
+            Marks.lost(call.context(), journey.marks(), called, at + ".context", errors::add);
+            call.on().forEach((outcome, t) -> Marks.lost(t.context(), called.marks(), journey, at + ".on." + outcome + ".context", errors::add));
             Set<String> missing = new java.util.TreeSet<>();
             called.states().values().stream().filter(Journey.State::fin).forEach(s -> {
                 if (s.outcome() == null) errors.add(at + ".journey: " + called.id() + "'s final state \"" + s.name() + "\" has no outcome");

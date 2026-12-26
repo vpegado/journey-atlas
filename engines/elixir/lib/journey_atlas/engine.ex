@@ -4,7 +4,7 @@ defmodule JourneyAtlas.Engine do
   analytics live here; `JourneyAtlas.Instance` runs one `gen_statem` per instance and calls
   `apply_event/4` and `fire_timer/1`, so events on one instance apply one at a time.
   """
-  alias JourneyAtlas.{Copy, Instance, Journeys, Problem, Schemas, Store, Util}
+  alias JourneyAtlas.{Copy, Instance, Journeys, Marks, Problem, Schemas, Store, Util}
 
   @runtime {__MODULE__, :runtime}
   @pinned :journey_atlas_pinned
@@ -915,7 +915,7 @@ defmodule JourneyAtlas.Engine do
       "state" => instance.state,
       "stage" => Map.get(journey.stage_of, instance.state),
       "title" => state.title && Copy.text(rt.catalog, state.title, opts),
-      "context" => instance.context,
+      "context" => Marks.withhold(instance.context, journey.withheld[state.name]),
       "actions" => actions,
       "links" => %{
         "self" => %{"href" => base},
@@ -927,8 +927,13 @@ defmodule JourneyAtlas.Engine do
       |> Map.merge(link(rt, "return", if(instance.final, do: Map.get(instance, :caller))))
     }
     |> Map.merge(draw_step(state.view, rt, opts, components))
-    # A step the app cannot draw offers no actions, so nothing is sent from a step nobody saw.
-    |> then(&if(Map.has_key?(&1, "fallback"), do: Map.put(&1, "actions", %{}), else: &1))
+    # A step the app cannot draw offers no actions, so nothing is sent from a step nobody saw. It
+    # shows nothing either, so it leaves out every sensitive value.
+    |> then(fn rep ->
+      if Map.has_key?(rep, "fallback"),
+        do: %{rep | "actions" => %{}, "context" => Marks.withhold(instance.context, Marks.withheld_by(journey.marks, nil, []))},
+        else: rep
+    end)
     |> then(&if(state.final, do: Map.put(&1, "outcome", state.outcome), else: &1))
   end
 

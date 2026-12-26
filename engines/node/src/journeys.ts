@@ -4,6 +4,7 @@ import type { Copy } from './copy.ts';
 import type { Found, Schemas } from './schemas.ts';
 import type { Call, Json, JsonObject, Journey, Registry, Session, Stage, State, TextRef, Timer, Transition, ViewNode } from './types.ts';
 import { checkHealth } from './health.ts';
+import { checkMarks, lostMarks, withheldBy } from './marks.ts';
 import { isPlainObject, parseDuration } from './util.ts';
 
 const STRICT_TIERS = new Set(['golden', 'core']);
@@ -247,6 +248,7 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
   const { stageOf, stages } = checkStages(raw.stages, stateNames, events, err);
   const health = checkHealth(raw.health, err);
   const startContext = checkStartContext(raw.startContext, contextKeys, err);
+  const marks = checkMarks(raw.data, contextKeys, err);
   checkExamples(raw.examples, 'examples', contextKeys, err);
   // A state's own examples sit beside the journey's, so their names must not repeat the journey's.
   const journeyExamples = isPlainObject(raw.examples) ? Object.keys(raw.examples) : [];
@@ -270,6 +272,8 @@ export function compileJourney(raw: Json, { schemas, copy, registry }: CompileDe
     locales,
     contextKeys: Object.keys(asObject(raw.context)),
     startContext,
+    marks,
+    withheld: Object.fromEntries(Object.values(states).map((s) => [s.name, withheldBy(marks, s.view, contextKeys)])),
     path: typeof raw.path === 'string' ? raw.path : id,
     stageOf,
     stages,
@@ -478,6 +482,7 @@ export function thenErrors(journey: Journey, journeys: Map<string, Journey>): st
     for (const to of Object.keys(state.then.context)) {
       if (!next.contextKeys.includes(to.split('.')[0]!)) errors.push(`${at}.context: "${to}" is not in ${next.id}'s context`);
     }
+    errors.push(...lostMarks(state.then.context, journey.marks, next.marks, next.id).map((e) => `${at}.context: ${e}`));
   }
   return errors;
 }
@@ -500,7 +505,9 @@ export function callErrors(journey: Journey, journeys: Map<string, Journey>): st
     for (const to of Object.keys(call.context)) if (!declared(to)) errors.push(`${at}.context: "${to}" is not in ${called.id}'s context`);
     for (const [outcome, t] of Object.entries(call.on)) {
       for (const from of Object.values(t.context)) if (!declared(from)) errors.push(`${at}.on.${outcome}.context: "${from}" is not in ${called.id}'s context`);
+      errors.push(...lostMarks(t.context, called.marks, journey.marks, journey.id).map((e) => `${at}.on.${outcome}.context: ${e}`));
     }
+    errors.push(...lostMarks(call.context, journey.marks, called.marks, called.id).map((e) => `${at}.context: ${e}`));
     const missing = new Set<string>();
     for (const s of Object.values(called.states)) {
       if (!s.final) continue;

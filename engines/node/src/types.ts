@@ -41,6 +41,18 @@ export interface Input {
   required: boolean;
 }
 
+/** A context path a journey marks, which covers everything inside it. */
+export interface Mark {
+  path: string;
+  level: 'personal' | 'sensitive';
+}
+
+/** A context path left out of a step's answer, except for the paths inside it that the step names. */
+export interface Withheld {
+  path: string;
+  except: string[];
+}
+
 export interface State {
   name: string;
   final: boolean;
@@ -95,6 +107,10 @@ export interface Journey {
   contextKeys: string[];
   /** The context paths a client may set when it starts an instance, each split into its keys. */
   startContext: string[][];
+  /** The context paths marked personal or sensitive. */
+  marks: Mark[];
+  /** For each state, the sensitive values its view does not name, which its answers leave out. */
+  withheld: Record<string, Withheld[]>;
   /** Where the journey is found in addresses: its `path`, or its id when it has none. */
   path: string;
   /** The stage each state is in; a state in no stage is left out. */

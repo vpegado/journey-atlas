@@ -1,6 +1,6 @@
 defmodule JourneyAtlas.Journeys do
   @moduledoc "Compiles journey definitions into the form the interpreter runs, applying every validation rule."
-  alias JourneyAtlas.{Copy, Schemas, Util}
+  alias JourneyAtlas.{Copy, Marks, Schemas, Util}
 
   @strict_tiers ["golden", "core"]
 
@@ -274,6 +274,9 @@ defmodule JourneyAtlas.Journeys do
     {health, health_errors} = JourneyAtlas.Health.check(raw["health"])
     errors = Enum.reverse(Enum.map(health_errors, &"#{id}: #{&1}")) ++ errors
     errors = Enum.reverse(example_errors(id, raw)) ++ errors
+    context_keys = Map.keys(raw["context"] || %{})
+    {marks, mark_errors} = Marks.check(Map.get(raw, "data", :none), context_keys)
+    errors = Enum.reverse(Enum.map(mark_errors, &"#{id}: #{&1}")) ++ errors
 
     errors =
       Enum.reduce(used_keys, errors, fn {key, at}, errors ->
@@ -301,8 +304,12 @@ defmodule JourneyAtlas.Journeys do
          tier: raw["tier"],
          channels: raw["channels"] || [],
          locales: raw["locales"],
-         context_keys: Map.keys(raw["context"] || %{}),
+         context_keys: context_keys,
          start_context: start_context(raw["startContext"]),
+         # The context paths marked personal or sensitive, and for each state, the sensitive values its
+         # view does not name, which its answers leave out.
+         marks: marks,
+         withheld: Map.new(states, fn {name, s} -> {name, Marks.withheld_by(marks, s.view, context_keys)} end),
          path: raw["path"] || raw["id"],
          stage_of: stage_of,
          stages: stages,
@@ -648,16 +655,20 @@ defmodule JourneyAtlas.Journeys do
   def then_errors(journey, journeys) do
     for {name, %{then: then}} <- Enum.sort(journey.states),
         then != nil,
-        error <- then_error(name, then, journeys[then.journey]),
+        error <- then_error(name, then, journeys[then.journey], journey.marks),
         do: error
   end
 
-  defp then_error(name, then, nil), do: ["machine.states.#{name}.then.journey: \"#{then.journey}\" is not a journey"]
+  defp then_error(name, then, nil, _marks), do: ["machine.states.#{name}.then.journey: \"#{then.journey}\" is not a journey"]
 
-  defp then_error(name, then, next) do
-    for to <- Enum.sort(Map.keys(then.context)),
-        hd(String.split(to, ".")) not in next.context_keys,
-        do: "machine.states.#{name}.then.context: \"#{to}\" is not in #{next.id}'s context"
+  defp then_error(name, then, next, marks) do
+    at = "machine.states.#{name}.then.context"
+
+    for(
+      to <- Enum.sort(Map.keys(then.context)),
+      hd(String.split(to, ".")) not in next.context_keys,
+      do: "#{at}: \"#{to}\" is not in #{next.id}'s context"
+    ) ++ Enum.map(Marks.lost(then.context, marks, next.marks, next.id), &"#{at}: #{&1}")
   end
 
   @doc """
@@ -667,13 +678,13 @@ defmodule JourneyAtlas.Journeys do
   def call_errors(journey, journeys) do
     for {name, %{call: call}} <- Enum.sort(journey.states),
         call != nil,
-        error <- call_error("machine.states.#{name}.call", call, journeys[call.journey]),
+        error <- call_error("machine.states.#{name}.call", call, journeys[call.journey], journey),
         do: error
   end
 
-  defp call_error(at, call, nil), do: ["#{at}.journey: \"#{call.journey}\" is not a journey"]
+  defp call_error(at, call, nil, _caller), do: ["#{at}.journey: \"#{call.journey}\" is not a journey"]
 
-  defp call_error(at, call, called) do
+  defp call_error(at, call, called, caller) do
     undeclared = fn paths, at ->
       for path <- Enum.sort(paths), hd(String.split(path, ".")) not in called.context_keys, do: "#{at}: \"#{path}\" is not in #{called.id}'s context"
     end
@@ -682,6 +693,10 @@ defmodule JourneyAtlas.Journeys do
 
     undeclared.(Map.keys(call.context), "#{at}.context") ++
       Enum.flat_map(Enum.sort(call.on), fn {outcome, t} -> undeclared.(Map.values(t.context), "#{at}.on.#{outcome}.context") end) ++
+      Enum.map(Marks.lost(call.context, caller.marks, called.marks, called.id), &"#{at}.context: #{&1}") ++
+      Enum.flat_map(Enum.sort(call.on), fn {outcome, t} ->
+        Enum.map(Marks.lost(t.context, called.marks, caller.marks, caller.id), &"#{at}.on.#{outcome}.context: #{&1}")
+      end) ++
       for(%{outcome: nil} = s <- finals, do: "#{at}.journey: #{called.id}'s final state \"#{s.name}\" has no outcome") ++
       for(
         outcome <- finals |> Enum.map(& &1.outcome) |> Enum.uniq(),

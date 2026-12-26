@@ -1,0 +1,108 @@
+{
+  "id": "J-912",
+  "name": "Marked data fixture",
+  "version": 1,
+  "tier": "supporting",
+  "channels": [
+    "web"
+  ],
+  "locales": [
+    "en"
+  ],
+  "context": {
+    "person": {},
+    "account": {},
+    "cards": {},
+    "note": {}
+  },
+  "startContext": [
+    "person",
+    "account",
+    "cards",
+    "note"
+  ],
+  "data": {
+    "person": "personal",
+    "person.number": "sensitive",
+    "account": "sensitive",
+    "cards.code": "sensitive"
+  },
+  "machine": {
+    "initial": "ask",
+    "states": {
+      "ask": {
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": {
+              "key": "j912.ask",
+              "args": {
+                "number": "person.number"
+              }
+            },
+            "submit": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "next"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "TextField@2",
+              "props": {
+                "bind": "account.holder",
+                "label": {
+                  "key": "j912.holder"
+                }
+              }
+            }
+          ]
+        },
+        "on": {
+          "next": "check"
+        }
+      },
+      "check": {
+        "view": {
+          "component": "Form@3",
+          "props": {
+            "title": {
+              "key": "j912.check"
+            },
+            "submit": {
+              "component": "Button",
+              "props": {
+                "label": {
+                  "key": "j900.finish"
+                },
+                "action": "finish"
+              }
+            }
+          },
+          "children": [
+            {
+              "component": "TextField@2",
+              "props": {
+                "bind": "person.number",
+                "label": {
+                  "key": "j912.number"
+                }
+              }
+            }
+          ]
+        },
+        "on": {
+          "finish": "done"
+        }
+      },
+      "done": {
+        "type": "final",
+        "outcome": "success"
+      }
+    }
+  }
+}

@@ -170,6 +170,35 @@ test('a client may set only the initial context the journey lists in startContex
   expectState(await start('J-014', {}), 201, 'add-client');
 });
 
+test('a step leaves out the sensitive values its view does not name', async () => {
+  const context = {
+    person: { name: 'Kim', number: '19900101-0017' },
+    account: { holder: 'Kim', number: '1234' },
+    cards: [{ code: '999' }],
+    note: 'hello',
+  };
+  // Personal values are sent. Of the sensitive ones, only what a field shows is, and copy that needs one has it filled in.
+  // A mark inside a list covers all of the list.
+  const ask = await start('J-912', context);
+  expectState(ask, 201, 'ask');
+  assert.equal(ask.body.view.props.title, 'Whose is 19900101-0017?');
+  assert.deepEqual(ask.body.context, { person: { name: 'Kim' }, account: { holder: 'Kim' }, note: 'hello' });
+  assert.deepEqual((await call('GET', ask.body.links.self.href)).body.context, ask.body.context);
+
+  // A step the app cannot draw shows nothing, so it is sent none of them.
+  const fallback = await call('GET', ask.body.links.self.href, { headers: { 'Journey-Components': 'Button@1' } });
+  assert.equal(fallback.body.view, null);
+  assert.deepEqual(fallback.body.context, { person: { name: 'Kim' }, note: 'hello' });
+
+  // What was left out is still there: the next step shows it.
+  const check = await fire(ask.body, 'next', { 'account.holder': 'Robin' });
+  expectState(check, 200, 'check');
+  assert.deepEqual(check.body.context, { person: context.person, note: 'hello' });
+  const done = await fire(check.body, 'finish', {});
+  expectState(done, 200, 'done');
+  assert.deepEqual(done.body.context, { person: { name: 'Kim' }, note: 'hello' });
+});
+
 test('copy is negotiated from Accept-Language', async () => {
   const sv = await start('J-014', undefined, { 'Accept-Language': 'sv-SE, sv;q=0.9, en;q=0.5' });
   assert.equal(sv.headers.get('content-language'), 'sv');

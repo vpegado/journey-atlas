@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { transition } from 'xstate';
 import type { Copy } from './copy.ts';
 import { compileJourney } from './journeys.ts';
+import { withheldBy, withhold } from './marks.ts';
 import type { AppComponents, Schemas } from './schemas.ts';
 import { SessionTaken } from './store.ts';
 import type { Save, SessionChange, StoredEntry, StoredSession, Store } from './store.ts';
@@ -802,7 +803,8 @@ export class Engine {
       title: state.title ? this.copy.text(state.title, { locale, channel, context: instance.context }) : null,
       ...(state.final ? { outcome: state.outcome } : {}),
       ...step,
-      context: instance.context,
+      // A fallback shows nothing of the step, so it leaves out every sensitive value.
+      context: withhold(instance.context, step.fallback ? withheldBy(journey.marks, null, []) : journey.withheld[instance.state]!),
       actions,
       links: {
         self: { href: base },

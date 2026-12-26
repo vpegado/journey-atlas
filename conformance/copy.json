@@ -73,5 +73,9 @@
   "j910.refused": {"en": "You could not be signed in"},
   "j910.back": {"en": "Back"},
   "j911.start": {"en": "Ready to ask"},
-  "j911.ask": {"en": "Ask"}
+  "j911.ask": {"en": "Ask"},
+  "j912.ask": {"en": "Whose is {number}?"},
+  "j912.holder": {"en": "Account holder"},
+  "j912.check": {"en": "Is this right?"},
+  "j912.number": {"en": "Number"}
 }

@@ -88,6 +88,25 @@ It limits only that request. Values from a journey that goes on to this one with
 
 J-017 lists `transfer`, so that the example can be started without a system behind it. In production the bank's monitoring would start it through the host, and the journey would not list it.
 
+### Personal and sensitive data
+
+A journey says in `data` which context values are about a person:
+
+```json
+"context": { "identity": { … }, "account": { … } },
+"data": { "identity": "personal", "identity.personalNumber": "sensitive", "account": "sensitive" }
+```
+
+A mark covers the value at its path and everything inside it. `personal` is anything about a person. `sensitive` is what does harm in the wrong hands, such as a personal number or what someone earns, and it is personal too. A mark inside a `sensitive` one can only be `sensitive`.
+
+- **Answers leave sensitive values out.** A step's `context` has a sensitive value only when the step's view names its path, as a field's `bind` does, or a path around it. Of a sensitive object, only the parts the view names are sent. A state without a view and a [fallback](#fallback-steps) name nothing. Which props are context paths is up to the design system, so the engine counts every string prop that could be one.
+- **Lists are all or nothing.** Paths do not lead into lists, so a mark such as `cards.code`, where `cards` is a list, covers all of `cards`.
+- **Copy is the author's choice.** A text that takes a sensitive value as an argument has it filled in, and the person sees it.
+- **Marks follow the data.** When [`then`](#going-on-to-another-journey) or [`call`](#calling-another-journey) copies a marked value to another journey, or back, that journey must mark it at least as strictly, or validation fails.
+- **Only answers change.** Guards, side effects and providers get the whole context, and it is stored whole. A [preview](#inspector) returns the context it was given.
+
+A journey without `data` works as before: all of its context is sent. An instance keeps the marks of the version it runs on.
+
 ### Examples
 
 A journey may have `examples`: named contexts that show its steps with realistic data, such as in a preview of a step. They never reach an instance.
@@ -175,7 +194,7 @@ The response is the new state's representation.
 | `outcome` | Only in a final state: its outcome |
 | `view` | The state's view with every copy key resolved, or `null` |
 | `fallback` | Only when the app cannot draw the step: `{ "reason": "update", "components": ["Form@4"] }`, with `view` `null`. See [Fallback steps](#fallback-steps) |
-| `context` | The instance's context |
+| `context` | The instance's context, without the [sensitive values](#personal-and-sensitive-data) the view does not name |
 | `actions` | Available transitions, each `{ "method": "POST", "href": … }` |
 | `links` | `self`, `journey` and `history`, and `next` once the instance has [gone on to another journey](#going-on-to-another-journey), `call` while it waits for a [journey it called](#calling-another-journey), and `return` once a called instance has ended |
 

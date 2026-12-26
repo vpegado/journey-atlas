@@ -582,8 +582,11 @@ final class Engine {
         rep.put("title", state.title() == null ? null : copy.text(state.title(), new Copy.Opts(locale, channel, instance.context())));
         if (state.fin()) rep.put("outcome", state.outcome());
         rep.putAll(drawStep(state.view(), new Copy.Opts(locale, channel, instance.context()), components, copy));
-        rep.put("context", instance.context());
-        // A step the app cannot draw offers no actions, so nothing is sent from a step nobody saw.
+        // A step the app cannot draw offers no actions, so nothing is sent from a step nobody saw. It
+        // shows nothing either, so it leaves out every sensitive value.
+        rep.put("context", Marks.withhold(instance.context(), rep.containsKey("fallback")
+                ? Marks.withheldBy(journey.marks(), null, List.of())
+                : journey.withheld().get(state.name())));
         rep.put("actions", rep.containsKey("fallback") ? Map.of() : actions);
         Map<String, Object> links = new LinkedHashMap<>();
         links.put("self", Map.of("href", base));

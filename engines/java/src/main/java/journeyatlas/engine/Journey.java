@@ -14,6 +14,10 @@ record Journey(
         List<String> contextKeys,
         /** The context paths a client may set when it starts an instance, each split into its keys. */
         List<List<String>> startContext,
+        /** The context paths marked personal or sensitive. */
+        List<Marks.Mark> marks,
+        /** For each state, the sensitive values its view does not name, which its answers leave out. */
+        Map<String, List<Marks.Withheld>> withheld,
         /** Where the journey is found in addresses: its {@code path}, or its id when it has none. */
         String path,
         /** The stage each state is in; a state in no stage is left out. */
